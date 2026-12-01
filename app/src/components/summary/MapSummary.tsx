@@ -55,15 +55,20 @@ const partsOf = (g: Geometry | undefined): Polygon[] => (g instanceof MultiPolyg
  * 「금정구 3곳」 이름표를 단다(진하기 = 개수). 여러 시도에 걸치면 시도마다 경계를 받아 함께 칠한다.
  * 시군구를 모르는 구분(하천 등)은 지도의 표식으로 본다. 칠한 구를 누르면 지도 보기로 돌아가 그 구의 대상만 보인다
  */
-export default function MapSummary({ map, source, onActive, onRegion }: {
+export default function MapSummary({ map, source, onActive, onRegion, offToken }: {
   map: OlMap | null;
   source: SummarySource | null;
   /** 요약 보기를 켜고 끌 때 — 지도가 핀을 거두고 하천 띠만 남긴다 */
   onActive?: (on: boolean) => void;
   /** 칠한 구를 누름 — 그 구의 대상 열쇠(eid) */
   onRegion?: (pick: { label: string; ids: string[] }) => void;
+  /** 바뀌면 지도 보기로 돌아간다(「비가 이만큼 오면」을 누를 때) */
+  offToken?: number;
 }) {
   const [on, setOn] = useState(false);
+  useEffect(() => {
+    if (offToken) setOn(false);
+  }, [offToken]);
   const regionRef = useRef(onRegion);
   regionRef.current = onRegion;
   const activeRef = useRef(onActive);

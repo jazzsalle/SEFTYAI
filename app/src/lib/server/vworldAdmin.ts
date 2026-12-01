@@ -77,7 +77,19 @@ function thin(c: unknown): unknown {
 /** 시도(2자리) 안 시군구 경계(LT_C_ADSIGG_INFO, 도형 포함). 하루 보관 */
 export async function sigunguShapes(sido: string): Promise<SigunguShape[]> {
   if (!/^\d{2}$/.test(sido)) throw new AdminLookupError("시·도 코드가 올바르지 않습니다.");
-  const hit = shapeCache.get(sido);
+  return shapesOf("sigungu", sido);
+}
+
+/** 시군구(5자리) 안 읍면동 경계(LT_C_ADEMD_INFO, 도형 포함) — 「비가 이만큼 오면」 기준지역 맞춤. 하루 보관 */
+export async function emdShapes(sgg: string): Promise<SigunguShape[]> {
+  if (!/^\d{5}$/.test(sgg)) throw new AdminLookupError("시·군·구 코드가 올바르지 않습니다.");
+  return shapesOf("emd", sgg);
+}
+
+async function shapesOf(level: "sigungu" | "emd", parent: string): Promise<SigunguShape[]> {
+  const s = SPEC[level];
+  const ck = `${level}|${parent}`;
+  const hit = shapeCache.get(ck);
   if (hit && Date.now() - hit.at < TTL_MS) return hit.items;
   const key = process.env.VWORLD_KEY || process.env.NEXT_PUBLIC_VWORLD_KEY;
   if (!key) throw new AdminLookupError("브이월드 인증키가 설정되지 않았습니다.");
@@ -86,9 +98,9 @@ export async function sigunguShapes(sido: string): Promise<SigunguShape[]> {
   for (let n = 1; n <= 5; n++) {
     const u = new URL("https://api.vworld.kr/req/data");
     const p: Record<string, string> = {
-      service: "data", request: "GetFeature", version: "2.0", format: "json", data: "LT_C_ADSIGG_INFO", key,
+      service: "data", request: "GetFeature", version: "2.0", format: "json", data: s.data, key,
       domain: process.env.VWORLD_DOMAIN || "safetyai-three.vercel.app", geometry: "true", attribute: "true", crs: "EPSG:4326",
-      size: "100", page: String(n), attrFilter: `sig_cd:like:${sido}`,
+      size: "100", page: String(n), attrFilter: `${s.code}:like:${parent}`,
     };
     for (const [k, v] of Object.entries(p)) u.searchParams.set(k, v);
     const r = await fetch(u, { signal: AbortSignal.timeout(15000), cache: "no-store" });
@@ -102,11 +114,11 @@ export async function sigunguShapes(sido: string): Promise<SigunguShape[]> {
     got += feats.length;
     for (const f of feats) {
       // like 는 「포함」이라 앞자리 일치만 남긴다
-      const code = String(f.properties.sig_cd);
-      if (code.startsWith(sido)) items.push({ code, name: String(f.properties.sig_kor_nm), geometry: { type: f.geometry.type, coordinates: thin(f.geometry.coordinates) } });
+      const code = String(f.properties[s.code]);
+      if (code.startsWith(parent)) items.push({ code, name: String(f.properties[s.name]), geometry: { type: f.geometry.type, coordinates: thin(f.geometry.coordinates) } });
     }
     if (!feats.length || got >= Number(res.record?.total ?? 0)) break;
   }
-  shapeCache.set(sido, { at: Date.now(), items });
+  shapeCache.set(ck, { at: Date.now(), items });
   return items;
 }

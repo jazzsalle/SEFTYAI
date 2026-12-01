@@ -308,12 +308,37 @@
 .map-pane .mlp.folded .mlp-chev { transform: rotate(-90deg); }
 
 /* 「비가 이만큼 오면」 강우 막대(김인건 서기관 제안 2026-11-25, 11-30 재기획 · 샘플 — components/map/RainSlider) */
-.rain-open {
-  position: absolute; left: 10px; bottom: 46px; z-index: 6;
-  height: 30px; padding: 0 12px; font-family: inherit; font-size: var(--fs-xs); font-weight: 600; line-height: 18px;
-  color: #0b50d0; background: rgba(255, 255, 255, 0.96); border: 1px solid #0b50d0; border-radius: 6px; cursor: pointer;
+/* 단추 — 지도 칸 오른쪽 위에 늘(12-01 기획 보강). 누르면 기준지역으로 묻는다 */
+.rain-btn {
+  position: absolute; top: 12px; right: 12px; z-index: 8; display: inline-flex; align-items: center; gap: 6px;
+  height: 36px; padding: 0 14px; font-family: inherit; font-size: calc(14px * var(--fs-scale)); font-weight: 700; line-height: 1;
+  color: #0b50d0; background: #fff; border: 1.5px solid #256ef4; border-radius: 8px; box-shadow: 0 4px 14px rgba(38, 89, 166, 0.18); cursor: pointer;
 }
-.rain-open:hover { background: #eef3fe; }
+.rain-btn:hover { background: #eef3fe; }
+.rain-btn[aria-pressed="true"] { color: #fff; background: #256ef4; }
+.rain-btn[aria-pressed="true"]:hover { background: #0b50d0; }
+.rain-btn.is-load { cursor: progress; }
+.rain-btn:focus-visible { outline: 2px solid #256ef4; outline-offset: 2px; }
+.rain-btn-x { font-size: calc(16px * var(--fs-scale)); opacity: 0.9; }
+.rain-spin { width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: rain-sp 0.8s linear infinite; }
+@keyframes rain-sp { to { transform: rotate(360deg); } }
+/* 안내 창 — 자료 없음 · 오류 · 전국 */
+.rain-pop { position: absolute; inset: 0; z-index: 9; display: grid; place-items: center; background: rgba(30, 33, 36, 0.28); }
+.rain-pop-b { width: min(360px, calc(100% - 32px)); padding: 22px 22px 16px; border-radius: 12px; background: #fff; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22); text-align: center; }
+.rain-pop-m { margin: 0; font-size: calc(17px * var(--fs-scale)); font-weight: 700; line-height: 1.5; color: #1e2124; }
+.rain-pop-r { margin: 6px 0 0; font-size: calc(13.5px * var(--fs-scale)); color: #6d7580; }
+.rain-pop-b button { margin-top: 16px; min-width: 96px; height: 38px; border: 0; border-radius: 8px; background: #256ef4; color: #fff; font-family: inherit; font-weight: 700; cursor: pointer; }
+.rain-pop-b button:focus-visible { outline: 2px solid #0b50d0; outline-offset: 2px; }
+/* 홍수위험지도 띠 — 단추 아래 */
+.rain-fm {
+  position: absolute; top: 58px; right: 12px; z-index: 7; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px;
+  max-width: calc(100% - 24px); padding: 6px 10px; border: 1px solid var(--c-bd); border-radius: 8px; background: rgba(255, 255, 255, 0.96);
+  font-size: var(--fs-xs); color: #1e2124;
+}
+.rain-fm span { display: inline-flex; align-items: center; gap: 4px; }
+.rain-fm i { display: inline-block; width: 14px; height: 12px; border-radius: 2px; }
+.rain-fm-n { color: #6d7580; }
+.rain-fm button { border: 0; padding: 0 2px; background: none; font-size: calc(16px * var(--fs-scale)); line-height: 1; color: #464c53; cursor: pointer; }
 .rain-bar {
   position: absolute; left: 10px; right: 50px; bottom: 10px; z-index: 7;
   display: flex; flex-direction: column; gap: 8px; max-height: 62%; padding: 10px 14px 12px;
@@ -425,6 +450,34 @@
 .rain-rec-st b { color: #1e2124; }
 .rain-rec-st b.is-119 { color: #0b50d0; }
 .rain-note { color: #8a5c00; background: #fff3db; border-radius: 5px; padding: 2px 8px; font-size: calc(11.5px * var(--fs-scale)); }
+/* 누적 보기 / 강우량별 보기 · 강우량별 구간 */
+.rain-seg.rain-vm { margin-left: 0; }
+.rain-rail .rain-bandhi { background: #0b50d0; }
+.rain-band-l { margin-right: 6px; padding: 0 6px; border-radius: 4px; background: #ecf2fe; color: #0b50d0; font-weight: 700; font-size: calc(11.5px * var(--fs-scale)); }
+/* 점 카드 — 룰셋 단계 ①~⑤ · 태그 · 과거 피해 상세 */
+.rain-stp { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 6px; padding: 6px 0; border-top: 1px solid #e6e8ea; }
+.rain-stp > i { font-style: normal; font-weight: 700; color: #0b50d0; }
+.rain-stp > div { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.rain-stp-k { font-weight: 700; }
+.rain-stp .rain-rec:first-of-type { border-top: 0; padding-top: 0; }
+.rain-chip { font-style: normal; font-size: calc(10.5px * var(--fs-scale)); font-weight: 700; color: #464c53; background: #eceef0; border-radius: 4px; padding: 0 6px; white-space: nowrap; }
+.rain-sub2 { color: #6d7580; font-size: calc(11.5px * var(--fs-scale)); }
+.rain-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.rain-tags button {
+  min-height: 26px; padding: 0 10px; border: 1px solid #256ef4; border-radius: 999px; background: #fff;
+  font-family: inherit; font-size: calc(12px * var(--fs-scale)); font-weight: 700; color: #0b50d0; cursor: pointer;
+}
+.rain-tags button:hover { background: #eef3fe; }
+.rain-tags button.is-pri, .rain-tags button[aria-pressed="true"] { background: #256ef4; color: #fff; }
+.rain-tags button:focus-visible { outline: 2px solid #0b50d0; outline-offset: 2px; }
+.rain-dv .rain-pick-h small { color: #6d7580; font-size: inherit; }
+.rain-dh { display: flex; align-items: center; gap: 6px; margin-top: 6px !important; padding-top: 6px; border-top: 1px solid #e6e8ea; font-weight: 700; }
+.rain-kv { display: grid; gap: 2px; margin: 0; }
+.rain-kv div { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 6px; }
+.rain-kv dt { color: #6d7580; }
+.rain-kv dd { margin: 0; font-variant-numeric: tabular-nums; }
+.rain-kv dd.is-e { color: #8f969d; }
+.rain-fr { padding: 4px 8px; border-radius: 5px; background: #f4f5f6; line-height: 1.5; }
 /* 지도 위 지점 — 번짐(파랑 물방울) · 물결 · 점(피해 갈색 / 119 파랑 / 자료 없음 무채색) · 이름 · 119 태그 */
 .rp { position: relative; width: 0; height: 0; pointer-events: none; --r: 34px; }
 .rp.is-area { --r: 56px; }

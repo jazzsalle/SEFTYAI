@@ -205,6 +205,8 @@ function MapPanel(p: Props) {
   // 「지도 표시」(SCR-UNE-207002) 갈래 켜고 끄기는 뺐다(개발서버 e9f6fd2 — 범례 거르기와 겹치고 옛 분류라 범례와 이름이 달랐다)
   const [olMap, setOlMap] = useState<OlMap | null>(null);
   const [summaryOn, setSummaryOn] = useState(false);
+  // 「비가 이만큼 오면」을 누르면 요약 보기를 끈다
+  const [summaryOff, setSummaryOff] = useState(0);
   const adminNames = useAdminNames(p.features);
   // 지도 위 가로 범례가 읽는 것 — 도형이 있는 대상(개발서버 legendFeatures)
   const legendFeatures = useMemo(() => p.features.filter((f) => f.geometry), [p.features]);
@@ -264,9 +266,16 @@ function MapPanel(p: Props) {
           source={p.summary ?? null}
           onActive={setSummaryOn}
           onRegion={(r) => setAreaPick({ scope, label: r.label, ids: new Set(r.ids) })}
+          offToken={summaryOff}
         />
-        {/* 「비가 이만큼 오면」 강우 막대 — 샘플이 있는 지역(영천)만(김인건 서기관 제안 2026-11-25) */}
-        {!summaryOn && <RainSlider map={olMap} region={cond.region} />}
+        {/* 「비가 이만큼 오면」 — 지도 오른쪽 위 단추는 늘 있고, 누르면 기준지역으로 요청한다(김인건 서기관 제안 2026-11-25, 12-01 기획 보강) */}
+        <RainSlider
+          map={olMap}
+          base={cond.base ?? null}
+          summaryOn={summaryOn}
+          onSummaryOff={() => setSummaryOff((n) => n + 1)}
+          onEvent={(id) => x.openDetail("T3Q-10", id, id, null)}
+        />
         {area && !summaryOn && (
           <p className="map-area-chip" role="status">
             {area.label}

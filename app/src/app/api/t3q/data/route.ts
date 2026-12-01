@@ -25,6 +25,8 @@ const ROUTES: Record<string, (id?: string) => { method: "GET" | "POST"; path: st
   "T3Q-18": () => ({ method: "POST", path: "/kg/query" }),
   "T3Q-19": () => ({ method: "POST", path: "/evidence/search" }),
   "T3Q-30": () => ({ method: "POST", path: "/flood-traces/search" }),
+  // 하천범람·도시침수지도 속성 — 「비가 이만큼 오면」 점 카드 [홍수위험지도 보기](도형은 EXT-01)
+  "T3Q-36": () => ({ method: "POST", path: "/flood-maps/search" }),
 };
 
 export async function POST(req: Request) {
