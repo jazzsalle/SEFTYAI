@@ -233,14 +233,22 @@ describe("RainSlider — 막대", () => {
   });
 });
 
-describe("RainSlider — 점 카드(룰셋 단계 ①~⑤)", () => {
-  it("망정동 — 단계 ①~⑤, 위험·취약지역(T3Q-05), 119 신고의 사건 → [재난사건 상세], [과거 피해 상세]", async () => {
-    const onEvent = vi.fn();
-    const { container } = await openYc({ onEvent });
+describe("RainSlider — 고른 곳 패널(룰셋 단계 ①~⑤)", () => {
+  it("망정동 — 오른쪽 패널에 단계 ①~⑤, ④는 정보만(홍수위험지도 보기 · 위험·취약지역 지정), 119 신고의 사건, [과거 피해 상세]는 같은 패널 다음 장", async () => {
+    const { container } = await openYc();
     fireEvent.change(screen.getByRole("slider"), { target: { value: "62" } });
+    expect(container.querySelector(".rain-panel")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /^망정동/ }));
-    const pick = () => container.querySelector(".rain-pick")!.textContent!;
-    for (const t of ["지역", "경상북도 영천시 망정동", "모니터링할 관측소", "영천 관측소 · 종관", "기후 극값", "취약지역", "산사태 위험 인접", "과거 피해·소방 신고"]) expect(pick()).toContain(t);
+    const panel = screen.getByRole("complementary", { name: "망정동" });
+    const pick = () => panel.textContent!;
+    expect(container.querySelector(".rain-bar")!.classList.contains("has-panel")).toBe(true);
+    // 막대 옆 목록은 그대로 — 고른 줄 표시
+    expect(screen.getByRole("button", { name: /^망정동/ }).getAttribute("aria-current")).toBe("true");
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "망정동" }));
+    for (const t of ["지역", "경상북도 영천시 망정동", "모니터링할 관측소", "영천 관측소 · 종관", "기후 극값", "취약지역", "위험·취약지역 지정", "과거 피해·소방 신고"]) expect(pick()).toContain(t);
+    // ④ — 우리가 판단하지 않는 겹침·거리·산사태 인접은 없다
+    for (const t of ["겹침", "거리", "산사태 위험 인접", "분석 중"]) expect(pick()).not.toContain(t);
+    expect(screen.getByRole("button", { name: "홍수위험지도 보기" })).toBeTruthy();
     expect(pick()).toContain("2024.6.29.~7.2. 호우");
     expect(pick()).toContain("이 비에서 켜짐");
     expect(pick()).toContain("21.2mm");
@@ -249,28 +257,39 @@ describe("RainSlider — 점 카드(룰셋 단계 ①~⑤)", () => {
     const t05 = calls.find((c) => c.url === "/api/t3q/data")!.body as { api: string; body: { region: unknown } };
     expect(t05.api).toBe("T3Q-05");
     expect(t05.body.region).toEqual({ admin_code: "4723010200", level: "EMD" });
-    // 119 신고 → 그 신고의 사건
+    // 119 신고 → 그 신고의 사건(글로만 — [재난사건 상세]는 뺐다)
     await waitFor(() => expect(pick()).toContain("사건 T10107-20240701-0001"));
     expect(calls.some((c) => c.url === "/api/rain/fire?event=T10107-20240701-0001&sgg=47230")).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "재난사건 상세" }));
-    expect(onEvent).toHaveBeenCalledWith("T10107-20240701-0001");
+    expect(screen.queryByRole("button", { name: "재난사건 상세" })).toBeNull();
     // [과거 피해 상세] — 119 기록이 있는 2024.6.29.~7.2. 줄(두 번째)
     fireEvent.click(screen.getAllByRole("button", { name: "과거 피해 상세" })[1]);
+    expect(screen.getByRole("heading", { name: "과거 피해 상세" })).toBeTruthy();
+    expect(pick()).toContain("망정동 · 2024.6.29.~7.2. 호우");
     expect(pick()).toContain("복구 이력");
     expect(pick()).toContain("2024.7.2. 07:33:51");
     expect(pick()).toContain("구조·자연재해");
     expect(pick()).toContain("영천 관측소");
+    // Esc — 다음 장에서 카드로, 카드에서 닫기
+    fireEvent.keyDown(panel, { key: "Escape" });
+    expect(pick()).toContain("모니터링할 관측소");
+    fireEvent.click(screen.getAllByRole("button", { name: "과거 피해 상세" })[0]);
     fireEvent.click(screen.getByRole("button", { name: "망정동 카드로" }));
     expect(pick()).toContain("모니터링할 관측소");
+    fireEvent.keyDown(panel, { key: "Escape" });
+    expect(container.querySelector(".rain-panel")).toBeNull();
+    expect(container.querySelector(".rain-bar")!.classList.contains("has-panel")).toBe(false);
+    // 막대는 열린 채
+    expect(screen.getByRole("slider")).toBeTruthy();
   });
-  it("신녕 값은 확인 필요 · 자료 없는 곳도 고를 수 있다", async () => {
+  it("신녕 값은 확인 필요 · 자료 없는 곳도 고를 수 있다 · × 로 닫는다", async () => {
     const { container } = await openYc();
     fireEvent.change(screen.getByRole("slider"), { target: { value: "62" } });
     fireEvent.click(screen.getByRole("button", { name: /^신녕면 연정리/ }));
-    expect(container.querySelector(".rain-pick")!.textContent).toContain("신녕 관측소 값은 두 질의 답이 달라 확인 필요");
-    fireEvent.click(screen.getByRole("button", { name: "켜진 곳 목록으로" }));
+    expect(container.querySelector(".rain-panel")!.textContent).toContain("신녕 관측소 값은 두 질의 답이 달라 확인 필요");
     fireEvent.click(screen.getByRole("button", { name: /^신녕면 완전리/ }));
-    expect(container.querySelector(".rain-pick")!.textContent).toContain("강우 자료 없음");
+    expect(screen.getByRole("complementary", { name: "신녕면 완전리" }).textContent).toContain("강우 자료 없음");
+    fireEvent.click(screen.getByRole("button", { name: "고른 곳 닫기" }));
+    expect(container.querySelector(".rain-panel")).toBeNull();
     await act(async () => {});
   });
 });

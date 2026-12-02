@@ -358,6 +358,7 @@
 .rain-seg button[aria-pressed="true"] { background: #fff; color: #0b50d0; font-weight: 700; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1); }
 .rain-x { flex: none; width: 26px; height: 26px; padding: 0; border: 0; background: none; font-size: calc(18px * var(--fs-scale)); line-height: 1; color: #464c53; cursor: pointer; }
 .rain-seg button:focus-visible, .rain-x:focus-visible, .rain-play:focus-visible, .rain-reset:focus-visible, .rain-li:focus-visible, .rain-back:focus-visible { outline: 2px solid #256ef4; outline-offset: 2px; }
+.rain-li:focus-visible { outline-offset: -2px; }
 .rain-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 300px); gap: 14px; min-height: 0; overflow: auto; }
 @container rain-bar (max-width: 640px) { .rain-body { grid-template-columns: minmax(0, 1fr); } }
 .rain-main { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
@@ -416,7 +417,7 @@
 @container rain-bar (max-width: 640px) { .rain-side { border-left: 0; padding-left: 0; border-top: 1px solid #e6e8ea; padding-top: 8px; } }
 .rain-side-h { font-weight: 700; }
 .rain-side-h small { margin-left: 6px; font-weight: 400; color: #464c53; font-size: inherit; }
-.rain-list { margin: 0 -4px; padding: 0; list-style: none; max-height: 210px; overflow: auto; }
+.rain-list { margin: 0; padding: 0; list-style: none; max-height: 210px; overflow: auto; }
 .rain-li {
   display: grid; grid-template-columns: 12px minmax(0, 1fr) auto auto; gap: 6px; align-items: center; width: 100%;
   padding: 4px; border: 0; border-radius: 5px; background: transparent; font-family: inherit; font-size: var(--fs-xs); color: inherit; text-align: left; cursor: pointer;
@@ -428,9 +429,46 @@
 .rain-li-t { font-weight: 700; font-size: calc(10.5px * var(--fs-scale)); color: #fff; background: #256ef4; border-radius: 999px; padding: 0 6px; }
 .rain-empty, .rain-sub { padding: 4px; color: #6d7580; }
 .rain-sub { margin-top: 6px; font-size: calc(11.5px * var(--fs-scale)); }
-.rain-pick { display: flex; flex-direction: column; gap: 4px; max-height: 260px; overflow: auto; }
-.rain-pick-h { display: flex; align-items: center; gap: 6px; }
-.rain-pick-h b { font-size: calc(14.5px * var(--fs-scale)); }
+.rain-li.is-sel { background: #ecf2fe; box-shadow: inset 3px 0 0 #256ef4; }
+/* 고른 곳 — 지도 오른쪽 슬라이드 패널(12-02 — 막대 옆 좁은 칸에서 옮김). 위는 단추 아래부터, 오른쪽은 막대와 같은 여백(확대·축소 단추 자리) */
+.rain-panel {
+  position: absolute; top: 58px; right: 50px; bottom: 10px; z-index: 8; width: min(400px, calc(100% - 70px));
+  display: flex; flex-direction: column; min-height: 0;
+  background: #fff; border: 1px solid var(--c-bd); border-radius: 8px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16);
+  font-size: var(--fs-s); line-height: 1.5; color: #1e2124; animation: rain-pn-in 0.22s ease-out;
+}
+@keyframes rain-pn-in { from { opacity: 0; transform: translateX(28px); } to { opacity: 1; transform: none; } }
+.rain-panel p { margin: 0; }
+.rain-pn-h { display: flex; align-items: center; gap: 8px; padding: 12px 10px 10px 16px; border-bottom: 1px solid #e6e8ea; }
+.rain-pn-h h3 { margin: 0; min-width: 0; font-size: var(--fs-m); font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rain-pn-h h3:focus { outline: none; }
+.rain-pn-h .rain-x { margin-left: auto; width: 32px; height: 32px; font-size: calc(22px * var(--fs-scale)); }
+.rain-pn-sub { padding: 8px 16px 0; color: #6d7580; font-size: var(--fs-xs); }
+.rain-pn-b { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 6px; padding: 6px 16px 16px; }
+.rain-panel .rain-stp { grid-template-columns: 24px minmax(0, 1fr); gap: 8px; padding: 12px 0; }
+.rain-panel .rain-stp:first-child { border-top: 0; }
+.rain-panel .rain-stp > div { gap: 6px; }
+.rain-panel .rain-kind, .rain-panel .rain-chip, .rain-panel .rain-rec-h em, .rain-panel .rain-nums dt { font-size: var(--fs-2xs); }
+.rain-panel .rain-sub2, .rain-panel .rain-note, .rain-panel .rain-why { font-size: var(--fs-xs); }
+.rain-panel .rain-tags button { min-height: 34px; padding: 0 14px; font-size: var(--fs-xs); }
+.rain-panel .rain-nums div { padding: 6px 8px; }
+.rain-panel .rain-nums dd { font-size: var(--fs-m); }
+.rain-panel .rain-rec { gap: 6px; padding: 10px 0; }
+.rain-panel .rain-kv div { grid-template-columns: 110px minmax(0, 1fr); }
+.rain-panel .rain-fr { padding: 8px 10px; }
+.rain-panel .rain-dh { margin-top: 10px !important; padding-top: 10px; }
+.rain-panel .rain-dh:first-child { margin-top: 0 !important; border-top: 0; }
+/* ④ — 홍수위험지도 범례 · 위험·취약지역 지정 */
+.rain-fmk { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; font-size: var(--fs-xs); }
+.rain-fmk span { display: inline-flex; align-items: center; gap: 4px; }
+.rain-fmk i { display: inline-block; width: 14px; height: 12px; border-radius: 2px; }
+.rain-rk { display: flex; flex-direction: column; gap: 2px; }
+.rain-rk span { color: #464c53; font-size: var(--fs-xs); }
+.rain-rk small { margin-left: 4px; font-size: inherit; color: #6d7580; }
+.rain-rk b { font-weight: 700; }
+/* 지도 칸이 넓으면 패널 자리만큼 막대를 줄여 함께 쓴다(좁으면 패널이 막대 위에 겹친다) */
+@container map-pane (min-width: 900px) { .rain-bar.has-panel { right: 460px; } }
+@media (prefers-reduced-motion: reduce) { .rain-panel { animation: none; } }
 .rain-back { flex: none; width: 24px; height: 24px; padding: 0; border: 1px solid #cdd1d5; border-radius: 5px; background: #fff; font-size: calc(16px * var(--fs-scale)); line-height: 1; color: #464c53; cursor: pointer; }
 .rain-kind { font-size: calc(11px * var(--fs-scale)); font-weight: 700; border-radius: 999px; padding: 0 8px; }
 .rain-kind.is-dmg { background: #f6ede4; color: #8a5a2b; }
@@ -470,7 +508,6 @@
 .rain-tags button:hover { background: #eef3fe; }
 .rain-tags button.is-pri, .rain-tags button[aria-pressed="true"] { background: #256ef4; color: #fff; }
 .rain-tags button:focus-visible { outline: 2px solid #0b50d0; outline-offset: 2px; }
-.rain-dv .rain-pick-h small { color: #6d7580; font-size: inherit; }
 .rain-dh { display: flex; align-items: center; gap: 6px; margin-top: 6px !important; padding-top: 6px; border-top: 1px solid #e6e8ea; font-weight: 700; }
 .rain-kv { display: grid; gap: 2px; margin: 0; }
 .rain-kv div { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 6px; }

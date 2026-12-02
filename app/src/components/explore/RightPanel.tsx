@@ -274,7 +274,6 @@ function MapPanel(p: Props) {
           base={cond.base ?? null}
           summaryOn={summaryOn}
           onSummaryOff={() => setSummaryOff((n) => n + 1)}
-          onEvent={(id) => x.openDetail("T3Q-10", id, id, null)}
         />
         {area && !summaryOn && (
           <p className="map-area-chip" role="status">
