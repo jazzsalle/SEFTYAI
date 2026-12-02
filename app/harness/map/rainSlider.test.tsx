@@ -374,10 +374,16 @@ describe("RainSlider — 고른 곳 패널(룰셋 단계 ①~⑤)", () => {
   });
   it("신녕 값은 확인 필요 · 자료 없는 곳도 고를 수 있다 · × 로 닫는다", async () => {
     const { container } = await openYc();
-    fireEvent.change(screen.getByRole("slider"), { target: { value: "62" } });
-    fireEvent.click(screen.getByRole("button", { name: /^신녕면 매양리/ }));
+    fireEvent.change(screen.getByRole("slider"), { target: { value: "80" } });
+    const sn = pub.find((p) => !p.nodata && p.recs.some((r) => r.st === "신녕" && r.v3 != null))!;
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${sn.name}`) }));
     expect(container.querySelector(".rain-panel")!.textContent).toContain("신녕 관측소 값은 두 질의 답이 달라 확인 필요");
-    expect(screen.getByText("119 신고", { selector: ".rain-kind" })).toBeTruthy();
+    // 매양리 2024.9.18. 신고 — 사건(9.11.~18.)이 호우(9.19.~21.)와 달라 비를 붙이지 않는다
+    fireEvent.click(screen.getByRole("button", { name: /^신녕면 매양리/ }));
+    const my = screen.getByRole("complementary", { name: "신녕면 매양리" }).textContent!;
+    expect(my).toContain("강우 자료 없음");
+    expect(my).not.toContain("48mm");
+    expect(my).toContain("119 신고 1건");
     fireEvent.click(screen.getByRole("button", { name: /^신녕면 완전리/ }));
     expect(screen.getByRole("complementary", { name: "신녕면 완전리" }).textContent).toContain("강우 자료 없음");
     fireEvent.click(screen.getByRole("button", { name: "고른 곳 닫기" }));
