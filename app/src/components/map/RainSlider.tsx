@@ -263,12 +263,11 @@ export default function RainSlider({ map, base, summaryOn = false, onSummaryOff,
       lab.className = "rp-lab";
       lab.textContent = p.name;
       el.append(core, lab);
+      // 119 태그 — 막대로 켜질 수 있는 곳만 만들고, 건수·보임은 켜기에서(lit.tags)
       let tag: HTMLSpanElement | null = null;
-      const n = reportsOf(p);
-      if (n) {
+      if (!p.nodata && reportsOf(p) > 0) {
         tag = document.createElement("span");
         tag.className = "rp-tag";
-        tag.textContent = `119 신고 ${n}건`;
         el.append(tag);
       }
       el.addEventListener("animationend", (e) => {
@@ -303,12 +302,15 @@ export default function RainSlider({ map, base, summaryOn = false, onSummaryOff,
     };
   }, [map, open, data]);
 
-  // 켜기 — 새로 켜진 곳은 물결을 한 번
+  // 켜기 — 새로 켜진 곳은 물결을 한 번, 119 태그는 아래 합계와 같은 건수로
   useEffect(() => {
     if (!lit) return;
     for (const d of dots.current.values()) {
       const on = onIds.has(d.p.id);
       const front = lit.front.has(d.p.id);
+      const n = lit.tags.get(d.p.id) ?? 0;
+      if (d.tag && n) d.tag.textContent = `119 신고 ${n}건`;
+      d.el.classList.toggle("has-tag", n > 0);
       d.el.classList.toggle("is-on", on);
       d.el.classList.toggle("is-front", front);
       d.el.classList.toggle("is-sel", sel === d.p.id);
@@ -332,7 +334,7 @@ export default function RainSlider({ map, base, summaryOn = false, onSummaryOff,
         return px ? [{ x: px[0] - 10, y: px[1] - 10, w: 90 }] : [];
       });
       const items = [...dots.current.values()]
-        .filter((d) => d.tag && (onIds.has(d.p.id) || d.p.nodata))
+        .filter((d) => d.tag && lit?.tags.has(d.p.id))
         .map((d) => ({ d, px: map.getPixelFromCoordinate(d.ov.getPosition()!) }))
         .filter((o) => o.px)
         .sort((a, b) => a.px[1] - b.px[1] || a.px[0] - b.px[0]);
@@ -349,7 +351,7 @@ export default function RainSlider({ map, base, summaryOn = false, onSummaryOff,
     layout();
     map.on("moveend", layout);
     return () => map.un("moveend", layout);
-  }, [map, vec, open, data, onIds]);
+  }, [map, vec, open, data, lit]);
 
   // 고른 곳 ↔ 그 비의 관측소 점선
   const r0 = selP ? litRecs(selP, win, mm, mode)[0] ?? selP.recs.find((r) => r[w.key] === weakest(selP, w.key)) ?? selP.recs[0] : null;

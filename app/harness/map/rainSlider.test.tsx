@@ -62,6 +62,30 @@ describe("rainMatch — 영천 샘플", () => {
     // 끝 칸 — 120mm 넘는 비는 없다
     expect(litAt(s.points, "3h", winMax(WINS["3h"]), "band").on).toHaveLength(0);
   });
+  it("지도 119 태그 — 막대로 켜진 곳만, 건수 합은 아래 「그때 119 신고」와 같다(강우 자료 없는 곳은 늘 없음)", () => {
+    // 신녕면 완전리 = 강우 자료 없는 119 신고 1건 — 점은 늘 보이지만 태그는 뜨지 않는다
+    const nd = byName("신녕면 완전리");
+    expect(nd.nodata).toBeTruthy();
+    expect(reportsOf(nd)).toBe(1);
+    expect(litAt(s.points, "3h", 0).tags.size).toBe(0);
+    expect(litAt(s.points, "3h", 9, "band").tags.size).toBe(0);
+    for (const k of ["3h", "12h", "tot"] as const) {
+      for (const mode of ["cum", "band"] as const) {
+        for (let mm = 0; mm <= winMax(WINS[k]); mm += 0.5) {
+          const a = litAt(s.points, k, mm, mode);
+          expect([...a.tags.values()].reduce((x, y) => x + y, 0)).toBe(a.reports);
+          expect(a.tags.has(nd.id)).toBe(false);
+          for (const id of a.tags.keys()) expect(a.on.some((p) => p.id === id)).toBe(true);
+        }
+      }
+    }
+    // 강우량별 100mm — 망정동은 99mm 기록으로 켜지지만 그 비엔 신고가 없어 태그 없음
+    const at100 = litAt(s.points, "3h", 100, "band");
+    expect(at100.on.some((p) => p.name === "망정동")).toBe(true);
+    expect(at100.tags.size).toBe(0);
+    // 강우량별 24mm — 2024.6.29.~7.2. 호우(21.2mm) 신고 3곳
+    expect(litAt(s.points, "3h", 24, "band").tags.size).toBe(3);
+  });
   it("끝 「그 이상」 칸 — 누적은 자료 있는 곳 모두", () => {
     for (const k of ["3h", "12h", "tot"] as const) {
       const a = litAt(s.points, k, winMax(WINS[k]));

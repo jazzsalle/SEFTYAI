@@ -132,6 +132,9 @@ export interface RainLit {
   front: Set<string>;
   /** 그때 119 신고 — 누적 = 켜진 곳의 신고 모두, 강우량별 = 켜진 기록의 신고만 */
   reports: number;
+  /** 지도 119 태그(지점 → 건수) — 켜진 곳 가운데 신고가 있는 곳만, 합은 reports 와 같다.
+   *  강우 자료 없는 곳은 막대로 켜지지 않으니 태그도 없다(신고는 점 카드·목록에서 본다) */
+  tags: Map<string, number>;
   noData: RainPoint[];
   /** 끝 값보다 센 비에서 난 곳 */
   overCount: number;
@@ -146,6 +149,7 @@ export function litAt(points: RainPoint[], win: RainWin, mm: number, mode: RainM
   const front = new Set<string>();
   let overCount = 0;
   let reports = 0;
+  const tags = new Map<string, number>();
   for (const p of points) {
     if (p.nodata) continue;
     const v = weakest(p, w.key);
@@ -154,9 +158,11 @@ export function litAt(points: RainPoint[], win: RainWin, mm: number, mode: RainM
     const recs = litRecs(p, win, mm, mode);
     if (!recs.length) continue;
     on.push(p);
-    reports += mode === "band" ? recs.reduce((a, r) => a + r.n119, 0) : reportsOf(p);
+    const n = mode === "band" ? recs.reduce((a, r) => a + r.n119, 0) : reportsOf(p);
+    reports += n;
+    if (n) tags.set(p.id, n);
     if (mode === "band" || (!over && v > mm - band)) front.add(p.id);
   }
   on.sort((a, b) => shownValue(a, win, mm, mode)! - shownValue(b, win, mm, mode)! || a.name.localeCompare(b.name, "ko"));
-  return { over, on, front, reports, noData: points.filter((p) => p.nodata), overCount };
+  return { over, on, front, reports, tags, noData: points.filter((p) => p.nodata), overCount };
 }

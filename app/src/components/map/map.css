@@ -517,8 +517,7 @@
   content: ""; position: absolute; left: 50%; top: 100%; width: 1.5px; margin-left: -0.75px;
   height: calc(var(--dy, 0px) * -1); background: inherit;
 }
-.rp.is-on .rp-tag, .rp.is-nd .rp-tag { opacity: 1; }
-.rp.is-nd .rp-tag { background: #5b636b; }
+.rp.has-tag .rp-tag { opacity: 1; }
 @media (prefers-reduced-motion: reduce) {
   .rp-blob, .rp-core, .rp-lab, .rp-tag { transition: none; }
   .rp.go .rp-rip { animation: none; }
