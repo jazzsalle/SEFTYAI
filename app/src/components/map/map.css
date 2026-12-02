@@ -370,6 +370,13 @@
 .rain-play { color: #fff; background: #256ef4; }
 .rain-play[aria-pressed="true"] { background: #464c53; border-color: #464c53; }
 .rain-reset { color: #0b50d0; background: #fff; }
+/* [사유재산 피해 함께 보기] — 켜면 옅은 갈색 바탕 */
+.rain-prv {
+  flex: none; height: 30px; padding: 0 12px; font-family: inherit; font-size: var(--fs-xs); font-weight: 700;
+  color: #5c3a1a; background: #fff; border: 1px solid #a8763f; border-radius: 6px; cursor: pointer;
+}
+.rain-prv[aria-pressed="true"] { background: #f6ede4; border-color: #8a5a2b; box-shadow: inset 0 0 0 1px #8a5a2b; }
+.rain-prv:focus-visible { outline: 2px solid #256ef4; outline-offset: 2px; }
 .rain-now { margin-left: auto; display: flex; align-items: baseline; gap: 4px; color: #464c53; }
 .rain-now b { font-size: calc(24px * var(--fs-scale)); line-height: 1; color: #0b50d0; font-variant-numeric: tabular-nums; }
 .rain-now strong { color: #0b50d0; }
@@ -410,6 +417,7 @@
 .rain-key span { display: inline-flex; align-items: center; gap: 5px; }
 .k-dot, .k-nd { flex: none; display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
 .k-nd { background: #d5d9dd; border: 1.5px dashed #6d7580; }
+.k-dot.is-prv { width: 8px; height: 8px; }
 .k-tag { font-style: normal; font-weight: 700; font-size: calc(10px * var(--fs-scale)); color: #fff; background: #256ef4; border-radius: 999px; padding: 0 6px; }
 .k-st { width: 0; height: 0; border-left: 6px solid transparent; border-right: 6px solid transparent; border-bottom: 10px solid #464c53; }
 /* 오른쪽 — 켜진 곳 목록 / 고른 곳 */
@@ -474,6 +482,7 @@
 .rain-kind.is-dmg { background: #f6ede4; color: #8a5a2b; }
 .rain-kind.is-119 { background: #ecf2fe; color: #0b50d0; }
 .rain-kind.is-nd { background: #eceef0; color: #464c53; }
+.rain-kind.is-prv { background: #fbf3e6; color: #6b4420; }
 .rain-why { background: #f4f5f6; border-radius: 5px; padding: 4px 8px; color: #464c53; }
 .rain-rec { display: flex; flex-direction: column; gap: 4px; padding: 6px 0; border-top: 1px solid #e6e8ea; }
 .rain-rec-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; }
@@ -487,6 +496,8 @@
 .rain-rec-st { color: #464c53; }
 .rain-rec-st b { color: #1e2124; }
 .rain-rec-st b.is-119 { color: #0b50d0; }
+.rain-rec-d { color: #464c53; }
+.rain-rec-d b { color: #1e2124; }
 .rain-note { color: #8a5c00; background: #fff3db; border-radius: 5px; padding: 2px 8px; font-size: calc(11.5px * var(--fs-scale)); }
 /* 누적 보기 / 강우량별 보기 · 강우량별 구간 */
 .rain-seg.rain-vm { margin-left: 0; }
@@ -515,6 +526,11 @@
 .rain-kv dd { margin: 0; font-variant-numeric: tabular-nums; }
 .rain-kv dd.is-e { color: #8f969d; }
 .rain-fr { padding: 4px 8px; border-radius: 5px; background: #f4f5f6; line-height: 1.5; }
+.rain-dh small { margin-left: 2px; font-weight: 500; color: #6d7580; }
+/* [과거 피해 상세] — 공공시설 피해·복구 기록 한 건 */
+.rain-pub { display: grid; gap: 4px; margin-top: 6px; padding: 8px 10px; border-radius: 6px; background: #f4f5f6; }
+.rain-pub-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.rain-pub-h span { color: #6d7580; font-size: var(--fs-2xs); }
 /* 지도 위 지점 — 번짐(파랑 물방울) · 물결 · 점(피해 갈색 / 119 파랑 / 자료 없음 무채색) · 이름 · 119 태그 */
 .rp { position: relative; width: 0; height: 0; pointer-events: none; --r: 34px; }
 .rp.is-area { --r: 56px; }
@@ -536,6 +552,11 @@
 }
 .rp.is-on .rp-core, .rp.is-nd .rp-core { transform: scale(1); visibility: visible; transition: transform 0.45s cubic-bezier(0.3, 1.5, 0.5, 1), visibility 0s; }
 .rp.is-nd .rp-core { background: #d5d9dd; border: 2px dashed #6d7580; box-shadow: none; }
+/* 사유재산 피해(리별 건수) — 작은 점·작은 번짐 */
+.rp.is-prv { --r: 24px; }
+.rp.is-prv .rp-core { left: -6px; top: -6px; width: 12px; height: 12px; border-width: 2px; }
+/* 사유재산 점은 곳이 많아 이름은 고른 곳만 */
+.rp.is-prv.show-lab:not(.is-sel) .rp-lab { opacity: 0; }
 .rp.is-sel .rp-core { box-shadow: 0 0 0 2px #fff, 0 0 0 4.5px #1e2124; }
 .rp-core:focus-visible { outline: 3px solid #256ef4; outline-offset: 2px; }
 .rp-lab {
