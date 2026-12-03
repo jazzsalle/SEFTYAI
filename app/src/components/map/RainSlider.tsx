@@ -4,7 +4,7 @@
  *
  * 단추는 지도 오른쪽 위에 늘 있다. 누르면 지금 기준지역(시·도 / 시·군·구 / 읍·면·동)으로 우리 서버(/api/rain/points)에 묻고,
  * 지점이 있으면 지도를 그 행정경계로 맞춘 뒤 막대를 연다. 자료 없음·오류·전국은 안내 창으로 알린다.
- * 막대: 3시간·12시간·호우 기간 누적 탭, 누적 보기(막대 값 이하 모두) / 강우량별 보기(막대 바로 아래 구간만, 사건마다 따로), 재생.
+ * 막대: 3시간·12시간·24시간 탭(재난 기간 합계는 점 카드·상세에 정보로만 — 12-03), 누적 보기(막대 값 이하 모두) / 강우량별 보기(막대 바로 아래 구간만, 사건마다 따로), 재생.
  * 지점 = 법정동·리(12-02 서기관 결합 방식) — 공공시설 피해·복구 기록(한 건씩) · 사유재산 피해(리별 건수, [사유재산 피해 함께 보기]로 켬) · 119 신고.
  * 지점을 누르면 지도 오른쪽 슬라이드 패널(12-02)에 회의 룰셋 단계 ①~⑤ — ① 지역 ② 관측소 ③ 기후 극값
  * ④ 취약지역(홍수위험지도 T3Q-36·EXT-01 보기 · 위험·취약지역 지정 T3Q-05 — 겹침·거리 판단은 하지 않는다)
@@ -31,7 +31,7 @@ import { scaledPx } from "@/lib/fontScale";
 import { baseKey, baseName, baseWire, type BaseRegion } from "@/lib/baseRegion";
 import { fetchT3qData, useT3qData } from "@/lib/t3qData";
 import {
-  UNSURE_ST, WINS, WIN_ORDER, bandOf, litAt, litRecs, reportsOf, shownValue, weakest, winMax, withoutPrv,
+  UNSURE_ST, WINS, WIN_ORDER, bandOf, litAt, litRecs, reportsOf, shownValue, weakest, winMax, withoutPrv, forWin,
   type RainMode, type RainPoint, type RainPoints, type RainRec, type RainStation, type RainWin,
 } from "@/lib/rainMatch";
 import { sigunguShapes } from "../summary/MapSummary";
@@ -142,7 +142,8 @@ export default function RainSlider({ map, base, summaryOn = false, onSummaryOff 
   const open = phase === "open" && !!data;
   const w = WINS[win];
   const M = winMax(w);
-  const points = useMemo(() => (open ? (prvOn ? data!.points : withoutPrv(data!.points)) : []), [open, data, prvOn]);
+  // 이 탭에 값이 없는 곳은 이 탭에서만 「강우 자료 없음」(예: 3시간·12시간만 있고 24시간이 없는 곳)
+  const points = useMemo(() => (open ? forWin(prvOn ? data!.points : withoutPrv(data!.points), win) : []), [open, data, prvOn, win]);
   const lit = useMemo(() => (open ? litAt(points, win, mm, mode) : null), [open, points, win, mm, mode]);
   const onIds = useMemo(() => new Set(lit?.on.map((p) => p.id) ?? []), [lit]);
   const selP = points.find((p) => p.id === sel) ?? null;
@@ -629,7 +630,7 @@ export default function RainSlider({ map, base, summaryOn = false, onSummaryOff 
           <div className="rain-seg" role="group" aria-label="강우 기준 시간">
             {WIN_ORDER.map((k) => (
               <button key={k} type="button" aria-pressed={win === k} onClick={() => changeWin(k)}>
-                {k === "tot" ? "호우 기간 누적" : WINS[k].label.replace(" 누적", "")}
+                {WINS[k].label.replace(" 누적", "")}
               </button>
             ))}
           </div>
@@ -709,7 +710,7 @@ export default function RainSlider({ map, base, summaryOn = false, onSummaryOff 
               {isBand && `강우량별 보기 — 막대 바로 아래 ${band}mm 구간의 비에서 피해·신고가 난 곳만 켜집니다(사건마다 따로). `}
               {w.marks.length
                 ? `노랑 = 호우주의보 기준부터 · 빨강 = 호우경보 기준부터(기상청 ${w.label.replace(" 누적", "")} 기준, 특보는 3시간·12시간 중 하나만 넘어도 발표)`
-                : "호우 기간 누적에는 특보 기준 눈금이 없습니다(기상청 특보는 3시간·12시간 기준)"}
+                : `${w.label.replace(" 누적", "")}에는 특보 기준 눈금이 없습니다(기상청 호우특보는 3시간·12시간 기준)`}
             </p>
             <p className="rain-key" aria-label="범례">
               <span><i className="k-dot" style={{ background: DAMAGE }} />공공시설 피해</span>
@@ -899,17 +900,18 @@ function RecBlock({ p, r, win, isLit, onDetail }: { p: RainPoint; r: RainRec; wi
         <span>{r.dates.join("·")}</span>
         {isLit && <em>이 비에서 켜짐</em>}
       </p>
-      {r.v3 == null && r.v12 == null ? (
+      {r.v3 == null && r.v12 == null && r.v24 == null ? (
         <p className="rain-why">관측소 {r.st} — 그 기간 강우 자료 없음</p>
       ) : (
         <dl className="rain-nums">
           <div className={win === "3h" ? "is-cur" : ""}><dt>최대 3시간</dt><dd>{fmt(r.v3)}</dd></div>
           <div className={win === "12h" ? "is-cur" : ""}><dt>최대 12시간</dt><dd>{fmt(r.v12)}</dd></div>
-          <div className={win === "tot" ? "is-cur" : ""}><dt>호우 기간 누적</dt><dd>{fmt(r.vt)}</dd></div>
+          <div className={win === "24h" ? "is-cur" : ""}><dt>최대 24시간</dt><dd>{fmt(r.v24)}</dd></div>
         </dl>
       )}
       <p className="rain-rec-st">
         가까운 관측소 <b>{r.st}</b>
+        {r.vt != null && <> · 재난 기간 합계 <b>{fmt(r.vt)}</b></>}
         {r.n119 > 0 && <> · 119 신고 <b className="is-119">{r.n119}건</b></>}
         {fire.event && <> · 사건 {fire.event}</>}
       </p>
@@ -966,7 +968,7 @@ function DamageDetail({ p, r }: { p: RainPoint; r: RainRec }) {
           </p>
         ))}
       <p className="rain-dh">그때 내린 비</p>
-      {kv([["관측소", `${r.st} 관측소`], ["최대 3시간", fmt(r.v3)], ["최대 12시간", fmt(r.v12)], ["호우 기간 누적", fmt(r.vt)]])}
+      {kv([["관측소", `${r.st} 관측소`], ["최대 3시간", fmt(r.v3)], ["최대 12시간", fmt(r.v12)], ["최대 24시간", fmt(r.v24)], ["재난 기간 합계", fmt(r.vt)]])}
     </>
   );
 }

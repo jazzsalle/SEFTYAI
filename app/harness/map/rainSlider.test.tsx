@@ -6,7 +6,7 @@
 // npx vitest run harness/map/rainSlider
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { WINS, isUnsure, kindOf, litAt, litRecs, reportsOf, weakest, winMax, withoutPrv, type RainPoint } from "@/lib/rainMatch";
+import { WINS, forWin, isUnsure, kindOf, litAt, litRecs, reportsOf, weakest, winMax, withoutPrv, type RainPoint } from "@/lib/rainMatch";
 import { rainPointsFor } from "@/lib/server/rainSample";
 import type { BaseRegion } from "@/lib/baseRegion";
 import RainSlider from "@/components/map/RainSlider";
@@ -45,7 +45,7 @@ describe("rainMatch — 영천 샘플(서기관 결합 방식)", () => {
     expect(p).toHaveLength(87);
     expect(p.every((x) => x.id && x.name && x.type && x.addr)).toBe(true);
     // 2024.7 은 관측소마다 비가 달라 막대에서 차례로 켜진다
-    expect(new Set(ev("2024.7.8.~19. 호우").filter((r) => r.pub).map((r) => r.vt)).size).toBeGreaterThan(3);
+    expect(new Set(ev("2024.7.8.~19. 호우").filter((r) => r.pub).map((r) => r.v3)).size).toBeGreaterThan(3);
   });
   it("사유재산 피해 — 리별 건수·종류별 건수만(개인 지번·금액 없음)", () => {
     const n = (e: string) => ev(e).reduce((a, r) => a + (r.prv?.n ?? 0), 0);
@@ -62,7 +62,7 @@ describe("rainMatch — 영천 샘플(서기관 결합 방식)", () => {
     expect(recsOf(s.points).filter((r) => r.n119 > 0).every((r) => r.eid)).toBe(true);
     // 2025.7 호우 — 신녕·화북이 가까운 기록은 영천 값이 아니라 자료 없음
     expect(ev("2025.7.16.~20. 호우").filter((r) => r.st !== "영천").every((r) => r.v3 == null || r.v3 !== 45.1)).toBe(true);
-    expect(s.points.filter(isUnsure).every((p) => p.recs.some((r) => ["신녕", "화북"].includes(r.st)))).toBe(true);
+    expect(s.points.filter(isUnsure).every((p) => p.recs.some((r) => ["신녕", "화북", "기계", "황성", "산내"].includes(r.st)))).toBe(true);
   });
   it("[사유재산 피해 함께 보기] 끄면 — 사유재산뿐인 곳은 빠지고, 남은 기록으로 종류·자료 없음을 다시 정한다", () => {
     expect(recsOf(pub).some((r) => r.prv)).toBe(false);
@@ -86,7 +86,9 @@ describe("rainMatch — 영천 샘플(서기관 결합 방식)", () => {
     const p = byName("망정동");
     expect(weakest(p, "v3")).toBe(21.2);
     expect(weakest(p, "v12")).toBe(35.8);
-    expect(weakest(p, "vt")).toBe(82.9);
+    expect(weakest(p, "v24")).toBe(51.9);
+    // 재난 기간 합계는 막대에 쓰지 않고 정보로만
+    expect(p.recs.find((r) => r.v3 === 21.2)?.vt).toBe(82.9);
   });
   it("누적 보기 — 막대 값 이하만 켜진다 · 셈은 켜진 기록만 · 자료 없는 곳은 켜짐에서 빠지고 따로", () => {
     for (const ps of [s.points, pub]) {
@@ -120,7 +122,7 @@ describe("rainMatch — 영천 샘플(서기관 결합 방식)", () => {
     expect(reportsOf(nd)).toBe(1);
     expect(litAt(pub, "3h", 0).tags.size).toBe(0);
     for (const ps of [s.points, pub]) {
-      for (const k of ["3h", "12h", "tot"] as const) {
+      for (const k of ["3h", "12h", "24h"] as const) {
         for (const mode of ["cum", "band"] as const) {
           for (let mm = 0; mm <= winMax(WINS[k]); mm += 0.5) {
             const a = litAt(ps, k, mm, mode);
@@ -138,7 +140,7 @@ describe("rainMatch — 영천 샘플(서기관 결합 방식)", () => {
   });
   it("끝 「그 이상」 칸 — 누적은 자료 있는 곳 모두", () => {
     for (const ps of [s.points, pub]) {
-      for (const k of ["3h", "12h", "tot"] as const) {
+      for (const k of ["3h", "12h", "24h"] as const) {
         const a = litAt(ps, k, winMax(WINS[k]));
         expect(a.over).toBe(true);
         expect(a.on).toHaveLength(ps.filter((p) => !p.nodata && weakest(p, WINS[k].key) != null).length);
@@ -146,10 +148,27 @@ describe("rainMatch — 영천 샘플(서기관 결합 방식)", () => {
       }
     }
   });
-  it("특보 기준 눈금 — 3시간 60·90, 12시간 110·180, 누적은 없음", () => {
+  it("24시간 탭 — 그 관측소·재난 기간 최대 24시간(질의기록 13~22번), 값이 없으면 이 탭에서만 강우 자료 없음", () => {
+    const all = recsOf(s.points).filter((r) => r.v3 != null);
+    const v = (st: string, e: string) => new Set(all.filter((r) => r.st === st && r.ev === e).map((r) => r.v24));
+    expect(v("영천", "2024.7.8.~19. 호우")).toEqual(new Set([158.8]));
+    expect(v("영천", "2025.7.16.~20. 호우")).toEqual(new Set([98.5]));
+    expect(v("영천", "2024.6.29.~7.2. 호우")).toEqual(new Set([51.9]));
+    expect(v("하양", "2024.7.8.~19. 호우")).toEqual(new Set([183]));
+    expect(v("죽장", "2024.7.8.~19. 호우")).toEqual(new Set([100]));
+    for (const st of ["신녕", "화북", "기계", "황성", "산내"]) expect(v(st, "2024.7.8.~19. 호우")).toEqual(new Set([null]));
+    // 3시간·12시간 탭은 그대로, 24시간 탭에서만 무채색
+    const g = forWin(s.points, "24h");
+    expect(forWin(s.points, "3h")).toEqual(s.points);
+    const sn = g.find((p) => !byName(p.name).nodata && p.nodata)!;
+    expect(["신녕", "화북", "기계", "황성", "산내"].map((x) => `가까운 ${x} 관측소의 그 기간(2024.7.8.~19.) 24시간 강우 자료 없음`)).toContain(sn.nodata);
+    expect(g.filter((p) => p.nodata).length).toBe(s.points.filter((p) => p.nodata || weakest(p, "v24") == null).length);
+    expect(litAt(g, "24h", winMax(WINS["24h"])).on.every((p) => weakest(p, "v24") != null)).toBe(true);
+  });
+  it("특보 기준 눈금 — 3시간 60·90, 12시간 110·180, 24시간은 없음", () => {
     expect(WINS["3h"].marks.map((m) => m.mm)).toEqual([60, 90]);
     expect(WINS["12h"].marks.map((m) => m.mm)).toEqual([110, 180]);
-    expect(WINS.tot.marks).toEqual([]);
+    expect(WINS["24h"].marks).toEqual([]);
   });
 });
 
@@ -303,8 +322,11 @@ describe("RainSlider — 막대", () => {
     expect(container.textContent).toContain("호우주의보 110mm");
     expect(container.textContent).toContain("호우경보 180mm");
     expect(container.querySelector(".rain-sum")!.textContent).toContain("켜진 곳 0곳");
-    fireEvent.click(screen.getByRole("button", { name: "호우 기간 누적" }));
+    fireEvent.click(screen.getByRole("button", { name: "24시간" }));
     expect(container.textContent).toContain("특보 기준 눈금이 없습니다");
+    // 24시간 값이 없는 곳(2024.7 신녕·화북·기계·황성·산내)은 이 탭에서만 무채색
+    expect(container.querySelector(".rain-sum")!.textContent).toContain(`강우 자료 없는 곳 ${forWin(pub, "24h").filter((p) => p.nodata).length}곳`);
+    expect(forWin(pub, "24h").filter((p) => p.nodata).length).toBeGreaterThan(pub.filter((p) => p.nodata).length);
   });
 });
 

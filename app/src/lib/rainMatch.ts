@@ -43,6 +43,9 @@ export interface RainRec {
   st: string;
   v3: number | null;
   v12: number | null;
+  /** 그 재난 기간의 최대 24시간(12-03 — 막대 셋째 탭을 「호우 기간 누적」에서 바꿈, 기간 길이가 기록마다 달라 견줄 수 없어서) */
+  v24: number | null;
+  /** 재난 기간 합계 — 막대에는 쓰지 않고 점 카드·상세에 정보로만 */
   vt: number | null;
   /** 119 신고 날(月.日) — 피해 기록은 날 대신 재난 기간 */
   dates: string[];
@@ -87,7 +90,7 @@ export interface RainPoints {
   stations: RainStation[];
 }
 
-export type RainWin = "3h" | "12h" | "tot";
+export type RainWin = "3h" | "12h" | "24h";
 export type RainMode = "cum" | "band";
 export interface RainMark {
   mm: number;
@@ -96,7 +99,7 @@ export interface RainMark {
 }
 export interface RainWinDef {
   label: string;
-  key: "v3" | "v12" | "vt";
+  key: "v3" | "v12" | "v24";
   /** 이 값을 넘는 비는 막대 끝 「그 이상」 빗금 칸 하나로 */
   cap: number;
   /** 기상청 호우 특보 기준(3시간 60·90, 12시간 110·180) */
@@ -114,9 +117,9 @@ export const WINS: Record<RainWin, RainWinDef> = {
     label: "12시간 누적", key: "v12", cap: 200, scale: [0, 50, 100, 150, 200], basis: "가장 가까운 관측소의 12시간 누적 강우 기준",
     marks: [{ mm: 110, text: "호우주의보 110mm", kind: "adv" }, { mm: 180, text: "호우경보 180mm", kind: "warn" }],
   },
-  tot: { label: "호우 기간 누적", key: "vt", cap: 300, scale: [0, 100, 200, 300], basis: "가장 가까운 관측소의 호우 기간 누적 강우 기준", marks: [] },
+  "24h": { label: "24시간 누적", key: "v24", cap: 200, scale: [0, 50, 100, 150, 200], basis: "가장 가까운 관측소의 24시간 누적 강우 기준", marks: [] },
 };
-export const WIN_ORDER: RainWin[] = ["3h", "12h", "tot"];
+export const WIN_ORDER: RainWin[] = ["3h", "12h", "24h"];
 
 /** 막대 끝 값 — 끝 12% 는 「그 이상」 칸 */
 export const winMax = (w: RainWinDef): number => Math.round((w.cap / 0.88) * 2) / 2;
@@ -129,11 +132,11 @@ export const weakest = (p: RainPoint, key: RainWinDef["key"]): number | null => 
   return v.length ? Math.min(...v) : null;
 };
 export const reportsOf = (p: RainPoint): number => p.recs.reduce((a, r) => a + r.n119, 0);
-/** 신녕·화북 관측소 값이 들어간 곳 — 질의 답마다 자료가 있다·없다가 달라 확인 필요 */
-export const UNSURE_ST = ["신녕", "화북"];
+/** 질의 답마다 그 기간 자료가 있다·없다가 달라 확인 필요한 관측소 — 신녕·화북(11-30), 기계·황성·산내(12-03 24시간 질의에서 2024.7 자료 없음) */
+export const UNSURE_ST = ["신녕", "화북", "기계", "황성", "산내"];
 export const isUnsure = (p: RainPoint): boolean => p.recs.some((r) => r.v3 != null && UNSURE_ST.includes(r.st));
 
-const hasRain = (r: RainRec) => r.v3 != null || r.v12 != null || r.vt != null;
+const hasRain = (r: RainRec) => r.v3 != null || r.v12 != null || r.v24 != null;
 /** 기록으로 정하는 지점 종류 */
 export const kindOf = (recs: RainRec[]): RainPoint["kind"] =>
   recs.some((r) => r.pub?.length) ? "dmg" : recs.some((r) => r.prv) ? "prv" : "119";
@@ -143,6 +146,15 @@ export const noDataOf = (recs: RainRec[]): string | undefined => {
   const r = recs[0];
   return `가까운 ${r.st} 관측소의 그 기간(${r.ev.replace(/ 호우$/, "")}) 강우 자료 없음`;
 };
+/** 이 탭에서 강우 자료가 없는 곳 — 모든 기록에 이 시간 값이 없으면 그 까닭을 달아 무채색으로(3시간·12시간 값만 있고 24시간이 없는 곳 등, 12-03) */
+export function forWin(points: RainPoint[], win: RainWin): RainPoint[] {
+  const w = WINS[win];
+  return points.map((p) => {
+    if (p.nodata || weakest(p, w.key) != null) return p;
+    const r = p.recs.find((x) => x.v3 != null || x.v12 != null) ?? p.recs[0];
+    return { ...p, nodata: `가까운 ${r.st} 관측소의 그 기간(${r.ev.replace(/ 호우$/, "")}) ${w.label.replace(" 누적", "")} 강우 자료 없음` };
+  });
+}
 /** 사유재산 피해를 뺀 지점 — 사유재산뿐인 곳은 빠지고, 종류·자료 없음은 남은 기록으로 다시 정한다 */
 export function withoutPrv(points: RainPoint[]): RainPoint[] {
   return points.flatMap((p) => {
