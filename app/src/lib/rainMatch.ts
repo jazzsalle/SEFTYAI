@@ -132,9 +132,6 @@ export const weakest = (p: RainPoint, key: RainWinDef["key"]): number | null => 
   return v.length ? Math.min(...v) : null;
 };
 export const reportsOf = (p: RainPoint): number => p.recs.reduce((a, r) => a + r.n119, 0);
-/** 질의 답마다 그 기간 자료가 있다·없다가 달라 확인 필요한 관측소 — 신녕·화북(11-30), 기계·황성·산내(12-03 24시간 질의에서 2024.7 자료 없음) */
-export const UNSURE_ST = ["신녕", "화북", "기계", "황성", "산내"];
-export const isUnsure = (p: RainPoint): boolean => p.recs.some((r) => r.v3 != null && UNSURE_ST.includes(r.st));
 
 const hasRain = (r: RainRec) => r.v3 != null || r.v12 != null || r.v24 != null;
 /** 기록으로 정하는 지점 종류 */

@@ -457,7 +457,7 @@
 .rain-panel .rain-stp:first-child { border-top: 0; }
 .rain-panel .rain-stp > div { gap: 6px; }
 .rain-panel .rain-kind, .rain-panel .rain-chip, .rain-panel .rain-rec-h em, .rain-panel .rain-nums dt { font-size: var(--fs-2xs); }
-.rain-panel .rain-sub2, .rain-panel .rain-note, .rain-panel .rain-why { font-size: var(--fs-xs); }
+.rain-panel .rain-sub2, .rain-panel .rain-why { font-size: var(--fs-xs); }
 .rain-panel .rain-tags button { min-height: 34px; padding: 0 14px; font-size: var(--fs-xs); }
 .rain-panel .rain-nums div { padding: 6px 8px; }
 .rain-panel .rain-nums dd { font-size: var(--fs-m); }
@@ -498,7 +498,6 @@
 .rain-rec-st b.is-119 { color: #0b50d0; }
 .rain-rec-d { color: #464c53; }
 .rain-rec-d b { color: #1e2124; }
-.rain-note { color: #8a5c00; background: #fff3db; border-radius: 5px; padding: 2px 8px; font-size: calc(11.5px * var(--fs-scale)); }
 /* 누적 보기 / 강우량별 보기 · 강우량별 구간 */
 .rain-seg.rain-vm { margin-left: 0; }
 .rain-rail .rain-bandhi { background: #0b50d0; }

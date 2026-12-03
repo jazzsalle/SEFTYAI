@@ -6,7 +6,7 @@
 // npx vitest run harness/map/rainSlider
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { WINS, forWin, isUnsure, kindOf, litAt, litRecs, reportsOf, weakest, winMax, withoutPrv, type RainPoint } from "@/lib/rainMatch";
+import { WINS, forWin, kindOf, litAt, litRecs, reportsOf, weakest, winMax, withoutPrv, type RainPoint } from "@/lib/rainMatch";
 import { rainPointsFor } from "@/lib/server/rainSample";
 import type { BaseRegion } from "@/lib/baseRegion";
 import RainSlider from "@/components/map/RainSlider";
@@ -62,7 +62,10 @@ describe("rainMatch — 영천 샘플(서기관 결합 방식)", () => {
     expect(recsOf(s.points).filter((r) => r.n119 > 0).every((r) => r.eid)).toBe(true);
     // 2025.7 호우 — 신녕·화북이 가까운 기록은 영천 값이 아니라 자료 없음
     expect(ev("2025.7.16.~20. 호우").filter((r) => r.st !== "영천").every((r) => r.v3 == null || r.v3 !== 45.1)).toBe(true);
-    expect(s.points.filter(isUnsure).every((p) => p.recs.some((r) => ["신녕", "화북", "기계", "황성", "산내"].includes(r.st)))).toBe(true);
+    // 2024.7 호우 — 신녕·화북·기계·황성·산내는 관측소를 하나씩 다시 물으니 「자료 없음」(질의기록 13·16·17·20·21·22번) → 예전 답 값은 쓰지 않는다
+    const five = ev("2024.7.8.~19. 호우").filter((r) => ["신녕", "화북", "기계", "황성", "산내"].includes(r.st));
+    expect(five.length).toBeGreaterThan(0);
+    expect(five.every((r) => r.v3 == null && r.v12 == null && r.v24 == null && r.vt == null)).toBe(true);
   });
   it("[사유재산 피해 함께 보기] 끄면 — 사유재산뿐인 곳은 빠지고, 남은 기록으로 종류·자료 없음을 다시 정한다", () => {
     expect(recsOf(pub).some((r) => r.prv)).toBe(false);
@@ -78,9 +81,10 @@ describe("rainMatch — 영천 샘플(서기관 결합 방식)", () => {
     expect(mp.recs.map((r) => r.ev)).toEqual(["2024.6.29.~7.2. 호우", "2024.7.8.~19. 호우"]);
     expect(mp.recs[1].prv).toBeUndefined();
     expect(mp.kind).toBe("dmg");
-    // 신녕면 완전리 — 사유재산(2024.7, 신녕 관측소 비)을 빼면 강우 자료 없는 119 신고만
-    expect(byName("신녕면 완전리").nodata).toBeFalsy();
+    // 신녕면 완전리 — 2024.6.29.(119)·2024.7.(사유재산) 모두 신녕 관측소 자료 없음 · 사유재산을 빼면 119 신고만
+    expect(byName("신녕면 완전리").nodata).toBe("가까운 신녕 관측소의 그 기간(2024.6.29.~7.2.) 강우 자료 없음");
     expect(byName("신녕면 완전리", pub).nodata).toBe("가까운 신녕 관측소의 그 기간(2024.6.29.~7.2.) 강우 자료 없음");
+    expect(byName("신녕면 완전리", pub).recs.map((r) => r.ev)).toEqual(["2024.6.29.~7.2. 호우"]);
   });
   it("한 곳에 기록이 여럿이면 가장 약한 비 — 망정동은 2024.6.29.~7.2. 호우(3시간 21.2mm)", () => {
     const p = byName("망정동");
@@ -149,21 +153,24 @@ describe("rainMatch — 영천 샘플(서기관 결합 방식)", () => {
     }
   });
   it("24시간 탭 — 그 관측소·재난 기간 최대 24시간(질의기록 13~22번), 값이 없으면 이 탭에서만 강우 자료 없음", () => {
-    const all = recsOf(s.points).filter((r) => r.v3 != null);
-    const v = (st: string, e: string) => new Set(all.filter((r) => r.st === st && r.ev === e).map((r) => r.v24));
+    const v = (st: string, e: string) => new Set(recsOf(s.points).filter((r) => r.st === st && r.ev === e).map((r) => r.v24));
     expect(v("영천", "2024.7.8.~19. 호우")).toEqual(new Set([158.8]));
     expect(v("영천", "2025.7.16.~20. 호우")).toEqual(new Set([98.5]));
     expect(v("영천", "2024.6.29.~7.2. 호우")).toEqual(new Set([51.9]));
     expect(v("하양", "2024.7.8.~19. 호우")).toEqual(new Set([183]));
     expect(v("죽장", "2024.7.8.~19. 호우")).toEqual(new Set([100]));
     for (const st of ["신녕", "화북", "기계", "황성", "산내"]) expect(v(st, "2024.7.8.~19. 호우")).toEqual(new Set([null]));
-    // 3시간·12시간 탭은 그대로, 24시간 탭에서만 무채색
-    const g = forWin(s.points, "24h");
+    // 3시간 값이 있는 기록은 모두 24시간 값도 있다 — 지금 샘플은 탭마다 자료 없는 곳이 같다
+    expect(recsOf(s.points).every((r) => (r.v3 == null) === (r.v24 == null))).toBe(true);
     expect(forWin(s.points, "3h")).toEqual(s.points);
-    const sn = g.find((p) => !byName(p.name).nodata && p.nodata)!;
-    expect(["신녕", "화북", "기계", "황성", "산내"].map((x) => `가까운 ${x} 관측소의 그 기간(2024.7.8.~19.) 24시간 강우 자료 없음`)).toContain(sn.nodata);
-    expect(g.filter((p) => p.nodata).length).toBe(s.points.filter((p) => p.nodata || weakest(p, "v24") == null).length);
-    expect(litAt(g, "24h", winMax(WINS["24h"])).on.every((p) => weakest(p, "v24") != null)).toBe(true);
+    expect(forWin(s.points, "24h")).toEqual(s.points);
+    // 어떤 탭 값만 없으면 그 탭에서만 무채색(까닭 표시)
+    const p0 = byName("망정동");
+    const only = { ...p0, recs: p0.recs.map((r) => ({ ...r, v24: null })) };
+    const [g] = forWin([only], "24h");
+    expect(g.nodata).toBe("가까운 영천 관측소의 그 기간(2024.6.29.~7.2.) 24시간 강우 자료 없음");
+    expect(forWin([only], "3h")[0].nodata).toBeUndefined();
+    expect(litAt([g], "24h", winMax(WINS["24h"])).on).toHaveLength(0);
   });
   it("특보 기준 눈금 — 3시간 60·90, 12시간 110·180, 24시간은 없음", () => {
     expect(WINS["3h"].marks.map((m) => m.mm)).toEqual([60, 90]);
@@ -283,9 +290,9 @@ describe("RainSlider — 막대", () => {
     fireEvent.change(slider, { target: { value: "125" } });
     expect(slider.getAttribute("aria-valuetext")).toBe("3시간 누적 120mm 이상");
     expect(sum()).toContain(`켜진 곳 ${litAt(pub, "3h", winMax(WINS["3h"])).on.length}곳`);
-    // 끝까지 올려도 강우 자료 없는 기록(2025.7 신녕·화북 근처 7건)은 켜지지 않는다
+    // 끝까지 올려도 강우 자료 없는 기록(2025.7 신녕·화북 근처 7건 + 2024.7 신녕·화북·기계·황성·산내 근처 23건)은 켜지지 않는다
     const noRain = recsOf(pub).filter((r) => r.v3 == null).reduce((a, r) => a + (r.pub?.length ?? 0), 0);
-    expect(noRain).toBe(7);
+    expect(noRain).toBe(30);
     expect(sum()).toContain(`공공시설 피해 ${87 - noRain}건`);
     expect(screen.getByRole("button", { name: "▶ 재생" })).toBeTruthy();
     expect(container.textContent).not.toMatch(/[A-Za-z]{3,}/); // 화면 글은 한국어만
@@ -324,9 +331,7 @@ describe("RainSlider — 막대", () => {
     expect(container.querySelector(".rain-sum")!.textContent).toContain("켜진 곳 0곳");
     fireEvent.click(screen.getByRole("button", { name: "24시간" }));
     expect(container.textContent).toContain("특보 기준 눈금이 없습니다");
-    // 24시간 값이 없는 곳(2024.7 신녕·화북·기계·황성·산내)은 이 탭에서만 무채색
     expect(container.querySelector(".rain-sum")!.textContent).toContain(`강우 자료 없는 곳 ${forWin(pub, "24h").filter((p) => p.nodata).length}곳`);
-    expect(forWin(pub, "24h").filter((p) => p.nodata).length).toBeGreaterThan(pub.filter((p) => p.nodata).length);
   });
 });
 
@@ -394,12 +399,15 @@ describe("RainSlider — 고른 곳 패널(룰셋 단계 ①~⑤)", () => {
     // 막대는 열린 채
     expect(screen.getByRole("slider")).toBeTruthy();
   });
-  it("신녕 값은 확인 필요 · 자료 없는 곳도 고를 수 있다 · × 로 닫는다", async () => {
+  it("자료 없는 곳도 고를 수 있다(까닭 표시) · × 로 닫는다", async () => {
     const { container } = await openYc();
     fireEvent.change(screen.getByRole("slider"), { target: { value: "80" } });
-    const sn = pub.find((p) => !p.nodata && p.recs.some((r) => r.st === "신녕" && r.v3 != null))!;
+    // 2024.7 신녕 관측소 — 다시 물으니 자료 없음
+    const sn = pub.find((p) => p.nodata === "가까운 신녕 관측소의 그 기간(2024.7.8.~19.) 강우 자료 없음")!;
     fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${sn.name}`) }));
-    expect(container.querySelector(".rain-panel")!.textContent).toContain("신녕 관측소 값은 두 질의 답이 달라 확인 필요");
+    const sp = screen.getByRole("complementary", { name: sn.name }).textContent!;
+    expect(sp).toContain("가까운 신녕 관측소의 그 기간(2024.7.8.~19.) 강우 자료 없음");
+    expect(sp).not.toContain("확인 필요");
     // 매양리 2024.9.18. 신고 — 사건(9.11.~18.)이 호우(9.19.~21.)와 달라 비를 붙이지 않는다
     fireEvent.click(screen.getByRole("button", { name: /^신녕면 매양리/ }));
     const my = screen.getByRole("complementary", { name: "신녕면 매양리" }).textContent!;

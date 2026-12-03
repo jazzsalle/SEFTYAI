@@ -31,7 +31,7 @@ import { scaledPx } from "@/lib/fontScale";
 import { baseKey, baseName, baseWire, type BaseRegion } from "@/lib/baseRegion";
 import { fetchT3qData, useT3qData } from "@/lib/t3qData";
 import {
-  UNSURE_ST, WINS, WIN_ORDER, bandOf, litAt, litRecs, reportsOf, shownValue, weakest, winMax, withoutPrv, forWin,
+  WINS, WIN_ORDER, bandOf, litAt, litRecs, reportsOf, shownValue, weakest, winMax, withoutPrv, forWin,
   type RainMode, type RainPoint, type RainPoints, type RainRec, type RainStation, type RainWin,
 } from "@/lib/rainMatch";
 import { sigunguShapes } from "../summary/MapSummary";
@@ -827,7 +827,6 @@ function PointCard({ p, area, stations, win, mm, mode, fm, onFm, onDetail }: {
       <Step n="①" k="지역"><p>{area} {p.name}</p></Step>
       <Step n="②" k="모니터링할 관측소">
         <p>{st ? `${st.name} 관측소 · ${st.kind}` : "—"}</p>
-        {st && UNSURE_ST.includes(st.name) && <p className="rain-note">{st.name} 관측소 값은 두 질의 답이 달라 확인 필요</p>}
       </Step>
       <Step n="③" k="그 관측소의 비 기록(기후 극값)">
         <p>최대 1시간 — · 최대 24시간 — <Wait /></p>
