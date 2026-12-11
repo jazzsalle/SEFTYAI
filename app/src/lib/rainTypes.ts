@@ -1,0 +1,81 @@
+/**
+ * 강우막대 「비가 이만큼 오면」 — 우리 서버(/api/rain/points)가 주고 화면이 받는 꼴(개발서버 features/rain/types.ts 그대로).
+ * 값은 T3Q-37 응답 그대로 옮긴 것이다(lib/server/rainPoints). 화면·서버가 함께 쓴다.
+ */
+
+/** 강우막대가 서버에 보내는 기준지역 — 화면의 공통 기준지역 그대로(lib/baseRegion baseWire). */
+export interface RainRegion {
+  code: string | null;
+  name: string;
+  level: string;
+}
+
+/** 서버 응답 상태 — 늘 HTTP 200 으로 주고 이것으로 가른다(정보 없음 · 불러오지 못함을 다른 문구로). */
+export type RainStatus = "SUCCESS" | "NO_RESULT" | "NO_REGION" | "REGION_TOO_WIDE" | "FAILED";
+
+export interface RainPub {
+  id: string;
+  name?: string | null;
+  type?: string | null;
+  damageClass?: string | null;
+  what?: string | null;
+  damagedOn?: string | null;
+  addr?: string | null;
+  dmg?: number | null;
+  fix?: number | null;
+  amountStage?: string | null;
+}
+
+export interface RainFire {
+  id: string;
+  reportedAt?: string | null;
+  rescueType?: string | null;
+}
+
+/** 한 자리 · 한 재난의 기록과 그때 내린 비(T3Q-37 그대로). */
+export interface RainRec {
+  eventId?: string | null;
+  event: string;
+  from?: string | null;
+  to?: string | null;
+  stationId?: string | null;
+  station?: string | null;
+  v1?: number | null;
+  v3?: number | null;
+  v12?: number | null;
+  /** 최대 24시간 — T3Q 회신 대기라 늘 null(비워 둔다). */
+  v24?: number | null;
+  total?: number | null;
+  nullReason?: string | null;
+  pub: RainPub[];
+  prv?: { n: number; kinds: { kind: string; count: number }[] } | null;
+  fire: RainFire[];
+}
+
+/** 지도 점 하나 = 법정동·리 하나. */
+export interface RainPoint {
+  id: string;
+  name: string;
+  fullName: string;
+  lon: number;
+  lat: number;
+  precision?: string | null;
+  recs: RainRec[];
+}
+
+export interface RainStation {
+  id: string;
+  name: string;
+  kind?: string | null;
+  lon: number;
+  lat: number;
+}
+
+export interface RainPointsResult {
+  status: RainStatus;
+  region?: RainRegion | null;
+  points: RainPoint[];
+  stations: RainStation[];
+  unplaced: number;
+  truncated: boolean;
+}

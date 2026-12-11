@@ -54,6 +54,10 @@ interface Props {
   onPicking?: (on: boolean) => void;
   pickedIds?: ReadonlySet<string>;
   onTogglePick?: (f: MapFeature) => void;
+  /** 지도가 보여 주는 답의 열쇠(lib/mapAnswerKey) — 강우막대가 열린 채 새 답이 오거나 다른 답을 고르면 막대를 닫는다 */
+  answerKey?: string;
+  /** 바뀌면 지도에서 잰 거리·면적·반경을 모두 지운다(lib/measure measureResetKey — 새 대화·기준지역·고른 답) */
+  measureKey?: string;
 }
 
 export default function RightPanel(p: Props) {
@@ -205,8 +209,9 @@ function MapPanel(p: Props) {
   // 「지도 표시」(SCR-UNE-207002) 갈래 켜고 끄기는 뺐다(개발서버 e9f6fd2 — 범례 거르기와 겹치고 옛 분류라 범례와 이름이 달랐다)
   const [olMap, setOlMap] = useState<OlMap | null>(null);
   const [summaryOn, setSummaryOn] = useState(false);
-  // 「비가 이만큼 오면」을 누르면 요약 보기를 끈다
-  const [summaryOff, setSummaryOff] = useState(0);
+  // 「비가 이만큼 오면」이 지도에 서 있는가 — 열린 동안 답변 표식·범례 띠·구 거르기 칩을 숨기고, 닫히면 되돌린다(개발서버 MapPane rainOn)
+  const [rain, setRain] = useState({ on: false, byUser: false });
+  const onRain = useCallback((on: boolean, byUser: boolean) => setRain({ on, byUser }), []);
   const adminNames = useAdminNames(p.features);
   // 지도 위 가로 범례가 읽는 것 — 도형이 있는 대상(개발서버 legendFeatures)
   const legendFeatures = useMemo(() => p.features.filter((f) => f.geometry), [p.features]);
@@ -254,9 +259,12 @@ function MapPanel(p: Props) {
         missingItems={p.missingItems}
         resultStatus={p.resultStatus}
         onMap={setOlMap}
+        rain={rain}
+        measureKey={p.measureKey}
+        onPicking={p.onPicking}
         top={
-          // 지도 범례 — 지도 위 가로 띠(개발서버 POC MapLegendPanel). 요약 보기 중에는 숨김
-          !summaryOn && legendFeatures.length > 0 && (
+          // 지도 범례 — 지도 위 가로 띠(개발서버 POC MapLegendPanel). 요약 보기·강우막대 중에는 숨김
+          !summaryOn && !rain.on && legendFeatures.length > 0 && (
             <MapLegendPanel features={legendFeatures} filter={filter} onFilter={setFilter} boundary={DEFAULT_LAYERS.boundary} dimOthers={false} />
           )
         }
@@ -266,16 +274,17 @@ function MapPanel(p: Props) {
           source={p.summary ?? null}
           onActive={setSummaryOn}
           onRegion={(r) => setAreaPick({ scope, label: r.label, ids: new Set(r.ids) })}
-          offToken={summaryOff}
         />
-        {/* 「비가 이만큼 오면」 — 지도 오른쪽 위 단추는 늘 있고, 누르면 기준지역으로 요청한다(김인건 서기관 제안 2026-11-25, 12-01 기획 보강) */}
+        {/* 「비가 이만큼 오면」 — 지도 오른쪽 위 단추는 늘 있고, 누르면 기준지역으로 요청한다(정의서 UFR-004-002-03). 요약 보기 중에는 막는다 */}
         <RainSlider
           map={olMap}
           base={cond.base ?? null}
-          summaryOn={summaryOn}
-          onSummaryOff={() => setSummaryOff((n) => n + 1)}
+          disabled={summaryOn}
+          answerKey={p.answerKey}
+          focusAt={p.focusToken}
+          onShownChange={onRain}
         />
-        {area && !summaryOn && (
+        {area && !summaryOn && !rain.on && (
           <p className="map-area-chip" role="status">
             {area.label}
             <button type="button" onClick={() => setAreaPick(null)} aria-label="구 거르기 풀기">×</button>

@@ -27,6 +27,8 @@ const ROUTES: Record<string, (id?: string) => { method: "GET" | "POST"; path: st
   "T3Q-30": () => ({ method: "POST", path: "/flood-traces/search" }),
   // 하천범람·도시침수지도 속성 — 「비가 이만큼 오면」 점 카드 [홍수위험지도 보기](도형은 EXT-01)
   "T3Q-36": () => ({ method: "POST", path: "/flood-maps/search" }),
+  // 관측소 강우 극값(query station_ids · region_admin_code) — 「비가 이만큼 오면」 점 카드 ③. 보유 자료 안의 최댓값(기상청 공식 극값 아님)
+  "T3Q-38": () => ({ method: "GET", path: "/weather-stations/rain-extremes" }),
 };
 
 export async function POST(req: Request) {
