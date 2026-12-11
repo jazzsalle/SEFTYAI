@@ -74,7 +74,7 @@ export default function MapSummary({ map, source, onActive, onRegion, offToken }
   const activeRef = useRef(onActive);
   activeRef.current = onActive;
   const [chosen, setChosen] = useState<string | null>(null);
-  const state = useSummary(source?.refs);
+  const state = useSummary(source?.refs, source?.t3q);
   const summary = state.kind === "ok" ? state.summary : null;
   const names = useDistrictNames(summary);
   const groups = useMemo(() => summary?.groups ?? [], [summary]);
@@ -145,7 +145,7 @@ export default function MapSummary({ map, source, onActive, onRegion, offToken }
         if (n > 0) out.push(new Style({
           geometry: ft.get("label"),
           text: new Text({
-            text: `${ft.get("name")} ${n}곳`, font: `600 ${scaledPx(11)}px "Pretendard GOV", sans-serif`, fill: new Fill({ color: "#fff" }),
+            text: `${ft.get("name")} ${n}${group.unit ?? "곳"}`, font: `600 ${scaledPx(11)}px "Pretendard GOV", sans-serif`, fill: new Fill({ color: "#fff" }),
             backgroundFill: new Fill({ color: "rgba(19,20,22,0.78)" }), padding: [2, 6, 2, 6], overflow: true,
           }),
         }));
@@ -161,7 +161,7 @@ export default function MapSummary({ map, source, onActive, onRegion, offToken }
         const sig = String(hit.get("sig"));
         const ids = group.rows.filter((r) => r.ref && sigunguOf(r.adminCode)?.slice(0, 5) === sig).map((r) => entityKey(r.ref!));
         setOn(false);
-        regionRef.current?.({ label: `${hit.get("name") ?? sig} · ${group.short} ${n}곳`, ids });
+        regionRef.current?.({ label: `${hit.get("name") ?? sig} · ${group.short} ${n}${group.unit ?? "곳"}`, ids });
       };
       const onMove = (e: { pixel: number[]; dragging?: boolean }) => {
         if (e.dragging) return;
@@ -220,7 +220,7 @@ export default function MapSummary({ map, source, onActive, onRegion, offToken }
               <i style={{ opacity: 0.35 }} />
               <i style={{ opacity: 0.65 }} />
               <i />
-              {group.short} — 진할수록 그 구에 많음 (최대 {max}곳)
+              {group.short} — 진할수록 그 구에 많음 (최대 {max}{group.unit ?? "곳"})
             </span>
           ))}
           {hasRiver && <span className="sm-map-riverkey"><i aria-hidden="true" />하천 (공간객체 도형)</span>}
@@ -237,7 +237,7 @@ function MapCard({ group, line, selected, onPick }: { group: SummaryGroup; line:
       <span className="sm-map-card-head">
         <span className="sm-count-dot" aria-hidden="true" />
         {group.short}
-        <b>{group.count}곳</b>
+        <b>{group.count}{group.unit ?? "곳"}</b>
       </span>
       <small>{group.block === "river" ? "구에 묶이지 않음 · 지도에 하천 띠로 표시" : (line ?? (located ? "지역 이름을 불러오는 중" : "지도의 표식으로 보기"))}</small>
       <CardDetail group={group} />
@@ -278,7 +278,7 @@ export function CardDetail({ group }: { group: SummaryGroup }) {
   const byGrade = new Map<string, number>();
   for (const r of rows) if (r.grade) byGrade.set(r.grade, (byGrade.get(r.grade) ?? 0) + 1);
   if (!byGrade.size) return null;
-  return <small>{[...byGrade].sort((a, b) => a[0].localeCompare(b[0], "ko")).slice(0, 4).map(([g, n]) => `${gradeLabel(g)} · ${n}곳`).join(" / ")}</small>;
+  return <small>{[...byGrade].sort((a, b) => a[0].localeCompare(b[0], "ko")).slice(0, 4).map(([g, n]) => `${gradeLabel(g)} · ${n}${group.unit ?? "곳"}`).join(" / ")}</small>;
 }
 
 /** 「2」→「위험등급 2」, 「C」→「C등급」 — 숫자·글자 하나만 온 등급에 이름을 붙인다(개발 서버 그대로) */

@@ -25,6 +25,7 @@ import SimilarSummary from "../summary/SimilarSummary";
 import { wantsSimilarSummary, withDisasterType } from "@/lib/similarCases";
 import { useSummary, type SummaryState } from "../summary/useSummary";
 import { basisTime } from "@/lib/summary";
+import { needsCaseCards, t3qSummaryOf } from "@/lib/t3qSummary";
 import "./answer.css";
 
 export { entityLabel } from "./Markdown";
@@ -178,7 +179,9 @@ function Card({ job, full, compact, noActions, brief }: CardProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const at = receivedAt(job, full);
   // 한눈 요약(개발 서버 시안 1) — 같은 refs 는 한 번만 받는다(CompactSummary 와 같은 캐시). 답변 대상 상자의 갈래도 이것으로(개발서버 useAnswerTargets)
-  const sm = useSummary(brief ? null : refs);
+  // T3Q result.summary 가 있는 답은 그것으로 그린다(개발서버 69175bf, FUN-UFR-303010)
+  const t3qSum = useMemo(() => t3qSummaryOf(res), [res]);
+  const sm = useSummary(brief ? null : refs, brief ? null : t3qSum);
   const targets = useMemo(() => targetsOf(sm), [sm]);
   const regionName = (full?.request as { query_context?: { region?: { name?: string } | null } } | undefined)?.query_context?.region?.name ?? null;
   // 유사사례 한눈 요약(개발서버 AnswerPanel caseCtx) — 사례를 물은 답이면 그 답을 보낸 조건(+ 질문에서 읽은 재난유형)으로 T3Q-04 를 부른다
@@ -306,9 +309,10 @@ function Card({ job, full, compact, noActions, brief }: CardProps) {
       {/* 그림을 먼저(11/2 행안부 회의 코멘트, 사용자 승인 2026-11-02) — 시연 탭 항목은 미리 만든 시연 자료, 그 밖은 받은 대상·조회 값으로 그린 답변 그림. 답 글·대상은 그대로 */}
       {hasDemoInfographic(job) ? <DemoInfoPanel job={job} /> : <AutoInfoPanel job={job} full={full} noTargets={sm.kind !== "none"} />}
       {/* 한눈 요약(시안 1 압축형) — 대상이 먼저, 답 글은 그 아래(개발서버 CompactSummary) */}
-      {!brief && <CompactSummary refs={refs} regionName={regionName} basisAt={basis} onEntity={(r) => x.openEntity(job.id, r)} onExpand={() => x.showSummary(job.id)} />}
-      {/* 유사사례 답 — refs 가 없어 위 요약이 안 붙는다. 순위·1위 사건·답에 나온 수치(개발서버 SimilarSummary). 사건을 누르면 사건 상세 탭 */}
-      {similarCtx && <SimilarSummary ctx={similarCtx} answer={answer} regionName={regionName} onEvent={(ev) => x.openDetail("T3Q-10", ev.id, ev.label, ev.ctx)} />}
+      {!brief && <CompactSummary refs={refs} summary={t3qSum} regionName={regionName} basisAt={basis} onEntity={(r) => x.openEntity(job.id, r)} onEvent={(ev) => x.openDetail("T3Q-10", ev.id, ev.label, similarCtx ?? null)} onExpand={() => x.showSummary(job.id)} />}
+      {/* 유사사례 답 — refs 가 없어 위 요약이 안 붙는다. 순위·1위 사건·답에 나온 수치(개발서버 SimilarSummary). 사건을 누르면 사건 상세 탭.
+          T3Q summary 에 유사사례가 담겨 오면 위 카드가 그린다 — 20건에서 잘린 때만 T3Q-04 로 전체를 이어 보인다(개발서버 69175bf needsCaseCards) */}
+      {similarCtx && needsCaseCards(t3qSum) && <SimilarSummary ctx={similarCtx} answer={answer} regionName={regionName} onEvent={(ev) => x.openDetail("T3Q-10", ev.id, ev.label, ev.ctx)} />}
 
       {/* 개인정보 가림 안내 — T3Q 가 *** 로 가려 보낸 곳 수(없으면 그리지 않음) */}
       <PrivacyNote text={answer} />

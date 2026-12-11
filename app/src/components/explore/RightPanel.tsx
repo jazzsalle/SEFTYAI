@@ -118,7 +118,8 @@ export default function RightPanel(p: Props) {
       </div>
       {tab && tab.kind !== "map" && (
         <div className={`rbody ${tab.kind === "summary" ? "summary" : ""}`} key={tab.key}>
-          {tab.kind === "summary" && <PosterSummary source={p.summary ?? null} onEntity={onEntity} />}
+          {/* 한눈 요약의 재난 사건을 누르면 사건 상세 탭(개발서버 SidePanel onEvent, 69175bf) */}
+          {tab.kind === "summary" && <PosterSummary source={p.summary ?? null} onEntity={onEntity} onEvent={(ev) => x.openDetail("T3Q-10", ev.id, ev.label, null)} />}
           {tab.kind === "sop" && <SopPane focus={p.sopFocus} />}
           {tab.kind === "doc" && tab.citation && <DocPane c={tab.citation} />}
           {tab.kind === "evidence" && tab.evidence && (

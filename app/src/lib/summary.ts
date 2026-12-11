@@ -9,11 +9,25 @@
  * 답(T3Q-01)의 refs 에는 분류·속성이 없다. 템플릿이 쓰는 고정 칸을 얻으려고 그 객체 ID 로 데이터 API 를 한 번 더 묻는다
  * (개발 서버 사용자 지시 21 — 재호출 허용): 위험지구·급경사지·산사태·지하차도는 T3Q-05(분류·등급) + 앞 8곳의 T3Q-15(속성),
  * 침수흔적은 T3Q-30, 하천은 T3Q-16. 모두 /api/t3q/data 를 거친다. 실패한 묶음은 빼고 그린다.
+ *
+ * T3Q 가 result.summary 를 준 답(개발서버 69175bf, FUN-UFR-303010)은 이 조회를 하지 않는다 — lib/t3qSummary 가 summary 로 바로 만들고
+ * (블록 'cards'), summary 에 없는 막대·점검표 값만 lib/summaryBars 가 T3Q-15 · T3Q-30 으로 받아 채운다.
  */
 import { api } from "./api";
 import { detailIdOf, type RefLike } from "./mapRef";
 
-export type BlockKind = "trace" | "gantt" | "check" | "gauge" | "score" | "collapse" | "river" | "reservoir" | "names";
+export type BlockKind =
+  | "trace"
+  | "gantt"
+  | "check"
+  | "gauge"
+  | "score"
+  | "collapse"
+  | "river"
+  | "reservoir"
+  | "names"
+  /** T3Q 한눈 요약(result.summary) — 군별 대상과 핵심 속성 */
+  | "cards";
 /** 구분 색(KRDS 의미색) — 값의 좋고 나쁨을 뜻하지 않는다 */
 export type Tone = "blue" | "green" | "yellow" | "sky" | "red" | "purple" | "teal" | "brown" | "navy" | "gray";
 
@@ -26,6 +40,14 @@ export interface SummaryRow {
   grade: string | null;
   /** 블록마다 쓰는 값 — 키는 BLOCK_COLUMNS 와 같다 */
   f: Record<string, string | number | null>;
+  /** 아래는 T3Q summary 로 만든 줄(cards)만 — 핵심 속성은 받은 이름표·값 그대로 */
+  attrs?: { label: string; value: string }[];
+  /** 이름표 → 받은 값 그대로(막대는 이 값으로 그린다) */
+  raw?: Record<string, string | number | boolean | null>;
+  category?: string | null;
+  area?: string | null;
+  rank?: number | null;
+  score?: number | null;
 }
 export interface SummaryGroup {
   key: string;
@@ -40,12 +62,28 @@ export interface SummaryGroup {
   rows: SummaryRow[];
   /** 응답 refs 에서 처음 나온 자리 — 구분 순서 */
   order: number;
+  /** 아래는 T3Q summary 로 만든 구분만. 대상 수의 단위(「건」) — 없으면 「곳」 */
+  unit?: string;
+  byCategory?: [string, number][];
+  byGrade?: [string, number][];
+  /** 막대·점검표를 그리는 분류별 블록(summary 에 없는 값을 채운 것) */
+  parts?: SummaryGroup[];
+  /** T3Q 가 20건에서 자른 구분 */
+  truncated?: boolean;
+  /** 이름·열쇠가 비어 와 줄을 세우지 못한 건수 */
+  hidden?: number;
+  /** 표로 보기 칸 — 구분마다 핵심 속성이 다르다. 없으면 BLOCK_COLUMNS */
+  cols?: { key: string; label: string }[];
 }
 export interface AnswerSummary {
   total: number;
   groups: SummaryGroup[];
   /** 상세가 없는 대상(지구 통합 ZN- 등)의 이름 목록 */
   others: SummaryRow[];
+  /** 대상 수의 단위 — 없으면 「곳」 */
+  unit?: string;
+  /** T3Q summary 의 조건(기준지역·재난유형·기간·기준시각). 없으면 화면이 아는 값을 쓴다 */
+  conditions?: string[];
 }
 
 /** 한 블록이 그리는 최대 곳 수 */
@@ -53,9 +91,9 @@ export const MAX_ROWS = 8;
 /** 처음부터 펼쳐 두는 구분 수 — 4번째부터 접는다 */
 export const OPEN_GROUPS = 3;
 
-/** 표로 보기 칸 — 블록에 쓴 값 그대로 */
+/** 표로 보기 칸 — 블록에 쓴 값 그대로(침수흔적은 개발서버처럼 침수심 칸을 두지 않는다 — summary 의 「침수심」 칸이 있다) */
 export const BLOCK_COLUMNS: Record<BlockKind, { key: string; label: string }[]> = {
-  trace: [{ key: "date", label: "호우 일자" }, { key: "area", label: "면적(㎡)" }, { key: "depth", label: "평균 침수심" }, { key: "event", label: "재해" }, { key: "cause", label: "원인" }],
+  trace: [{ key: "date", label: "호우 일자" }, { key: "area", label: "면적(㎡)" }, { key: "event", label: "재해" }, { key: "cause", label: "원인" }],
   gantt: [{ key: "from", label: "사업 시작" }, { key: "to", label: "사업 종료" }, { key: "released", label: "해제일" }, { key: "type", label: "재해유형" }],
   check: [
     { key: "u_shaped", label: "U형" },
@@ -76,6 +114,7 @@ export const BLOCK_COLUMNS: Record<BlockKind, { key: string; label: string }[]> 
     { key: "released", label: "해제일" },
   ],
   names: [{ key: "type", label: "유형" }],
+  cards: [],
 };
 
 /** 상류 분류 이름 → 블록·색·짧은 이름. 모르는 분류는 이름 목록 */
@@ -211,7 +250,8 @@ function detailOf(id: string): Promise<RiskObject | null> {
   return pending;
 }
 
-async function fillDetails(g: SummaryGroup) {
+/** 앞 8곳의 상세(T3Q-15)로 블록 값을 채운다 — T3Q summary 의 막대·점검표(lib/summaryBars)도 이것을 쓴다 */
+export async function fillDetails(g: Pick<SummaryGroup, "block" | "rows">) {
   const head = g.rows.slice(0, MAX_ROWS);
   const objects = await Promise.all(head.map((r) => detailOf(r.id)));
   head.forEach((row, i) => {
@@ -263,18 +303,23 @@ async function fillDetails(g: SummaryGroup) {
   });
 }
 
-interface FloodTraceItem {
+/** T3Q-30 침수흔적 한 줄 — 요약이 쓰는 칸만 */
+export interface FloodTraceItem {
   flood_trace_id: string; district_name?: string | null; admin_code?: string | null; area_m2?: number | null; started_on?: string | null; cause?: string | null; flood_event?: { name?: string | null } | null;
-  /** 평균 침수심 — 원천 값 그대로. 단위는 avg_flood_depth_unit 글(실측 2026-11-20: 「원천 단위 미표기(cm 로 보임)」) */
-  avg_flood_depth_raw?: number | null; avg_flood_depth_unit?: string | null;
+  /** 침수심(m 확정, T3Q v0.4.10 — 개발서버 89081f7, FUN-UFR-603001). 예전 칸 avg_flood_depth_raw 는 침수심이 아니라 원천 평균침수수위라 쓰지 않는다 */
+  flood_depth_m?: number | null;
 }
 
 /** T3Q-30 — 침수흔적 ID 로 한 번(최대 100) */
+export async function floodTraces(ids: string[]): Promise<FloodTraceItem[]> {
+  const list = ids.slice(0, 100);
+  const e = await data<{ items?: FloodTraceItem[] }>("T3Q-30", { body: { flood_trace_ids: list, page: { page: 1, size: Math.min(100, Math.max(list.length, 1)) } } });
+  return e.result?.items ?? [];
+}
+
 async function tracePart(keyed: KeyedRef[]): Promise<SummaryGroup | null> {
   const byId = new Map(keyed.map((k) => [k.id, k]));
-  const ids = keyed.slice(0, 100).map((k) => k.id);
-  const e = await data<{ items?: FloodTraceItem[] }>("T3Q-30", { body: { flood_trace_ids: ids, page: { page: 1, size: Math.min(100, Math.max(ids.length, 1)) } } });
-  const items = e.result?.items ?? [];
+  const items = await floodTraces(keyed.map((k) => k.id));
   if (!items.length) return null;
   const rows: SummaryRow[] = items.map((t) => {
     const k = byId.get(t.flood_trace_id);
@@ -286,7 +331,7 @@ async function tracePart(keyed: KeyedRef[]): Promise<SummaryGroup | null> {
       grade: null,
       f: {
         date: text(t.started_on), area: typeof t.area_m2 === "number" ? t.area_m2 : null, event: text(t.flood_event?.name), cause: text(t.cause),
-        depth: typeof t.avg_flood_depth_raw === "number" ? t.avg_flood_depth_raw : null, depthUnit: text(t.avg_flood_depth_unit),
+        depth: typeof t.flood_depth_m === "number" ? t.flood_depth_m : null,
       },
     };
   });
@@ -331,18 +376,6 @@ function num(value: string | null): number | null {
   if (value === null) return null;
   const n = Number(value.replace(/,/g, ""));
   return Number.isFinite(n) ? n : null;
-}
-
-/**
- * 물 높이 값의 단위 글 — 받은 단위 글에 cm·m 가 있으면 그것, 없으면 빈 글(임의로 붙이지 않는다).
- * 「원천 단위 미표기(cm 로 보임)」 → 「cm」
- */
-export function depthUnit(raw: string | number | null | undefined): string {
-  const s = text(raw);
-  if (!s) return "";
-  if (/cm|㎝/i.test(s)) return "cm";
-  if (/(^|[^a-z])m($|[^a-z])|미터/i.test(s)) return "m";
-  return "";
 }
 
 /** 법정동 코드 → 시군구 코드(앞 5자리, 브이월드 sig_cd 와 같은 체계). 모르면 null */

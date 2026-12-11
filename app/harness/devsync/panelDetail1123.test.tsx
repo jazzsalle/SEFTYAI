@@ -129,8 +129,9 @@ const sample = {
   flood_event: { flood_event_id: "FE-855", name: "20년07월 장마철 집중호우" },
   flood_grade: null,
   max_depth_m: null,
-  avg_flood_depth_raw: 2.087,
-  avg_flood_depth_unit: "원천 단위 미표기(cm 로 보임)",
+  // 개발서버 89081f7(FUN-UFR-603001) — 침수심은 flood_depth_m(m 확정, T3Q v0.4.10)
+  flood_depth_m: 1.61,
+  flood_depth_source: "DATA_TEAM_VERIFIED",
   avg_flood_level_m: null,
   area_m2: 16679.8,
   damage_amount_krw: null,
@@ -150,16 +151,20 @@ describe("침수흔적 상세 — 개발서버 floodTrace(a4cb228)", () => {
     expect(floodTraceId({ entity_id: " FT-I_15857 " })).toBe("FT-I_15857");
     expect(floodTraceId({})).toBeNull();
   });
-  it("받은 값을 그대로 — 쉼표와 필드가 밝힌 단위만, 평균 침수심은 T3Q 단위 설명, 빈 칸 null, 행정코드 없음", () => {
+  it("받은 값을 그대로 — 쉼표와 필드가 밝힌 단위만, 평균 침수심은 flood_depth_m(m), 빈 칸 null, 행정코드 없음", () => {
     const { basic, scale } = floodTraceRows(sample);
     expect(value(basic, "재난명")).toBe("20년07월 장마철 집중호우");
     expect(value(basic, "침수 기간")).toBe("2020-07-23 ~ 2020-07-24");
     expect(value(scale, "침수 면적")).toBe("16,679.8 ㎡");
     expect(value(scale, "침수 시간")).toBe("5 시간");
-    expect(value(scale, "평균 침수심")).toBe("2.087 (원천 단위 미표기(cm 로 보임))");
+    expect(value(scale, "평균 침수심")).toBe("1.61 m");
     expect(value(scale, "최대 침수심")).toBeNull();
     expect([...basic, ...scale].some((r) => r.value === "2617010300")).toBe(false);
     expect(value(floodTraceRows({ ...sample, ended_on: "2020-07-23" }).basic, "침수 기간")).toBe("2020-07-23");
+  });
+  it("flood_depth_m 이 null 이면 평균 침수심은 비운다(원천 수위값 avg_flood_depth_raw 로 대신하지 않는다 — 개발서버 89081f7)", () => {
+    const old = { ...sample, flood_depth_m: null, avg_flood_depth_raw: 11.12, avg_flood_depth_unit: "UNSPECIFIED" };
+    expect(value(floodTraceRows(old).scale, "평균 침수심")).toBeNull();
   });
   it("다른 흔적이 섞여 오면 그 ID 의 것만", () => {
     expect(floodTraceItem({ items: [{ ...sample, flood_trace_id: "FT-X" }] }, "FT-I_15857")).toBeNull();
