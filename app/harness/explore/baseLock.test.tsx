@@ -3,8 +3,8 @@
 //  · 판정 함수(lib/jobTypes locksBase · sourceLocksBase)
 //  · 실제 SessionProvider(lib/session — fetch 만 흉내): 진행 중 AI_MODE 작업만 있으면 asking false · setBase 허용 · 머리줄 고르기(BasePicker) 열림,
 //    USER 작업이 있으면 막힘, AI_MODE 접수 중에는 보내는 중으로 세지 않음
-//  · 기준지역을 바꾸면 AI 모드가 꺼진다(R47): 진행 중인 점검은 취소, 새 지역 점검은 나가지 않음, 접수를 기다리던 점검이 늦게 돌아와도 취소.
-//    AI 모드 켜짐은 계정별로 저장. 머리줄 고르기는 개발서버 requestRegionChange 판정 — 잃을 것(지금 대화의 질문·AI 모드)이 있을 때만 확인 창(개발서버 Modal 글자)
+//  · 기준지역을 바꿔도 AI 모드는 켜 둔 채 새 지역으로 바로 점검, 전국이면 끈다(개발서버 f8956b7 — 전 R47 「바꾸면 꺼짐」 대체). AI 모드 켜짐은 적어 두지 않음.
+//    머리줄 고르기는 개발서버 planRegionChange — 안내창은 AI 모드 실행 중 전국 변경·진행 중인 질문이 있는 시·도 변경 둘뿐
 //  · 참조 특보 떼기 안내(R45) — 끊긴 계정의 기상청 특보 참조 · 시나리오 끔·만료 · 화면 쪽 조회 실패면 그대로
 // npx vitest run harness/explore/baseLock
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -189,7 +189,7 @@ describe("SessionProvider — 기준지역 잠금 없음(R62 · 실제 session �
   });
 });
 
-// ── 기준지역을 바꾸면 AI 모드가 꺼진다(R47) — 새 지역 점검 없음 · 켜짐은 적어 두지 않음(R52 — 개발서버 useAiMode: 새로 고치면 꺼진 채로) ──
+// ── 기준지역을 바꿔도 AI 모드는 켜 둔 채 새 지역으로 바로 점검한다 — 전국만 끈다(개발서버 f8956b7 · SCR-UNE-202001 ①-⑦, 전 R47) · 켜짐은 적어 두지 않음(R52) ──
 /** 머리줄(AppShell)처럼 AI 모드가 켜져 있을 때만 창을 그린다 */
 const renderAim = async () => {
   const AiModeModal = (await import("@/components/explore/AiModeModal")).default;
@@ -206,22 +206,38 @@ const renderAim = async () => {
   await waitFor(() => expect(S?.account?.id).toBe(ACC.id));
   await waitFor(() => expect(S.weather).not.toBeNull());
 };
+const wire = (code: string, name: string, level = "SIDO") => ({ path: "/api/ai-mode/check", base: { code, name, level } });
 
-describe("기준지역을 바꾸면 AI 모드가 꺼진다(R47 · R52)", () => {
-  it("점검이 도는 동안에도 바꿀 수 있고, 바꾸면 창이 닫히고 새 지역으로 점검하지 않는다", async () => {
+describe("기준지역을 바꿔도 AI 모드는 켜 둔다 — 전국만 끈다(개발서버 f8956b7 · R52)", () => {
+  it("점검이 도는 동안에도 바꿀 수 있고, 바꾸면 켜 둔 채 새 지역으로 바로 점검한다 · 점검 대상이 아닌 시·군·구는 그 시·도로 · 전국이면 끄고 더 묻지 않는다", async () => {
     await renderAim();
     act(() => S.setAimOn(true));
     await waitFor(() => expect(srv.aim).toHaveLength(1));
-    expect(srv.aim[0]).toEqual({ path: "/api/ai-mode/check", base: { code: "26", name: "부산광역시", level: "SIDO" } });
+    expect(srv.aim[0]).toEqual(wire("26", "부산광역시"));
     await waitFor(() => expect(document.querySelector(".modal.aim")!.textContent).toContain("상황을 확인하는 중"));
+    expect(document.querySelector(".modal.aim .aimx-when")!.textContent).toBe("점검하고 있습니다");
     expect(S.asking).toBe(false); // AI 모드 점검은 기준지역을 잠그지 않는다(R44)
     act(() => {
       expect(S.setBase(SEOUL)).toBe(true);
     });
+    expect(S.aimOn).toBe(true);
+    await waitFor(() => expect(srv.aim.at(-1)).toEqual(wire("11", "서울특별시")));
+    // 서울 강남구 — 점검 대상(배경 점검 시·군·구)이 아니라 그 시·도(서울특별시)로 점검한다
+    const n = srv.aim.length;
+    act(() => {
+      S.setBase({ sido: SEOUL.sido, sigungu: { code: "11680", name: "강남구" } });
+    });
+    await waitFor(() => expect(srv.aim.length).toBeGreaterThan(n));
+    expect(srv.aim.at(-1)).toEqual(wire("11", "서울특별시"));
+    expect(S.aimOn).toBe(true);
+    act(() => {
+      S.setBase(null);
+    });
     expect(S.aimOn).toBe(false);
     await waitFor(() => expect(document.querySelector(".modal.aim")).toBeNull());
+    const m = srv.aim.length;
     await new Promise((r) => setTimeout(r, 300));
-    expect(srv.aim).toHaveLength(1);
+    expect(srv.aim).toHaveLength(m);
   });
 
   it("AI 모드 켜짐은 적어 두지 않는다 — 다시 들어오면 꺼진 채(예전 판이 남긴 값도 읽지 않음)", async () => {
@@ -236,46 +252,44 @@ describe("기준지역을 바꾸면 AI 모드가 꺼진다(R47 · R52)", () => {
   });
 });
 
-describe("머리줄 기준지역 고르기 — 잃을 것이 있을 때만 확인 창(개발서버 requestRegionChange · Modal 글자, 전 R47 「기준지역 변경」 번호 줄)", () => {
-  const NEW = "기준지역을 바꾸면 새 대화로 시작합니다. 지금 대화는 대화 이력에 남습니다.";
-  const AIM = "기준지역을 바꾸면 AI 모드가 종료됩니다. 다시 실행하여 주십시오.";
+describe("머리줄 기준지역 고르기 — 안내창은 전국 변경 확인·기준지역 변경 확인 둘뿐(개발서버 planRegionChange — f8956b7)", () => {
   const pickSeoul = async () => {
     await waitFor(() => expect([...sido().options].some((o) => o.textContent === "서울특별시")).toBe(true));
     fireEvent.change(sido(), { target: { value: "11" } });
   };
   afterEach(() => openConvBus.reset());
 
-  it("대화가 비고 AI 모드가 꺼져 있으면 묻지 않고 바꾼다", async () => {
+  it("대화가 비고 AI 모드가 꺼져 있으면 묻지 않고 바꾼다(토스트 없음)", async () => {
     await mount();
     await pickSeoul();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(S.cond.base).toEqual(SEOUL);
+    expect(S.toastMsg).toBeNull();
   });
 
-  it("지금 대화에 질문이 있으면 제목 한 줄(본문 없음) — [취소]면 그대로", async () => {
+  it("지금 대화에 끝난 질문만 있으면 묻지 않고 바꾸고 새 대화 — 토스트 「기준지역이 서울특별시로 바뀌어 새 대화를 시작했습니다.」", async () => {
     await mount();
     openConvBus.set({ convId: "c1", turns: [{ jobId: "d1" }] });
-    await pickSeoul();
-    const dlg = screen.getByRole("dialog", { name: NEW });
-    expect(dlg.querySelector(".acm-desc")).toBeNull();
-    expect(dlg.textContent).not.toContain("AI 모드");
-    fireEvent.click(screen.getByRole("button", { name: "취소" }));
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(S.cond.base?.sido.name).toBe("부산광역시");
-  });
-
-  it("AI 모드가 켜져 있으면 제목 AI 모드 종료 · 본문 새 대화 — [새 대화로 시작]이면 바꾸고 AI 모드를 끄고 새 대화로", async () => {
-    await mount();
-    act(() => S.setAimOn(true));
-    await pickSeoul();
-    const dlg = screen.getByRole("dialog", { name: AIM });
-    expect(dlg.querySelector(".acm-desc")?.textContent).toBe("새 대화로 시작합니다. 지금 대화는 대화 이력에 남습니다.");
     const newConv = vi.fn();
     window.addEventListener("sa:new-conv", newConv);
-    fireEvent.click(screen.getByRole("button", { name: "새 대화로 시작" }));
+    await pickSeoul();
     window.removeEventListener("sa:new-conv", newConv);
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(S.cond.base).toEqual(SEOUL);
-    expect(S.aimOn).toBe(false);
+    expect(newConv).toHaveBeenCalledTimes(1);
+    expect(S.toastMsg).toBe("기준지역이 서울특별시로 바뀌어 새 대화를 시작했습니다.");
+  });
+
+  it("AI 모드가 켜져 있어도 다른 시·도는 묻지 않고 바꾸고 새 대화 — AI 모드는 켜 둔다", async () => {
+    await mount();
+    act(() => S.setAimOn(true));
+    const newConv = vi.fn();
+    window.addEventListener("sa:new-conv", newConv);
+    await pickSeoul();
+    window.removeEventListener("sa:new-conv", newConv);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(S.cond.base).toEqual(SEOUL);
+    expect(S.aimOn).toBe(true);
     expect(newConv).toHaveBeenCalledTimes(1);
     expect(nav.pushed).toEqual([]);
   });
@@ -285,7 +299,7 @@ describe("머리줄 기준지역 고르기 — 잃을 것이 있을 때만 확�
     await mount();
     openConvBus.set({ convId: "c1", turns: [{ jobId: "d1" }] });
     await pickSeoul();
-    fireEvent.click(screen.getByRole("button", { name: "새 대화로 시작" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(S.cond.base).toEqual(SEOUL);
     expect(nav.pushed).toEqual([]);
     expect(openConvBus.get().turns).toEqual([]);

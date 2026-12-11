@@ -56,35 +56,50 @@ export const LEAVE_TITLE = { new: "새 대화를 시작하시겠습니까?", ope
 export const LEAVE_OK = { new: "새 대화 시작", open: "대화 열기" } as const;
 
 /**
- * 기준지역을 바꾸려 할 때 할 일(개발서버 SearchSessionProvider requestRegionChange 판정 그대로).
- *  · same — 같은 시·도 안이고 AI 모드가 꺼져 있다: 묻지 않고 바꾸고 대화를 유지(구분선)
- *  · apply — 잃을 것이 없다(지금 대화에 질문이 하나도 없고 AI 모드도 꺼져 있다): 묻지 않고 바꾼다(새 대화)
- *  · ask — 확인 창을 띄운다
+ * 기준지역을 바꿀 때 할 일(개발서버 lib/dialogue planRegionChange 그대로 — f8956b7, 기능분해도 V1.86 FUN-UFR-101002 · 201002,
+ * 화면설계서 v1.6 SCR-UNE-201002 ⑥·「전국 변경 확인」).
+ *  · confirm-national — AI 모드 실행 중 전국으로: 「전국 변경 확인」을 받은 뒤 AI 모드를 끄고 바꾼다
+ *  · apply-same — 같은 시·도 안: 안내창 없이 대화를 유지하고 구분선을 남긴다(AI 모드는 유지·바로 점검)
+ *  · confirm-region — 다른 시·도인데 답변 생성 중·대기 중인 질문이 있다: 「기준지역 변경 확인」 뒤 새 대화
+ *  · apply-new — 다른 시·도, 진행 중인 질문 없음: 안내창 없이 바로 바꾸고 새 대화(하던 대화가 있으면 토스트)
  */
-export function regionChangeStep(o: { same: boolean; aimOn: boolean; hasTurns: boolean }): "same" | "apply" | "ask" {
-  if (o.same && !o.aimOn) return "same";
-  if (!o.hasTurns && !o.aimOn) return "apply";
-  return "ask";
+export type RegionChangePlan = "confirm-national" | "apply-same" | "confirm-region" | "apply-new";
+
+export function planRegionChange(
+  from: BaseRegion | null | undefined,
+  to: BaseRegion | null | undefined,
+  state: { aimOn: boolean; running: number; waiting: number },
+): RegionChangePlan {
+  if (!to && state.aimOn) return "confirm-national";
+  if (isSameProvince(from, to)) return "apply-same";
+  if (state.running > 0 || state.waiting > 0) return "confirm-region";
+  return "apply-new";
 }
 
 /**
- * 기준지역 변경 확인 창의 글(개발서버 SearchSessionProvider 의 Modal 글자 그대로).
- * 제목 = AI 모드가 켜져 있으면 AI 모드 종료 안내, 아니면 새 대화 안내. 본문 = (AI 모드 켬 · 다른 시·도) 새 대화 한 마디 + (다른 시·도) 중지 안내 — 없으면 본문 없음.
- * 단추 = 같은 시·도 안이면 [기준지역 변경], 아니면 [새 대화로 시작]
+ * 기준지역 변경 확인 창의 글(개발서버 SearchSessionProvider 의 Modal 글자 그대로 — f8956b7).
+ * 제목·단추 = 「전국 변경 확인」 또는 「기준지역 변경 확인」. 본문 = (전국) AI 모드 종료 안내 + 돌고 있거나 기다리는 질문의 처리 — 없으면 본문 없음
  */
-export function regionChangeDialog(o: { same: boolean; aimOn: boolean; running: number; waiting: number }): { title: string; desc: string | undefined; ok: string } {
-  const title = o.aimOn
-    ? "기준지역을 바꾸면 AI 모드가 종료됩니다. 다시 실행하여 주십시오."
-    : "기준지역을 바꾸면 새 대화로 시작합니다. 지금 대화는 대화 이력에 남습니다.";
+export function regionChangeDialog(o: { kind: "national" | "region"; running: number; waiting: number }): { title: string; desc: string | undefined; ok: string } {
+  const national = o.kind === "national";
   const desc =
-    [
-      o.aimOn && !o.same ? "새 대화로 시작합니다. 지금 대화는 대화 이력에 남습니다." : null,
-      // 같은 시·도 안의 변경은 대화를 옮기는 것이 아니라 질문을 멈추지 않는다 — 중단 문구를 붙이지 않는다
-      o.same ? null : leaveMessage(o.running, o.waiting) || null,
-    ]
+    [national ? "전국으로 바꾸면 AI 모드가 종료됩니다. AI 모드는 시·도 이하 기준지역에서만 쓸 수 있습니다." : null, leaveMessage(o.running, o.waiting) || null]
       .filter((x): x is string => x !== null)
       .join(" ") || undefined;
-  return { title, desc, ok: o.same ? "기준지역 변경" : "새 대화로 시작" };
+  return { title: national ? "기준지역을 전국으로 바꾸시겠습니까?" : "기준지역을 바꾸시겠습니까?", desc, ok: national ? "전국으로 변경" : "기준지역 변경" };
+}
+
+/** 받침이 있는 글자(ㄹ 받침 제외)로 끝나면 「으로」, 아니면 「로」. 한글이 아니면 「(으)로」(개발서버 roOf) */
+function roOf(word: string): string {
+  const code = word.charCodeAt(word.length - 1) - 0xac00;
+  if (!(code >= 0 && code <= 11171)) return "(으)로";
+  const jong = code % 28;
+  return jong === 0 || jong === 8 ? "로" : "으로";
+}
+
+/** 시·도를 바꿔 새 대화를 시작했을 때의 토스트(화면설계서 v1.6 SCR-UNE-201002 ⑥ 예외 — 개발서버 regionNewConversationNotice) */
+export function regionNewConversationNotice(name: string): string {
+  return `기준지역이 ${name}${roOf(name)} 바뀌어 새 대화를 시작했습니다.`;
 }
 
 /** 같은 시·도 안에서 기준지역이 바뀐 자리의 구분선 글(정의서 UFR-001-001-01 G) */

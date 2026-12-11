@@ -12,6 +12,8 @@ import { isSeaArea, wxCovers } from "@/lib/wxMatch";
 import { STEP_LIMIT, countAdvisories, scenarioSteps, stepState, stepsFor, type WxBulletin, type WxBulletinHead, type WxDetailResponse } from "@/lib/wxBulletin";
 import type { PwnChange } from "@/lib/wxPwn";
 import { requestWxAsk } from "@/lib/wxAsk";
+import { regionTerms } from "@/lib/regionMark";
+import { staleText, wxUpdatedAt } from "@/lib/staleness";
 import { Dialog } from "@/components/account/Dialog";
 import BulletinCard from "./BulletinCard";
 
@@ -66,6 +68,8 @@ export default function WxDetailModal({ mine, onClose }: { mine: Advisory[]; onC
   const sido = cond.base?.sido.code ?? "";
   const target = baseTarget(cond.base);
   const region = baseName(cond.base);
+  // 통보문 글 속 기준지역 이름 강조(전국이면 없음 — 개발서버 regionTerms)
+  const highlight = regionTerms(cond.base);
 
   const load = useCallback(() => {
     alive.current = true;
@@ -107,10 +111,12 @@ export default function WxDetailModal({ mine, onClose }: { mine: Advisory[]; onC
     if (!path?.startsWith("/explore")) router.push("/explore");
   };
 
-  // 출처 줄 — 「기상청 · 기상특보 조회서비스 · 10.28 17:05 갱신」(개발서버 sourceLine)
+  // 출처 줄 — 「기상청 · 기상특보 조회서비스 · 10.28 17:05 갱신」, 3분 넘게 갱신이 없으면 끝에 「· N분 지연」(개발서버 sourceLine · staleness — ca38eb2).
+  // 갱신 = 마지막으로 조회에 성공한 시각(서버 기억), 지연 = 서버 시계로 센 묵은 정도
+  const updatedAt = wxDateTime(wxUpdatedAt(weather));
   const sourceLine = !weather
     ? "출처를 아직 확인하지 못했습니다."
-    : ["기상청", "기상특보 조회서비스", weather.status.ok && wxDateTime(weather.status.fetchedAt) ? `${wxDateTime(weather.status.fetchedAt)} 갱신` : "갱신 기록 없음"].join(" · ");
+    : ["기상청", "기상특보 조회서비스", updatedAt ? `${updatedAt} 갱신` : "갱신 기록 없음", staleText(weather.status.staleSeconds)].filter(Boolean).join(" · ");
   const loadingText = loading ? "불러오는 중입니다." : "내용이 없습니다.";
 
   return (
@@ -265,7 +271,7 @@ export default function WxDetailModal({ mine, onClose }: { mine: Advisory[]; onC
           <p className="wx-empty">최근 {hours}시간 동안 받은 통보문이 없습니다.</p>
         ) : (
           <ul className="wx-msgs">
-            {detail.bulletins.map((b) => <BulletinRow key={b.key} b={b} />)}
+            {detail.bulletins.map((b) => <BulletinRow key={b.key} b={b} highlight={highlight} />)}
           </ul>
         )}
       </section>
@@ -274,7 +280,7 @@ export default function WxDetailModal({ mine, onClose }: { mine: Advisory[]; onC
 }
 
 /** 통보문 한 줄 — 누르면 본문을 그때 가져온다(한 번 가져온 글은 다시 묻지 않는다) */
-export function BulletinRow({ b }: { b: WxBulletinHead }) {
+export function BulletinRow({ b, highlight = [] }: { b: WxBulletinHead; highlight?: string[] }) {
   const [open, setOpen] = useState(false);
   const [full, setFull] = useState<WxBulletin | null>(null);
   const [state, setState] = useState<"idle" | "loading" | "failed">("idle");
@@ -310,7 +316,7 @@ export function BulletinRow({ b }: { b: WxBulletinHead }) {
           ) : state === "failed" ? (
             <p className="wx-msg-note wx-msg-note--fail" role="alert">본문을 불러오지 못했습니다. 접었다 다시 펴 보세요.</p>
           ) : full ? (
-            <BulletinCard b={full} />
+            <BulletinCard b={full} highlight={highlight} />
           ) : null}
         </div>
       )}

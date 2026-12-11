@@ -7,13 +7,15 @@
  *    특보 줄 [대응절차]로 패널을 열면 매뉴얼이 없는 계정에도 이 문구가 보인다
  *  · 단계 = 사용자가 고른 단계, 없으면 1단계 (특보 연동 추천은 2026-11-03 사용자 지시로 뺌)
  *  · 체크 = 세션 checks (기관 공용 서버 저장, D39)
- *  · 수정본 = 담당자가 매뉴얼 개정을 반영해 고친 내용 (기관·매뉴얼별 서버 저장 D39 — scope org:지역, key sopEdits:매뉴얼ID, 판 rev 로 충돌 확인. 원문 추출본은 그대로)
+ *  · 수정본 = 담당자가 매뉴얼 개정을 반영해 고친 내용 (기관·매뉴얼별 서버 저장 D39 — scope org:지역, key sopEdits:매뉴얼ID, 판 rev 로 충돌 확인. 원문 추출본은 그대로).
+ *    판이 겹치면 서버 것 위에 내 수정을 다시 얹어 저절로 저장하고, 10초마다·탭이 다시 보일 때 다시 받는다(개발서버 c0a56c1)
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "./session";
 import { REGIONS } from "./config";
 import { api, ApiError } from "./api";
 import { applyEdits, emptyEdits, type SopEdits, type SopManual, type SopStep } from "./sop";
+import { commitEdits, EDITS_REFRESH_MS, type EditsApi, type EditsState } from "./editsSync";
 
 export type SopScope = "mine" | "all";
 
@@ -105,83 +107,146 @@ export function SopProvider({ children }: { children: React.ReactNode }) {
     };
   }, [region]);
 
-  // 담당자 수정본 (기관·매뉴얼별, 서버) — 이 브라우저에 예전 수정본이 있으면 처음 한 번 서버로 옮김
+  // 담당자 수정본 (기관·매뉴얼별, 서버) — 같은 기관 담당자와 공유. 개발서버 sopState 저장 흐름(c0a56c1 — FUN-UFR-605008):
+  //  · 고친 것은 서버를 기다리지 않고 화면에 먼저 보이고, 저장은 차례대로 한 줄로 보낸다
+  //  · 판이 겹치면(409) 서버 것 위에 내 수정을 다시 얹어 저절로 다시 저장한다(최대 4번 — lib/editsSync commitEdits)
+  //  · 10초마다·탭이 다시 보일 때 서버 것을 다시 받아 다른 담당자의 수정을 맞춘다(저장 중이면 건너뜀)
+  //  · 이 브라우저에 예전 수정본이 있고 서버에 없으면 처음 한 번 서버로 옮긴다
   const editKey = base ? `sa.sopEdits.${base.id}` : null;
   const kvScope = base ? `org:${base.region}` : null;
   const kvKey = base ? `sopEdits:${base.id}` : null;
-  const [rev, setRev] = useState(0);
-  const revRef = useRef(0);
-  revRef.current = rev;
-  const loadEdits = useCallback(async () => {
-    if (!kvScope || !kvKey || !editKey) return;
+  /** 서버가 알고 있는 수정본과 그 판 */
+  const serverRef = useRef<EditsState<SopEdits>>({ revision: 0, edits: null });
+  const queueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const pendingRef = useRef(0);
+  const editsRef = useRef<SopEdits | null>(null);
+  editsRef.current = edits;
+
+  const adopt = useCallback((st: EditsState<SopEdits>) => {
+    serverRef.current = st;
+    editsRef.current = st.edits;
+    setEditsS(st.edits);
+  }, []);
+
+  const editsApi = useMemo<EditsApi<SopEdits> | null>(() => {
+    if (!kvScope || !kvKey) return null;
+    return {
+      async save(baseRevision, value) {
+        try {
+          const r = await api<{ item: { rev: number } | null }>("/api/kv", { method: "PUT", json: { scope: kvScope, key: kvKey, value, rev: baseRevision } });
+          return { conflict: false, current: r.item ? { revision: r.item.rev, body: value } : null };
+        } catch (e) {
+          if (e instanceof ApiError && e.status === 409) {
+            const latest = (e.body as { latest?: { value: SopEdits; rev: number } | null } | null)?.latest ?? null;
+            return { conflict: true, current: latest ? { revision: latest.rev, body: latest.value } : null };
+          }
+          throw e;
+        }
+      },
+      async reset() {
+        await api("/api/kv", { method: "PUT", json: { scope: kvScope, key: kvKey, value: null } });
+      },
+    };
+  }, [kvScope, kvKey]);
+
+  /** 서버에 지금 있는 수정본 — 없으면 null, 받지 못하면 undefined */
+  const fetchEdits = useCallback(async (): Promise<{ value: SopEdits; rev: number } | null | undefined> => {
+    if (!kvScope || !kvKey) return undefined;
     try {
       const kv = await api<Record<string, { value: SopEdits; rev: number }>>(`/api/kv?scope=${kvScope}`);
-      let it = kv[kvKey];
-      const old = LS.get<SopEdits | null>(editKey, null);
-      if (!it && old && account?.role === "지자체") {
-        const r = await api<{ item: { value: SopEdits; rev: number } }>("/api/kv", { method: "PUT", json: { scope: kvScope, key: kvKey, value: old, rev: 0 } });
-        it = r.item;
-      }
-      if (old) try { localStorage.removeItem(editKey); } catch {}
-      setEditsS(it?.value ?? null);
-      setRev(it?.rev ?? 0);
+      return kv[kvKey] ?? null;
     } catch {
-      setEditsS(null);
+      return undefined;
     }
-  }, [kvScope, kvKey, editKey, account]);
-  useEffect(() => {
-    setEditsS(null);
-    setRev(0);
-    loadEdits();
-  }, [loadEdits]);
-  /** 서버 저장 — 판이 다르면 다른 담당자가 먼저 고친 것 → 최신본으로 바꾸고 안내 */
-  const persist = useCallback(
-    async (next: SopEdits | null) => {
-      if (!kvScope || !kvKey) return;
-      try {
-        const r = await api<{ item: { rev: number } | null }>("/api/kv", { method: "PUT", json: { scope: kvScope, key: kvKey, value: next, rev: next ? revRef.current : undefined } });
-        setRev(r.item?.rev ?? 0);
-      } catch (e) {
-        if (e instanceof ApiError && e.status === 409) {
-          const latest = (e.body as { latest?: { value: SopEdits; rev: number } | null }).latest;
-          setEditsS(latest?.value ?? null);
-          setRev(latest?.rev ?? 0);
-          toast("다른 담당자가 먼저 수정본을 고쳤습니다. 최신 수정본을 불러왔으니 확인 후 다시 고치세요.");
-        } else {
-          toast("수정본을 서버에 저장하지 못했습니다.");
-          loadEdits();
-        }
-      }
+  }, [kvScope, kvKey]);
+
+  /**
+   * 수정을 화면에 먼저 보이고 서버에 저장한다(개발서버 enqueue). compute 는 「지금 서버에 있는 수정본」을 받아 저장할 것을 돌려준다
+   * (겹치면 서버 것 위에 다시 적용한다). null 이면 수정본을 지운다
+   */
+  const enqueue = useCallback(
+    (compute: (current: SopEdits | null) => SopEdits | null, fromLocal?: string) => {
+      if (!editsApi) return;
+      const shown = compute(editsRef.current);
+      editsRef.current = shown;
+      setEditsS(shown);
+      pendingRef.current += 1;
+      queueRef.current = queueRef.current
+        .then(() => commitEdits(editsApi, serverRef.current, compute))
+        .then((st) => {
+          serverRef.current = st;
+          if (fromLocal) try { localStorage.removeItem(fromLocal); } catch {}
+        })
+        .catch(async () => {
+          toast("수정 내용을 저장하지 못했습니다. 잠시 후 다시 시도하세요.");
+          // 서버에 있는 것으로 화면을 되돌린다
+          const row = await fetchEdits();
+          if (row !== undefined) serverRef.current = { revision: row?.rev ?? 0, edits: row?.value ?? null };
+        })
+        .finally(() => {
+          pendingRef.current -= 1;
+          if (pendingRef.current === 0) adopt(serverRef.current);
+        });
     },
-    [kvScope, kvKey, toast, loadEdits],
+    [editsApi, fetchEdits, toast, adopt],
   );
+
+  useEffect(() => {
+    adopt({ revision: 0, edits: null });
+    if (!kvScope || !kvKey || !editKey) return;
+    let alive = true;
+    const pull = (first: boolean) => {
+      // 저장 중이면 건너뛴다 — 그때 받은 것에는 방금 고친 것이 아직 없다
+      if (pendingRef.current > 0) return;
+      void fetchEdits().then((row) => {
+        // 한 회차를 놓쳐도 그만이다 — 다음 회차에 맞춰진다
+        if (!alive || pendingRef.current > 0 || row === undefined) return;
+        const revision = row?.rev ?? 0;
+        if (revision !== serverRef.current.revision || first) adopt({ revision, edits: row?.value ?? null });
+        if (!first) return;
+        const old = LS.get<SopEdits | null>(editKey, null);
+        if (!old) return;
+        if (!row && account?.role === "지자체") enqueue(() => old, editKey);
+        else try { localStorage.removeItem(editKey); } catch {}
+      });
+    };
+    pull(true);
+    const timer = window.setInterval(() => pull(false), EDITS_REFRESH_MS);
+    const onShow = () => {
+      if (document.visibilityState === "visible") pull(false);
+    };
+    document.addEventListener("visibilitychange", onShow);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onShow);
+    };
+    // 매뉴얼(범위·키)이 바뀔 때만 새로 받는다 — enqueue·account 는 그때의 값을 읽을 뿐이다
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kvScope, kvKey, editKey, fetchEdits, adopt]);
+
   const manual = useMemo(() => (base ? applyEdits(base, edits) : null), [base, edits]);
   const editView = useMemo(() => (base && editing ? applyEdits(base, edits, true) : null), [base, edits, editing]);
   const canEdit = !!region && !!base && account?.role === "지자체" && account.region === base.region;
 
-  const editsRef = useRef<SopEdits | null>(null);
-  editsRef.current = edits;
   const saveEdits = useCallback(
     (fn: (e: SopEdits) => SopEdits | void, what: string) => {
       if (!base) return;
-      const draft: SopEdits = structuredClone(editsRef.current ?? emptyEdits(base));
-      const next = fn(draft) ?? draft;
-      next.log = [{ at: new Date().toISOString(), by: account?.name ?? "", what }, ...(next.log ?? [])].slice(0, 300);
-      editsRef.current = next;
-      setEditsS(next);
-      persist(next);
+      enqueue((current) => {
+        const draft: SopEdits = structuredClone(current ?? emptyEdits(base));
+        const next = fn(draft) ?? draft;
+        next.log = [{ at: new Date().toISOString(), by: account?.name ?? "", what }, ...(next.log ?? [])].slice(0, 300);
+        return next;
+      });
     },
-    [base, account, persist],
+    [base, account, enqueue],
   );
   const replaceEdits = useCallback(
     (e: SopEdits | null, what: string) => {
       if (!base) return;
-      const next = e ? { ...e, log: [{ at: new Date().toISOString(), by: account?.name ?? "", what }, ...(e.log ?? [])].slice(0, 300) } : null;
-      editsRef.current = next;
-      setEditsS(next);
-      persist(next);
+      enqueue(() => (e ? { ...e, log: [{ at: new Date().toISOString(), by: account?.name ?? "", what }, ...(e.log ?? [])].slice(0, 300) } : null));
     },
-    [base, account, persist],
+    [base, account, enqueue],
   );
 
   useEffect(() => {

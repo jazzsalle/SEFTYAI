@@ -62,7 +62,8 @@ export const Region = z.object({
   level: z.enum(["SIDO", "SIGUNGU", "EMD"]).nullish(),
 });
 export const Period = z.object({ from: z.string().nullish(), to: z.string().nullish() });
-export const ConditionItem = z.enum(["RAIN_1H", "RAIN_3H", "RAIN_6H", "RAIN_12H", "RAIN_24H", "WATER_LEVEL", "FLOW", "WIND_SPEED", "HUMIDITY"]);
+// 기상·수문 9종 + 피해 현황 2종(CASUALTY 인명피해 합계 · PROPERTY_DAMAGE 피해액 — T3Q 3-B14, 개발서버 a65bfea)
+export const ConditionItem = z.enum(["RAIN_1H", "RAIN_3H", "RAIN_6H", "RAIN_12H", "RAIN_24H", "WATER_LEVEL", "FLOW", "WIND_SPEED", "HUMIDITY", "CASUALTY", "PROPERTY_DAMAGE"]);
 export const Condition = z.object({
   item: ConditionItem.nullish(),
   label: z.string().nullish(),

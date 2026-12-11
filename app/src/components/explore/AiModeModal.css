@@ -12,6 +12,8 @@
 .xm-box.aimx .modal-f.xm-footer { padding: 12px 40px 12px 16px; }
 
 .aimx-when { margin: 0 0 16px; font-size: calc(15px * var(--fs-scale)); line-height: calc(23px * var(--fs-scale)); color: #58616a; }
+/* 점검 상태 줄의 점검 중 표시 — 스피너(renewal.css answer-spinner) + 「점검하고 있습니다」(개발서버 aim-when--checking — SCR-UNE-202001 ③ 예외 · 「로딩」 ①) */
+.aimx-when.is-checking { display: flex; align-items: center; gap: 8px; }
 /* 스크롤 상자만 창 가장자리까지 — 스크롤바가 ✕ 밑으로 들어오지 않게 */
 .aimx-scroll { display: flex; flex: 1; flex-direction: column; gap: 16px; min-height: 0; margin-right: -24px; padding-right: 24px; overflow-y: auto; scrollbar-gutter: stable; }
 
@@ -20,6 +22,8 @@
 .aimx-card.t-danger { background: #fff2e5; }
 .aimx-card.t-caution { background: #fffbe0; }
 .aimx-card.t-none { background: #eef7f0; }
+/* 특보 조회 실패 — 회색 신호등 카드(개발서버 aim-card--muted — SCR-UNE-202001 「특보 조회 실패」 ①) */
+.aimx-card.t-muted { background: #f2f3f5; }
 .aimx-card-h { display: flex; align-items: center; gap: 16px; }
 .aimx-card-n { flex: 1; min-width: 0; }
 .aimx-card-t { display: flex; align-items: center; gap: 12px; margin: 0; font-size: calc(32px * var(--fs-scale)); font-weight: 700; line-height: calc(48px * var(--fs-scale)); color: #1e2124; }
@@ -35,6 +39,7 @@
 .aimx-lamp.t-danger .aimx-lamp-dot { background: radial-gradient(circle at 35% 30%, #ffc27a, #f07800 70%); }
 .aimx-lamp.t-caution .aimx-lamp-dot { background: radial-gradient(circle at 35% 30%, #fff59a, #e3c400 70%); }
 .aimx-lamp.t-none .aimx-lamp-dot { background: radial-gradient(circle at 35% 30%, #8ee6a8, #1a8f45 70%); }
+.aimx-lamp.t-muted .aimx-lamp-dot { background: radial-gradient(circle at 35% 30%, #d4d8dd, #8a9099 70%); }
 /* 주의보만 빨간 굵은 「!」 */
 .aimx-lamp-mark { font-size: calc(28px * var(--fs-scale)); font-weight: 900; line-height: 1; color: #d7260a; -webkit-text-stroke: 0.8px #d7260a; }
 
@@ -42,16 +47,14 @@
 .aimx-card-b { margin-top: 16px; padding-top: 16px; border-top: 1px solid rgb(30 33 36 / 12%); }
 .aimx-card.t-danger .aimx-card-b { border-top-color: #f3d6b8; }
 .aimx-card.t-caution .aimx-card-b { border-top-color: #efe3a6; }
+.aimx-card.t-muted .aimx-card-b { border-top-color: #e1e3e6; }
 .aimx-label { margin: 0 0 4px; font-size: calc(15px * var(--fs-scale)); font-weight: 700; line-height: calc(23px * var(--fs-scale)); }
 .aimx-label.t-danger { color: #c25e00; }
 .aimx-label.t-caution { color: #7a6400; }
 .aimx-label.t-none { color: #1a8f45; }
 .aimx-guide { margin: 0; font-size: calc(17px * var(--fs-scale)); line-height: calc(26px * var(--fs-scale)); color: #1e2124; }
-/* 「불러오지 못함」 — 응답을 받지 못했을 때만 */
-.aimx-miss { padding: 12px 16px; background: #fffbe6; border: 1px solid #f0d890; border-radius: 8px; }
-.aimx-miss-h { display: flex; align-items: center; gap: 6px; margin: 0; font-size: calc(15px * var(--fs-scale)); font-weight: 700; line-height: calc(24px * var(--fs-scale)); color: #a36200; }
-.aimx-miss-h svg { flex: none; }
-.aimx-miss-s { margin: 4px 0 0 22px; font-size: calc(15px * var(--fs-scale)); line-height: calc(24px * var(--fs-scale)); color: #58616a; }
+/* AI 안내를 받지 못했을 때 그 자리에 한 줄 — 회색(개발서버 aim-guide-pending — SCR-UNE-202001 「에러」 ①) */
+.aimx-guide.is-pending { color: #58616a; }
 
 /* 넘김 — 원형 단추 40(테두리 #CDD1D5) · 번호 알약 17 Bold */
 .aimx-slider { flex-shrink: 0; overflow: hidden; border-radius: 12px; }

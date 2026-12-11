@@ -74,12 +74,24 @@ export const COND_ITEMS = [
   { item: "WIND_SPEED", label: "풍속", unit: "m/s", group: "WEATHER" },
   { item: "HUMIDITY", label: "습도", unit: "%", group: "WEATHER" },
 ] as const;
+/**
+ * 「피해 현황 (선택 입력)」 줄 — 개발서버 conditions.ts DamageFields 그대로(a65bfea · 화면설계서 201003 ⑦ · FUN-UFR-102001).
+ * 인명피해(명) = CASUALTY, 피해규모(원) = PROPERTY_DAMAGE 로 conditions[] 에 실린다(단위 그대로). 기상·수문이 아니라
+ * 기준지역이 전국이어도 입력할 수 있고 기준시각(observed_at)은 붙이지 않는다
+ */
+export const COND_DAMAGE_ITEMS = [
+  { item: "CASUALTY", label: "인명피해", unit: "명", group: "DAMAGE" },
+  { item: "PROPERTY_DAMAGE", label: "피해규모", unit: "원", group: "DAMAGE" },
+] as const;
+/** 피해 현황 줄인가 — 전국에서도 남기고 기준시각을 붙이지 않는다 */
+export const isDamageItem = (item: string) => COND_DAMAGE_ITEMS.some((d) => d.item === item);
 /** 묶음 이름(개발서버 MeasureGroupNames) */
-export const COND_GROUPS = { RAIN: "누적강우", HYDRO: "수문", WEATHER: "기상" } as const;
+export const COND_GROUPS = { RAIN: "누적강우", HYDRO: "수문", WEATHER: "기상", DAMAGE: "피해 현황" } as const;
 /** 재난유형 칩(개발서버 DisasterTypes — 첫 칸 「전체」는 고르지 않은 상태) · 특보 종류·단계(WarningKinds · WarningLevels) */
 export const COND_DISASTER_TYPES = ["호우", "홍수", "침수", "태풍", "산사태"] as const;
 export const COND_WARNING_KINDS = ["호우", "대설", "강풍", "풍랑", "태풍", "한파", "폭염", "건조", "황사"] as const;
-export const COND_WARNING_LEVELS = ["주의보", "경보"] as const;
+/** 특보 단계 — 예비특보 · 주의보 · 경보(개발서버 WarningLevels — b15d2bd, 정의서 v1.79 UFR-001-001-02) */
+export const COND_WARNING_LEVELS = ["예비특보", "주의보", "경보"] as const;
 export type CondItem = (typeof COND_ITEMS)[number]["item"];
 
 /**
@@ -92,7 +104,7 @@ export interface CondPreset {
   periodFrom?: string;
   periodTo?: string;
   warningKind?: string;
-  warningLevel?: "주의보" | "경보";
+  warningLevel?: (typeof COND_WARNING_LEVELS)[number];
   keywords?: string[];
   conditions?: { item: CondItem; value: number }[];
 }

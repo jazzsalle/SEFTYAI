@@ -1,126 +1,122 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { api } from "@/lib/api";
 import { useSession } from "@/lib/session";
-import { baseWire } from "@/lib/baseRegion";
 import { useBriefingSet } from "@/lib/briefing";
 import { BRIEFING_RULES } from "@/lib/briefingSet";
-import {
-  AIM_INTERVAL_MIN, AIM_READ_EVERY_MS, AIM_SLIDE_MS, aimCheckLine, sortAimWarnings,
-  type AimResponse, type AimView, type AimWarning,
-} from "@/lib/aiMode";
+import { useAutoDemoBus } from "@/lib/autoDemoBus";
+import { AIM_SLIDE_MS, aimChangeBadge, aimCheckLine, aimTiles, sortAimWarnings, type AimView, type AimWarning } from "@/lib/aiMode";
+import { warningsLabel } from "@/lib/aiModeChanges";
+import { useAiMode, type AimChanges } from "./useAiMode";
 import ExploreModal from "./ExploreModal";
 import "./AiModeModal.css";
-
-/** 서버 점검이 도는 동안 결과를 다시 읽는 간격 — 우리는 질의 작업을 읽힐 때 진행시키므로(R1) 개발서버의 「끝날 때까지 기다림」 대신 짧게 읽는다 */
-const RUNNING_POLL_MS = 5000;
-
-/**
- * AI 모드 — 사람마다 따로 켜고, 켠 동안 점검 결과를 읽는다(개발서버 useAiMode 복제, R52).
- * 배경 점검 지역(lib/aiMode AIM_GROUPS)은 서버가 지역 공용으로 10분마다 돌고 화면은 2분마다 읽기만,
- * 그 밖의 지역은 켤 때 한 번·그 뒤 10분마다 점검을 건다(직전 점검이 10분 안이면 특보가 바뀌었어도 서버가 상류를 부르지 않음).
- */
-function useAiMode(enabled = true) {
-  const s = useSession();
-  const wire = useMemo(() => baseWire(s.cond.base), [s.cond.base]);
-  const [resp, setResp] = useState<AimResponse | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const inflight = useRef(false);
-
-  const call = useCallback(
-    async (kind: "check" | "read") => {
-      if (!enabled || !wire || inflight.current) return null;
-      inflight.current = true;
-      setBusy(true);
-      try {
-        const r =
-          kind === "check"
-            ? await api<AimResponse>("/api/ai-mode/check", { method: "POST", json: { base: wire } })
-            : await api<AimResponse>(`/api/ai-mode?${new URLSearchParams({ code: wire.code, name: wire.name, level: wire.level })}`);
-        setResp(r);
-        setFailed(false);
-        return r;
-      } catch {
-        // 한 회차를 놓쳐도 다음 회차에 다시 묻는다. 「점검 기록 없음」과 「받아 오지 못함」은 따로 적는다
-        setFailed(true);
-        return null;
-      } finally {
-        inflight.current = false;
-        setBusy(false);
-      }
-    },
-    [wire, enabled],
-  );
-
-  // 켤 때 한 번 — 배경 지역은 읽기(서버가 막는다), 그 밖은 점검
-  useEffect(() => {
-    void call("check");
-  }, [call]);
-
-  // 그 뒤 — 서버 점검이 도는 동안은 짧게, 아니면 배경 지역 2분 · 그 밖 10분
-  const running = !!resp?.running;
-  const managed = !!resp?.managed;
-  useEffect(() => {
-    if (!resp) return;
-    const ms = running ? RUNNING_POLL_MS : managed ? AIM_READ_EVERY_MS : AIM_INTERVAL_MIN * 60_000;
-    const t = window.setTimeout(() => void call(running || managed ? "read" : "check"), ms);
-    return () => window.clearTimeout(t);
-  }, [resp, running, managed, call]);
-
-  return { view: resp?.view ?? null, checking: busy || running, failed };
-}
 
 const hm = (v: string | null) => {
   if (!v) return "알 수 없음";
   const d = new Date(v);
   return Number.isNaN(d.getTime()) ? "알 수 없음" : `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 };
-const dateOf = (v: string | null) => {
-  if (!v) return "발효시각 미상";
-  const d = new Date(v);
-  if (Number.isNaN(d.getTime())) return "발효시각 미상";
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}.${p(d.getMonth() + 1)}.${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
-};
 
-type Tone = "danger" | "caution" | "none";
-/** 경보 = danger, 주의보·예비특보 = caution, 특보 없음 = none */
+type Tone = "danger" | "caution" | "none" | "muted";
+/** 경보 = danger, 주의보·예비특보 = caution, 특보 없음 = none, 특보 조회 실패 = muted(회색) */
 const toneOf = (level: string): Tone => (level === "경보" ? "danger" : "caution");
 /** 신호등 안 표시 — 주의보만 「!」(같은 노랑인 예비특보와 가르게) */
 const markOf = (level: string) => (level === "주의보" ? "!" : null);
 
 /**
- * AI 모드 · 상황 감지 (SCR-UNE-202001) — 개발서버 AiModeModal 복제(R52). 창은 스스로 점검하지 않고 받아 둔 점검을 보인다.
- * 발효 특보마다 카드 한 장(경보 먼저, 최근 발효 순), 여럿이면 3초마다 저절로 넘김(정지·이전·다음). 카드의 「AI 안내」 = 그 특보만 실어 물은 답 글 그대로.
- * [확인]·✕·Esc 는 창만 닫고 AI 모드는 켜 둔다(머리줄 「AI 모드 실행 중」을 누르면 다시 연다). [AI 모드 종료]는 끈다. 덮개를 눌러도 닫히지 않는다(개발서버 Modal).
- * 브리핑 타일 글은 항목 질의문 그대로({지역} 바꾸지 않음 — 개발서버 aim-tile-sub). 「시연 시나리오」 표지는 두지 않는다
+ * AI 모드 — 켜 둔 동안 점검을 돌고(useAiMode — 창을 닫아도), 창은 머리줄 단추로 열거나 특보가 바뀌면 저절로 뜬다(개발서버 SearchPage alertSeq — f8956b7).
+ * 저절로 뜨는 것은 새 특보·특보 변경·모두 해제일 때만이고, 바뀐 특보 중 첫 카드부터 보인다. 창이 이미 열려 있으면 보던 카드를 그대로 둔다.
+ * 자동 시연(가상 특보)이 돌거나 통합 탐색 밖이면 띄우지 않는다(개발서버도 SearchPage 밖·시연 중에는 띄우지 않음)
  */
-export default function AiModeModal({ open, onClose, demo = null }: { open: boolean; onClose: () => void; demo?: AimView | null }) {
+export default function AiModeModal({ open, onClose, onAutoOpen, demo = null }: { open: boolean; onClose: () => void; onAutoOpen?: () => void; demo?: AimView | null }) {
+  const s = useSession();
+  const path = usePathname();
+  const bus = useAutoDemoBus();
+  const aim = useAiMode(s.aimOn);
+  /** 처음 보일 카드 — 저절로 뜨면 바뀐 특보 중 첫 카드, 머리줄로 열면 첫 카드(null) */
+  const [startKey, setStartKey] = useState<string | null>(null);
+
+  const seenAlert = useRef(aim.alertSeq);
+  useEffect(() => {
+    if (aim.alertSeq === seenAlert.current) return;
+    seenAlert.current = aim.alertSeq;
+    if (demo || bus.running || !path?.startsWith("/explore")) return;
+    if (!open) setStartKey(sortAimWarnings(aim.status?.warnings ?? []).find((w) => aim.changes.badges.has(w.warningKey))?.warningKey ?? null);
+    onAutoOpen?.();
+    // alertSeq 가 늘 때만 돈다 — 나머지는 그때의 값을 읽을 뿐이다
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aim.alertSeq]);
+
+  if (!open) return null;
+  /** 창을 닫는다 — 이번 점검의 사유 배지도 거둔다(다시 열면 보이지 않는다 · SCR-UNE-202001 ④-④) */
+  const close = () => {
+    aim.clearBadges();
+    setStartKey(null);
+    onClose();
+  };
+  return (
+    <AiModeWindow
+      // 자동 시연 — 가상 특보로 받아 둔 점검이 있으면 서버 점검 대신 그것을 그린다(개발서버 status={demoAiMode ?? aiMode.status}), 배지는 특보의 change_type 으로
+      view={demo ?? aim.status}
+      checking={demo ? false : aim.checking}
+      failed={demo ? false : aim.failed}
+      changes={demo ? null : aim.changes}
+      startKey={demo ? null : startKey}
+      onClose={close}
+    />
+  );
+}
+
+/**
+ * AI 모드 · 상황 감지 (SCR-UNE-202001) — 개발서버 AiModeModal 복제(R52 · f8956b7). 창은 스스로 점검하지 않고 받아 둔 점검을 보인다.
+ * 발효 특보마다 카드 한 장(경보 먼저, 최근 발효 순), 여럿이면 3초마다 저절로 넘김(정지·이전·다음). 보고 있는 카드는 특보 키로 기억한다 —
+ * 창이 열린 채 차례가 바뀌어도 보던 특보를 그대로 보이고, 그 특보가 해제되면 첫 카드로 돌아간다(SCR-UNE-202001 ④ 예외).
+ * 카드의 「AI 안내」 = 그 특보만 실어 물은 답 글 그대로 — 줄이 있고 글이 비면 「이 특보에 대한 AI 안내가 없습니다.」, 줄이 없으면(그 특보 질의 실패) 「AI 안내를 아직 받지 못했습니다.」.
+ * [확인]·✕·Esc 는 창만 닫고 AI 모드는 켜 둔다(머리줄 「AI 모드 실행 중」을 누르면 다시 연다). [AI 모드 종료]는 끈다. 덮개를 눌러도 닫히지 않는다(개발서버 Modal).
+ * 브리핑 타일은 체크한 항목 상위 4건(aimTiles), 글은 항목 질의문 그대로({지역} 바꾸지 않음 — 개발서버 aim-tile-sub). 「시연 시나리오」 표지는 두지 않는다
+ */
+function AiModeWindow({ view, checking, failed, changes, startKey, onClose }: {
+  view: AimView | null;
+  checking: boolean;
+  failed: boolean;
+  /** 이번 점검에서 바뀐 특보 — 없으면(시연) 특보의 change_type 으로 배지를 단다 */
+  changes: AimChanges | null;
+  startKey: string | null;
+  onClose: () => void;
+}) {
   const s = useSession();
   const router = useRouter();
   const path = usePathname();
-  // 자동 시연(R54) — 가상 특보로 받아 둔 점검이 있으면 서버 점검 대신 그것을 그린다(개발서버 status={demoAiMode ?? aiMode.status})
-  const live = useAiMode(!demo);
-  const { view, checking, failed } = demo ? { view: demo, checking: false, failed: false } : live;
   const set = useBriefingSet();
   const items = set.checked;
 
   const warnings = useMemo(() => sortAimWarnings(view?.warnings ?? []), [view]);
   const guides = useMemo(() => new Map((view?.guides ?? []).map((g) => [g.warningKey, g.message])), [view]);
-  const [at, setAt] = useState(0);
+  const [atKey, setAtKey] = useState<string | null>(startKey);
+  const index = Math.max(0, warnings.findIndex((w) => w.warningKey === atKey));
+  const current = warnings[index] as AimWarning | undefined;
+  const setAt = (next: number | ((n: number) => number)) =>
+    setAtKey((key) => {
+      const now = Math.max(0, warnings.findIndex((w) => w.warningKey === key));
+      const n = typeof next === "function" ? next(now) : next;
+      return warnings[n]?.warningKey ?? null;
+    });
   const [playing, setPlaying] = useState(true);
-  const index = warnings.length === 0 ? 0 : Math.min(at, warnings.length - 1);
   const many = warnings.length > 1;
   useEffect(() => {
-    if (!open || !playing || !many) return;
+    if (!playing || !many) return;
     const id = window.setTimeout(() => setAt((a) => (a + 1) % warnings.length), AIM_SLIDE_MS);
     return () => window.clearTimeout(id);
-  }, [open, playing, many, at, warnings.length]);
+    // setAt 은 렌더마다 새로 만들지만 하는 일은 같다 — 보던 카드(atKey)가 바뀔 때만 타이머를 새로 잡는다
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playing, many, atKey, warnings.length]);
 
-  if (!open) return null;
   const state: "loading" | "ready" | "failed" | "empty" = view !== null ? "ready" : checking ? "loading" : failed ? "failed" : "empty";
+  /** 특보 조회에 실패한 점검 — 특보 카드 대신 회색 카드, 브리핑은 특보 없이(SCR-UNE-202001 「특보 조회 실패」) */
+  const collectFailed = view?.collectStatus === "FAILED";
+  /** 지금 카드의 AI 안내 — 줄이 없으면 받지 못한 것, 줄이 있고 글이 비면 안내가 없는 것 */
+  const currentGuide = current === undefined ? undefined : guides.get(current.warningKey);
+  const lifted = changes?.lifted ?? null;
 
   const brief = () => {
     onClose();
@@ -147,23 +143,46 @@ export default function AiModeModal({ open, onClose, demo = null }: { open: bool
         </>
       }
     >
-      <p className="aimx-when">{state === "loading" ? "점검 결과를 불러오는 중입니다" : aimCheckLine(view, hm)}</p>
+      {/* 점검하는 동안은 스피너와 「점검하고 있습니다」, 끝나면 마지막·다음 점검 시각(SCR-UNE-202001 ③ · 「로딩」) */}
+      {checking ? (
+        <p className="aimx-when is-checking" role="status">
+          <span className="answer-spinner" aria-hidden="true" />
+          점검하고 있습니다
+        </p>
+      ) : (
+        <p className="aimx-when">{aimCheckLine(view, hm)}</p>
+      )}
 
       {/* 여기서부터만 흐른다 — 제목과 점검 줄은 아래로 내려가도 보여야 한다 */}
       <div className="aimx-scroll">
         {state === "failed" ? (
           <Card tone="none" title="점검 결과를 불러오지 못했습니다" sub="잠시 뒤 다시 열어 보세요.">
-            <div className="aimx-miss" role="status">
-              <p className="aimx-miss-h"><WarnIcon /> AI 안내를 불러오지 못했습니다.</p>
-              <p className="aimx-miss-s">특보 정보와 브리핑은 그대로 이용할 수 있습니다.</p>
-            </div>
+            <GuideMissing />
           </Card>
         ) : state === "loading" ? (
           <Card tone="none" title="상황을 확인하는 중" sub="서버가 마지막으로 남긴 점검을 읽고 있습니다." />
         ) : state === "empty" || view === null ? (
           <Card tone="none" title="아직 점검 기록이 없습니다" sub="다음 점검이 끝나면 여기에 상황이 나옵니다." />
-        ) : warnings.length === 0 ? (
-          <NoWarning view={view} />
+        ) : collectFailed ? (
+          // 특보 조회 실패 — 회색 신호등 카드. AI 안내·특보 넘겨 보기는 보이지 않는다(SCR-UNE-202001 「특보 조회 실패」)
+          <Card tone="muted" title="기상특보를 불러오지 못했습니다" sub={`${view.regionName} · ${hm(view.checkedDe)} 최종 갱신`}>
+            <p className="aimx-guide">자동으로 다시 확인합니다.</p>
+          </Card>
+        ) : current === undefined ? (
+          // 발효 중인 특보 없음(SCR-UNE-202001 「데이터없음」) — 모두 해제됐으면 「특보 해제」 배지와 해제된 특보를 보조 줄에(창을 닫을 때까지)
+          <Card
+            tone="none"
+            title="발효 중인 특보 없음"
+            badge={lifted !== null && lifted.length > 0 ? "특보 해제" : null}
+            sub={
+              lifted !== null && lifted.length > 0
+                ? `${warningsLabel(lifted)} 해제 · ${view.regionName} · ${hm(view.checkedDe)} 점검`
+                : `${view.regionName} · ${hm(view.checkedDe)} 점검`
+            }
+          >
+            {/* 특보는 1분마다 다시 읽는다(useAiMode · SCR-UNE-202001 「데이터없음」 ③ · FUN-UFR-203001) */}
+            <p className="aimx-guide">{view.regionName}에 발효 중인 기상특보가 없습니다. 1분마다 다시 확인합니다.</p>
+          </Card>
         ) : (
           <div className="aimx-slider">
             <div className="aimx-track" style={{ transform: `translateX(-${index * 100}%)` }}>
@@ -172,8 +191,9 @@ export default function AiModeModal({ open, onClose, demo = null }: { open: bool
                   <Card
                     tone={toneOf(w.level)}
                     title={<WarningTitle w={w} />}
-                    sub={`${w.areaName} · ${dateOf(w.effectiveDe)} ${w.level.startsWith("예비") ? "발표" : "발생"}`}
-                    badge={w.changeType === "신규" ? "새 특보" : null}
+                    // 「[호우주의보 → 호우경보 ·] 구역 · HH:MM 발효」(개발서버 f8956b7)
+                    sub={[changes?.stages.get(w.warningKey), w.areaName, `${hm(w.effectiveDe)} ${w.level.startsWith("예비") ? "발표" : "발효"}`].filter(Boolean).join(" · ")}
+                    badge={changes ? (changes.badges.get(w.warningKey) ?? null) : aimChangeBadge(w.changeType)}
                     mark={markOf(w.level)}
                     pager={
                       many ? (
@@ -192,9 +212,15 @@ export default function AiModeModal({ open, onClose, demo = null }: { open: bool
                       ) : null
                     }
                   >
-                    <p className={`aimx-label t-${toneOf(w.level)}`}>AI 안내</p>
-                    {/* 특보마다 따로 물은 답 그대로(R0). 그 특보 질의만 실패했으면 지어내지 않는다 */}
-                    <p className="aimx-guide">{guides.get(w.warningKey) ?? "이 특보에 대한 별도 안내가 없습니다."}</p>
+                    {/* 특보마다 따로 물은 답 그대로(R0). 줄이 있고 글이 비면 「안내가 없습니다」, 줄이 없으면 「아직 받지 못했습니다」 — 그때는 이름표·고지 줄을 보이지 않는다(SCR-UNE-202001 ⑥ 예외 · 「에러」) */}
+                    {guides.has(w.warningKey) ? (
+                      <>
+                        <p className={`aimx-label t-${toneOf(w.level)}`}>AI 안내</p>
+                        <p className="aimx-guide">{guides.get(w.warningKey) || "이 특보에 대한 AI 안내가 없습니다."}</p>
+                      </>
+                    ) : (
+                      <GuideMissing />
+                    )}
                   </Card>
                 </div>
               ))}
@@ -202,7 +228,7 @@ export default function AiModeModal({ open, onClose, demo = null }: { open: bool
           </div>
         )}
 
-        <p className="aimx-note">AI 안내는 과거 사례를 근거로 한 참고 정보이며, 최종 판단은 담당자가 합니다.</p>
+        {currentGuide && <p className="aimx-note">AI 안내는 과거 사례를 근거로 한 참고 정보이며, 최종 판단은 담당자가 합니다.</p>}
 
         <div className="aimx-brief">
           <div className="aimx-brief-text">
@@ -214,7 +240,7 @@ export default function AiModeModal({ open, onClose, demo = null }: { open: bool
           </button>
         </div>
         <ul className="aimx-tiles">
-          {items.map((it) => (
+          {aimTiles(items).map((it) => (
             <li key={it.id}>
               <button type="button" className="aimx-tile" onClick={() => askItem(it.question)}>
                 <span className="aimx-tile-h">{it.label} <Chevron /></span>
@@ -223,26 +249,15 @@ export default function AiModeModal({ open, onClose, demo = null }: { open: bool
             </li>
           ))}
         </ul>
-        <p className="aimx-foot">누르면 이 창을 닫고, {warnings.length > 0 ? "발효 중인 특보 기준으로" : "지금 재난상황 조건으로"} 새 대화에서 답합니다.</p>
+        <p className="aimx-foot">{warnings.length > 0 && !collectFailed ? "발효 중인 특보 기준으로 답합니다." : "지금 재난상황 조건으로 답합니다."}</p>
       </div>
     </ExploreModal>
   );
 }
 
-function NoWarning({ view }: { view: AimView }) {
-  const fail = view.collectStatus === "FAILED";
-  return (
-    <Card tone="none" title={fail ? "특보를 조회하지 못했습니다" : "발효 중인 특보 없음"} sub={`${view.regionName} · ${hm(view.checkedDe)} 점검`}>
-      {fail ? (
-        <p className="aimx-guide">기상청 조회가 실패해 지금 무엇이 걸려 있는지 알 수 없습니다. 특보가 없는 것과 다릅니다.</p>
-      ) : (
-        <>
-          <p className="aimx-label t-none">AI 안내</p>
-          <p className="aimx-guide">{view.noWarningMessage ?? "발효 중인 특보가 없어 별도 안내가 없습니다."}</p>
-        </>
-      )}
-    </Card>
-  );
+/** AI 안내를 받지 못했을 때 그 자리에 한 줄(SCR-UNE-202001 「에러」 ① — 개발서버 GuideMissing). 안내 칸을 비워 보낸 것은 여기에 해당하지 않는다 */
+function GuideMissing() {
+  return <p className="aimx-guide is-pending">AI 안내를 아직 받지 못했습니다. 10분마다 다시 확인합니다.</p>;
 }
 
 function WarningTitle({ w }: { w: AimWarning }) {
@@ -298,14 +313,6 @@ function Chevron({ dir = "right" }: { dir?: "left" | "right" }) {
   return (
     <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" focusable="false" className="aimx-chev">
       <path d={dir === "left" ? "M15 5l-7 7 7 7" : "M9 5l7 7-7 7"} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function WarnIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <path d="M12 3l9 16H3l9-16zM12 9v5M12 16.5v.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }

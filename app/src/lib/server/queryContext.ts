@@ -4,6 +4,7 @@ import { RegionId } from "../contract/agent";
 import { baseToT3q, parseBaseWire } from "../baseRegion";
 import { toT3qRegion, type T3qRegion } from "../t3q/region";
 import { toKstIso } from "../format";
+import { isDamageItem } from "../library";
 
 /**
  * 화면 조건 → T3Q query_context (계약 common.py:54-60)
@@ -60,11 +61,12 @@ export function buildQueryContext(acc: Account, c?: ClientCondition | null, defa
   if (c?.warningKind) detail.warning_kind = c.warningKind;
   if (c?.warningLevel) detail.warning_level = c.warningLevel;
   if (c?.keywords?.length) detail.keywords = c.keywords;
-  // 기상·수문 값마다 observed_at(기준시각) — 조건 창 [적용] 시각, 없거나 꼴이 틀리면 보내는 시각(개발서버 toQueryContext · FUN-UFR-102001 · T3Q v0.4.7 6.11절 ①)
+  // 기상·수문 값마다 observed_at(기준시각) — 조건 창 [적용] 시각, 없거나 꼴이 틀리면 보내는 시각(개발서버 toQueryContext · FUN-UFR-102001 · T3Q v0.4.7 6.11절 ①).
+  // 피해 현황(인명피해·피해규모)은 관측값이 아니라 기준시각을 붙이지 않는다(개발서버 a65bfea)
   if (c?.conditions?.length)
     detail.conditions = c.conditions.map((x) => ({
       item: x.item, label: x.label, value: x.value, unit: x.unit, source_type: "MANUAL",
-      observed_at: typeof x.observedAt === "string" && KST_ISO.test(x.observedAt) ? x.observedAt : toKstIso(now),
+      ...(isDamageItem(x.item) ? {} : { observed_at: typeof x.observedAt === "string" && KST_ISO.test(x.observedAt) ? x.observedAt : toKstIso(now) }),
     }));
   if (Object.keys(detail).length) qc.detail = detail;
   return qc;
