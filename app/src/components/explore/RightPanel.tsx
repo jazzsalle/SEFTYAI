@@ -8,6 +8,7 @@ import { api } from "@/lib/api";
 import { detailIdOf, hasDetail, sameObject, type RefLike } from "@/lib/mapRef";
 import { fetchT3qData } from "@/lib/t3qData";
 import { floodTraceBody, floodTraceId, floodTraceItem, isFloodTrace } from "@/lib/floodTrace";
+import { isRiverRef, riverIdOf } from "@/lib/river";
 import { isClosable, tabTitles } from "@/lib/panelTabs";
 import type { PanelTab } from "./ExploreCtx";
 import { useExplore } from "./ExploreCtx";
@@ -123,7 +124,7 @@ export default function RightPanel(p: Props) {
           {tab.kind === "evidence" && tab.evidence && (
             <EvidencePane jobId={tab.evidence.jobId} row={tab.evidence.row} rows={tab.evidence.rows} view={tab.evidence.view} onPick={(r) => x.openEvidence(tab.evidence!.jobId, r, tab.evidence!.rows)} />
           )}
-          {tab.kind === "detail" && tab.detail && <DetailPane apiId={tab.detail.api} id={tab.detail.id} label={tab.detail.label} ctx={tab.detail.ctx} hasGeometry={geometryKnown(p, tab.detail.ctx)} />}
+          {tab.kind === "detail" && tab.detail && <DetailPane apiId={tab.detail.api} id={tab.detail.id} label={tab.detail.label} ctx={tab.detail.ctx} hasGeometry={geometryKnown(p, tab.detail.ctx)} features={p.features} />}
         </div>
       )}
     </aside>
@@ -163,6 +164,8 @@ export function geometryKnown(p: Pick<Props, "features" | "resultStatus">, ctx: 
 /** 상세(T3Q-15 · 침수흔적은 T3Q-30) 유무 — 객체 ID 마다 한 번 묻는다. 못 물으면(통신 실패) 다음에 다시 */
 const detailSeen = new Map<string, Promise<boolean>>();
 function riskHasDetail(r: RefLike | undefined): Promise<boolean> {
+  // 하천은 하천 상세(T3Q-16)로 늘 연다 — 없으면 탭이 「하천 정보를 찾을 수 없습니다.」라 적는다(개발서버 usePanel · FUN-UFR-606001)
+  if (r && isRiverRef(r)) return Promise.resolve(true);
   const id = r ? detailIdOf(r) : null;
   if (!id) return Promise.resolve(false);
   // 침수흔적은 T3Q-30 결과로 가린다(개발서버 usePanel.selectFromMap · a4cb228) — 상세 탭과 같은 조회라 받은 것을 탭이 다시 쓴다
@@ -217,6 +220,9 @@ function MapPanel(p: Props) {
   const legendFeatures = useMemo(() => p.features.filter((f) => f.geometry), [p.features]);
   const detailOf = useCallback((f: MapFeature) => riskHasDetail(f.t3qRef), []);
   const onDetail = useCallback((f: MapFeature) => {
+    // 하천 — 하천 상세 탭(T3Q-16). 지도에서 연 하천이라 지도 대상(mapJob·mapRef)을 함께 둔다
+    const river = f.t3qRef ? riverIdOf(f.t3qRef) : null;
+    if (river) return x.openDetail("T3Q-16", river, f.displayName ?? river, { mapJob: f.jobId, mapRef: f.ref, entityType: f.entityType ?? "RIVER" });
     const id = f.t3qRef ? detailIdOf(f.t3qRef) : null;
     // 지도에서 연 대상 — 상세 머리 [지도에서 보기]가 이 점으로 돌아온다(개발서버 EntityTab onShowMap). 침수흔적은 T3Q-30(개발서버 a4cb228)
     const apiId = f.t3qRef && isFloodTrace(f.t3qRef) ? "T3Q-30" : "T3Q-15";

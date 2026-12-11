@@ -1,16 +1,27 @@
 "use client";
 import { MaskedText } from "../answer/PiiMask";
-import { useState, type ReactNode } from "react";
-import { type T3qEnvelope, useT3qData } from "@/lib/t3qData";
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { fetchT3qData, type T3qEnvelope, useT3qData } from "@/lib/t3qData";
 import { LIFE_KO, won } from "../summary/SimilarSummary";
 import { IcRain, IcRiver, IcSlope, IcWarning, type IconProps } from "../answer/infoIcons";
+import {
+  appendPage, envelopeFailure, failPage, moreAction, reveal, showMoreButton, showPartialFail, showRetryButton, startFeed,
+  TIMELINE_PAGE_SIZE, TIMELINE_PARTIAL_FAIL_TEXT,
+} from "@/lib/timelinePaging";
+import { factorRows, type SimilarityFactor } from "@/lib/similarityFactors";
+import { basicInfoRows } from "@/lib/eventBasicInfo";
+import { similarityBadge } from "@/lib/similarityHelp";
+import { missingReports, NO_REPORT_TEXT, REPORT_PAGE_SIZE, reportNotice, reportViews, type ReportsResult, type ReportView } from "@/lib/eventReport";
 import "../summary/summary.css";
 import "../summary/similar.css";
+import "./detailPanel.css";
 
 /**
  * 재난사건 상세 (Figma SCR-UNE-204002) — 개발서버 features/panel/components/EventPane.tsx 그대로.
- * T3Q-10 사건을 받고 available_sections 가 true 인 것만 이어서 조회(T3Q-19 근거 · T3Q-13 피해·대응 · T3Q-12 타임라인 ·
- * T3Q-11 유사도 근거). 순서: 요약 → 근거 → 피해·복구 → 사건 타임라인 → 유사도 근거(접힘) → 사건 개요.
+ * T3Q-10 사건을 받고 available_sections 가 true 인 것만 이어서 조회(T3Q-19 근거 · T3Q-13 피해·대응 · T3Q-12 사건 이력 ·
+ * T3Q-11 유사도 근거 · T3Q-13 reports 중대본보고서). 화면설계서 v1.5 슬라이드 59 구조: 머리 아래 유사도 점수·도움말(⑦),
+ * 기본정보(요약 글 + 기본정보 줄 ①) 아래에 상세 영역 아코디언(⑧, 모두 접힘이 기본) —
+ * 유사도 근거 → 피해·복구 → 사건 이력 → 보고서·근거(중대본보고서 + 근거).
  * 모양은 새 Figma 시연 인포그래픽(압축형 모듈 · 값 칸 · 가로 막대 · .evp-*, summary/similar.css). 받기는 공용 조회(@/lib/t3qData).
  */
 type Env<R> = T3qEnvelope<R>;
@@ -27,20 +38,10 @@ type Ev = {
   event_summary?: string | null;
   available_sections?: Record<string, boolean>;
 };
-type Factor = {
-  factor_group: string;
-  factor: string;
-  unit: string | null;
-  current_value: unknown;
-  past_value: unknown;
-  match: number | null;
-  weight_used?: number | null;
-  contribution: number | null;
-};
 type Sim = {
   similarity?: Record<string, unknown> | null;
   contributions?: { factor_group: string; contribution_points: number; contribution_pct: number | null }[];
-  factors?: Factor[];
+  factors?: SimilarityFactor[];
   similarity_reasons?: string[];
   disclaimer?: string;
 };
@@ -62,6 +63,8 @@ type EvdItem = Record<string, unknown> & { title?: string | null; page?: string 
 type Evd = { total_count?: number | null; items?: EvdItem[] };
 /** T3Q-19 근거 조회 요청 — 사건 ID 로(실측 harness/demo/probe_inventory.mjs 와 같은 모양) */
 const evidenceBody = (id: string) => ({ object_id: id, include_passage: true, context_paragraphs: 0, page: { page: 1, size: 20 } });
+/** T3Q-12 사건 이력 한 쪽 — 100건씩(개발서버 similarApi.timeline(id, page), FUN-UFR-501001) */
+const timelineReq = (id: string, page: number) => ({ api: "T3Q-12", id, query: { page: String(page), size: String(TIMELINE_PAGE_SIZE) } });
 
 /** 선 아이콘 틀 — ../answer/infoIcons 와 같은 32칸 격자·선 두께(색은 부모 글자색) */
 function Line({ size = 24, className, children }: IconProps & { children: ReactNode }) {
@@ -130,7 +133,7 @@ export function DisasterTypeIcon({ type, size = 16, className }: { type: unknown
 const HUMAN_KO: Record<string, string> = { dead: "사망", missing: "실종", injured: "부상", displaced: "이재민" };
 const SECTION_KO: Record<string, string> = {
   similarity: "유사도 근거",
-  timeline: "타임라인",
+  timeline: "사건 이력",
   damage_response: "피해·대응",
   report: "중대본 보고서",
   evidence: "근거",
@@ -138,21 +141,6 @@ const SECTION_KO: Record<string, string> = {
 };
 /** 받은 값 글자 — 빈 값은 「—」 */
 const txt = (v: unknown) => (v === null || v === undefined || v === "" ? "—" : String(v));
-/** 유사도 요인 값 — 묶음 값(강우 {"1h": 92.2, "3h": 175.8 …})은 「1시간 92.2 · 3시간 175.8」로 늘어놓는다(값은 받은 그대로 — 「[object Object]」로 찍히던 것, 2026-11-24) */
-const factorVal = (v: unknown) =>
-  v !== null && typeof v === "object" && !Array.isArray(v)
-    ? Object.entries(v as Record<string, unknown>).map(([k, x]) => `${k.replace(/^(\d+)h$/, "$1시간")} ${txt(x)}`).join(" · ") || "—"
-    : txt(v);
-/** 요인 값이 여러 칸(객체)이면 칸마다 한 줄 — 현재·과거 칸 이름을 합쳐 순서대로. 객체가 아니거나 한 칸뿐이면 null(한 줄 그대로) */
-const factorRows = (cur: unknown, past: unknown): { k: string; cur: unknown; past: unknown }[] | null => {
-  const obj = (v: unknown) => (v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
-  const c = obj(cur);
-  const p = obj(past);
-  if (!c && !p) return null;
-  const keys = [...new Set([...Object.keys(c ?? {}), ...Object.keys(p ?? {})])];
-  if (keys.length < 2) return null;
-  return keys.map((k) => ({ k: k.replace(/^(\d+)h$/, "$1시간"), cur: c ? c[k] : undefined, past: p ? p[k] : undefined }));
-};
 /** 원 단위 전체 금액(개발서버 fullWon) — 칸의 title */
 const fullWon = (v: number | null | undefined) => (typeof v === "number" && Number.isFinite(v) ? `${v.toLocaleString("ko-KR")}원` : "—");
 const lifeKo = (s: string) => LIFE_KO[s] ?? s;
@@ -163,7 +151,7 @@ export default function EventDetail({ id, label, ctx }: { id: string; label: str
   const av = r?.available_sections ?? {};
   // 사건 상세를 받은 뒤, 제공 항목이 true 인 것만 이어서 조회(null 이면 보내지 않음)
   const dmgQ = useT3qData<Env<Dmg>>(r && av.damage_response ? { api: "T3Q-13", id } : null);
-  const tlQ = useT3qData<Env<Tl>>(r && av.timeline ? { api: "T3Q-12", id } : null);
+  const tlQ = useT3qData<Env<Tl>>(r && av.timeline ? timelineReq(id, 1) : null);
   const evdQ = useT3qData<Env<Evd>>(r && av.evidence ? { api: "T3Q-19", body: evidenceBody(id) } : null);
   const simQ = useT3qData<Env<Sim>>(r && av.similarity && ctx ? { api: "T3Q-11", id, body: { query_context: ctx } } : null);
   const tp = r?.time_profile;
@@ -192,18 +180,78 @@ export default function EventDetail({ id, label, ctx }: { id: string; label: str
         )}
       </header>
 
+      {r && <SimilarityBadgeView s={simQ.state === "ok" ? (simQ.data.result ?? null) : null} />}
+
       {evQ.state === "loading" && <p className="evp-note">불러오는 중…</p>}
       {(evQ.state === "error" || (evQ.state === "ok" && !r)) && <p className="evp-note">사건 상세를 불러오지 못했습니다.</p>}
 
       {r && (
         <>
           <section className="evp-sec">
-            <h3 className="evp-h">요약</h3>
+            <h3 className="evp-h">기본정보</h3>
             <p className="evp-lead">{txt(r.event_summary)}</p>
+            <dl className="evp-kv">
+              {basicInfoRows(r, r.lifecycle_status ? lifeKo(r.lifecycle_status) : null).map((row) => (
+                <Fragment key={row.label}>
+                  <dt>{row.label}</dt>
+                  <dd>{row.value}</dd>
+                </Fragment>
+              ))}
+              <dt>제공 항목</dt>
+              <dd>
+                {Object.entries(av)
+                  .map(([k, v]) => `${SECTION_KO[k] ?? k} ${v ? "있음" : "없음"}`)
+                  .join(" · ") || "—"}
+              </dd>
+            </dl>
           </section>
 
-          <section className="evp-sec">
-            <h3 className="evp-h">근거</h3>
+          {/* 상세 영역 아코디언(슬라이드 59 ⑧) — 제목을 누르면 펼침·접힘, 처음에는 모두 접힘(open 을 주지 않는다).
+              자동 시연 대본이 묶음을 가려 짚도록 evp-fold--{sim|dmg|tl|rep} 를 함께 단다(components/autodemo/autoScript). */}
+          <details className="evp-sec evp-fold evp-fold--sim">
+            <summary>
+              <h3 className="evp-h">유사도 근거</h3>
+            </summary>
+            {!av.similarity || !ctx ? <Empty /> : simQ.state === "ok" ? <SimilarityView s={simQ.data.result ?? null} /> : <State s={simQ.state} />}
+          </details>
+
+          <details className="evp-sec evp-fold evp-fold--dmg">
+            <summary>
+              <h3 className="evp-h">피해·복구</h3>
+            </summary>
+            {!av.damage_response ? <Empty /> : dmgQ.state === "ok" ? <DamageView q={dmgQ.data.result?.damage ?? null} /> : <State s={dmgQ.state} />}
+          </details>
+
+          <details className="evp-sec evp-fold evp-fold--tl">
+            <summary>
+              <h3 className="evp-h">사건 이력</h3>
+            </summary>
+            {!av.timeline ? (
+              <Empty />
+            ) : tlQ.state === "ok" ? (
+              <TimelineView
+                key={id}
+                first={{ items: tlQ.data.result?.items ?? [], total: tlQ.data.result?.total_count ?? null, note: tlQ.data.result?.time_origin?.note ?? null }}
+                fetchPage={(page) =>
+                  fetchT3qData<Env<Tl>>(timelineReq(id, page)).then((env) => {
+                    // 우리 프록시는 실패 봉투도 200 으로 넘긴다 — 개발서버처럼 그 HTTP 상태로 거부한다
+                    const fail = envelopeFailure(env);
+                    if (fail) throw fail;
+                    return env;
+                  })
+                }
+              />
+            ) : (
+              <State s={tlQ.state} />
+            )}
+          </details>
+
+          <details className="evp-sec evp-fold evp-fold--rep">
+            <summary>
+              <h3 className="evp-h">보고서·근거</h3>
+            </summary>
+            <EventReports key={id} id={id} available={Boolean(av.report)} />
+            <h4 className="dp-h dp-h--lg">근거</h4>
             {!av.evidence ? (
               <Empty />
             ) : evdQ.state === "ok" ? (
@@ -222,56 +270,36 @@ export default function EventDetail({ id, label, ctx }: { id: string; label: str
             ) : (
               <State s={evdQ.state} />
             )}
-          </section>
-
-          <section className="evp-sec">
-            <h3 className="evp-h">피해·복구</h3>
-            {!av.damage_response ? <Empty /> : dmgQ.state === "ok" ? <DamageView q={dmgQ.data.result?.damage ?? null} /> : <State s={dmgQ.state} />}
-          </section>
-
-          <section className="evp-sec">
-            <h3 className="evp-h">사건 타임라인</h3>
-            {!av.timeline ? (
-              <Empty />
-            ) : tlQ.state === "ok" ? (
-              <TimelineView items={tlQ.data.result?.items ?? []} total={tlQ.data.result?.total_count ?? null} note={tlQ.data.result?.time_origin?.note ?? null} />
-            ) : (
-              <State s={tlQ.state} />
-            )}
-          </section>
-
-          <details className="evp-sec evp-fold">
-            <summary>
-              <h3 className="evp-h">유사도 근거</h3>
-            </summary>
-            {!av.similarity || !ctx ? <Empty /> : simQ.state === "ok" ? <SimilarityView s={simQ.data.result ?? null} /> : <State s={simQ.state} />}
           </details>
-
-          <section className="evp-sec">
-            <h3 className="evp-h">사건 개요</h3>
-            <dl className="evp-kv">
-              <dt>재난유형</dt>
-              <dd>{(r.disaster_types ?? []).filter(Boolean).join(", ") || "—"}</dd>
-              <dt>진행 상태</dt>
-              <dd>{r.lifecycle_status ? lifeKo(r.lifecycle_status) : "—"}</dd>
-              <dt>대표지역</dt>
-              <dd>{txt(r.representative_admin_area?.name)}</dd>
-              <dt>관련 시도</dt>
-              <dd>
-                {(r.affected_admin_areas ?? []).map((a) => a?.name).filter(Boolean).join(", ") || "—"}
-                {r.affected_admin_areas_more && " 외"}
-              </dd>
-              <dt>제공 항목</dt>
-              <dd>
-                {Object.entries(av)
-                  .map(([k, v]) => `${SECTION_KO[k] ?? k} ${v ? "있음" : "없음"}`)
-                  .join(" · ") || "—"}
-              </dd>
-            </dl>
-          </section>
         </>
       )}
     </div>
+  );
+}
+
+/**
+ * 유사도 점수와 도움말(슬라이드 59 ⑦) — 점수·척도·안내문은 T3Q-11 이 준 값 그대로(lib/similarityHelp).
+ * 도움말은 호버·키보드 초점에서 뜨고, 안내문이 없으면 점수만 보인다(고정 문구를 두지 않는다). 둘 다 없으면 숨긴다.
+ */
+function SimilarityBadgeView({ s }: { s: Sim | null }) {
+  const b = similarityBadge(s);
+  const tipId = useId();
+  if (!b) return null;
+  return (
+    <p className="evp-sim">
+      <span className="evp-sim-label">유사도{b.scale ? ` (${b.scale})` : ""}</span>
+      <b className="evp-sim-score">{b.score ?? "—"}</b>
+      {b.help && (
+        <span className="evp-help">
+          <button type="button" className="evp-help-btn" aria-label="유사도 도움말" aria-describedby={tipId}>
+            ?
+          </button>
+          <span id={tipId} role="tooltip" className="evp-help-tip">
+            {b.help}
+          </span>
+        </span>
+      )}
+    </p>
   );
 }
 
@@ -286,7 +314,8 @@ function State({ s }: { s: "loading" | "error" }) {
 /** 피해·복구(T3Q-13) — 값 칸 + 시설유형별 피해액 막대 + 보고 단계 표. 값은 받은 그대로 */
 function DamageView({ q }: { q: Damage | null }) {
   if (!q) return <Empty />;
-  const human = Object.entries(q.human ?? {}).filter(([k, v]) => k !== "text" && v !== null && v !== undefined);
+  // 인명피해는 값이 없어도 네 칸(사망·실종·부상·이재민)을 둔다 — 0 으로 바꾸지 않고 「—」(슬라이드 59 ⑩ 예외, FUN-UFR-502001).
+  const human = Object.keys(HUMAN_KO).map((k) => [k, q.human?.[k] ?? null] as const);
   const pub = q.facilities?.public;
   const pri = q.facilities?.private;
   const cats = pub?.by_category ?? [];
@@ -299,7 +328,7 @@ function DamageView({ q }: { q: Damage | null }) {
         <Value v={pub?.record_count ?? "—"} unit={typeof pub?.record_count === "number" ? "건" : undefined} lb={`공공시설 · ${won(pub?.damage_amount_krw)}`} />
         <Value v={pri?.record_count ?? "—"} unit={typeof pri?.record_count === "number" ? "건" : undefined} lb={`사유시설 · ${won(pri?.damage_amount_krw)}`} />
         {human.map(([k, v]) => (
-          <Value key={k} v={typeof v === "number" ? v.toLocaleString("ko-KR") : txt(v)} unit={typeof v === "number" ? "명" : undefined} lb={HUMAN_KO[k] ?? k} />
+          <Value key={k} v={typeof v === "number" ? v.toLocaleString("ko-KR") : txt(v)} unit={typeof v === "number" ? "명" : undefined} lb={HUMAN_KO[k]} />
         ))}
       </div>
 
@@ -360,15 +389,55 @@ function Value({ v, unit, lb, title }: { v: string | number; unit?: string; lb: 
   );
 }
 
-const TIMELINE_SHOW = 12;
+/**
+ * 사건 이력(T3Q-12) — 받은 순서 그대로 세로 목록. 분류별 개수 칩을 위에.
+ * 처음 5건 → [사건 이력 더보기]로 5건씩 → 받은 기록을 다 보이면 다음 쪽 이어받기(슬라이드 59 ⑪ · 60 ② · 61, FUN-UFR-501001).
+ * 판정은 lib/timelinePaging 의 순수 함수가 하고, 여기서는 쪽을 받아 오고 그린다. 설명의 개인정보 가림(MaskedText)은 그대로.
+ */
+function TimelineView({
+  first,
+  fetchPage,
+}: {
+  first: { items: TlItem[]; total: number | null; note: string | null };
+  fetchPage: (page: number) => Promise<Env<Tl>>;
+}) {
+  const [feed, setFeed] = useState(() => startFeed<TlItem>(first));
+  const [fetching, setFetching] = useState(false);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
 
-/** 사건 타임라인(T3Q-12) — 받은 순서 그대로 세로 목록. 분류별 개수 칩을 위에 */
-function TimelineView({ items, total, note }: { items: TlItem[]; total: number | null; note: string | null }) {
-  const [all, setAll] = useState(false);
-  if (items.length === 0) return <Empty />;
+  if (feed.items.length === 0) return <Empty />;
+
+  const loadNext = () => {
+    setFetching(true);
+    fetchPage(feed.nextPage).then(
+      (env) => {
+        if (!alive.current) return;
+        setFeed((f) => appendPage(f, { items: env.result?.items ?? [], total: env.result?.total_count ?? null }));
+        setFetching(false);
+      },
+      (e: unknown) => {
+        if (!alive.current) return;
+        setFeed((f) => failPage(f, e));
+        setFetching(false);
+      },
+    );
+  };
+  const onMore = () => {
+    const a = moreAction(feed);
+    if (a === "reveal") setFeed(reveal(feed));
+    else if (a === "fetch") loadNext();
+  };
+
   const byCat = new Map<string, number>();
-  for (const i of items) byCat.set(i.category, (byCat.get(i.category) ?? 0) + 1);
-  const shown = all ? items : items.slice(0, TIMELINE_SHOW);
+  for (const i of feed.items) byCat.set(i.category, (byCat.get(i.category) ?? 0) + 1);
+  const shown = feed.items.slice(0, feed.shown);
+
   return (
     <>
       <ul className="sm-counts evp-counts">
@@ -380,7 +449,12 @@ function TimelineView({ items, total, note }: { items: TlItem[]; total: number |
           </li>
         ))}
       </ul>
-      {typeof total === "number" && total > items.length && <p className="evp-note">전체 {total}건 중 {items.length}건을 받았습니다.</p>}
+      {/* 전체 건수는 T3Q total_count 그대로 — 다시 세지 않는다. */}
+      {typeof feed.total === "number" && (
+        <p className="evp-note">
+          전체 {feed.total}건 중 {shown.length}건 표시
+        </p>
+      )}
       <ol className="evp-tl">
         {shown.map((i, n) => (
           <li key={n}>
@@ -391,13 +465,103 @@ function TimelineView({ items, total, note }: { items: TlItem[]; total: number |
           </li>
         ))}
       </ol>
-      {items.length > TIMELINE_SHOW && (
-        <button type="button" className="sim-more" onClick={() => setAll((v) => !v)}>
-          {all ? "접기" : `외 ${items.length - TIMELINE_SHOW}건 더 보기`}
+      {showPartialFail(feed, fetching) && (
+        <p className="evp-alert" role="alert">
+          {TIMELINE_PARTIAL_FAIL_TEXT}
+        </p>
+      )}
+      {fetching && <p className="evp-note">불러오는 중…</p>}
+      {!fetching && showMoreButton(feed) && (
+        <button type="button" className="sim-more evp-tl-more" onClick={onMore}>
+          사건 이력 더보기
         </button>
       )}
-      {note && <p className="evp-note">{note}</p>}
+      {showRetryButton(feed, fetching) && (
+        <button type="button" className="sim-more" onClick={loadNext}>
+          다시 시도
+        </button>
+      )}
+      {first.note && <p className="evp-note">{first.note}</p>}
     </>
+  );
+}
+
+/**
+ * 「중대본보고서」 묶음(Figma SCR-UNE-204002 아코디언 펼침, FUN-UFR-503001) — 개발서버 EventReports 그대로.
+ * 제목·공개등급, 일시 줄, 연결 기준, 요약. 처음 1건 + 「N건 더보기」. 판정은 lib/eventReport.
+ * [근거 원문 보기]는 T3Q-13 reports 가 원문 경로를 주지 않아 달지 않는다(lib/evidenceSource 와 같은 규칙).
+ * available 은 T3Q-10 available_sections.report — 없다고 한 사건은 묻지 않는다.
+ */
+function EventReports({ id, available }: { id: string; available: boolean }) {
+  const q = useT3qData<Env<ReportsResult>>(available ? { api: "T3Q-13-reports", id, query: { size: String(REPORT_PAGE_SIZE) } } : null);
+  const [all, setAll] = useState(false);
+  const views = available && q.state === "ok" ? reportViews(q.data.result) : [];
+  const shown = all ? views : views.slice(0, 1);
+  const partial = available && q.state === "ok" ? missingReports(q.data.result) : null;
+
+  return (
+    <div className="dp-stack">
+      <h4 className="dp-h dp-h--lg">중대본보고서</h4>
+      {available && q.state === "loading" ? (
+        <p className="evp-note">불러오는 중…</p>
+      ) : available && q.state === "error" ? (
+        <p className="evp-note">불러오지 못했습니다.</p>
+      ) : views.length === 0 ? (
+        <p className="evp-note">{NO_REPORT_TEXT}</p>
+      ) : (
+        <>
+          {shown.map((v) => (
+            <Report key={v.key} v={v} />
+          ))}
+          {views.length > shown.length && (
+            <div className="dp-after">
+              <button type="button" className="dp-tbtn" onClick={() => setAll(true)}>
+                {`${views.length - shown.length}건 더보기`} <span aria-hidden="true">▾</span>
+              </button>
+            </div>
+          )}
+          {partial && <p className="evp-note">{partial}</p>}
+          {q.state === "ok" && <p className="evp-note">{reportNotice(q.data.warnings)}</p>}
+        </>
+      )}
+    </div>
+  );
+}
+
+function Report({ v }: { v: ReportView }) {
+  return (
+    <article className="dp-text">
+      <p>
+        <span className="dp-text-strong">{v.title}</span>{" "}
+        {v.disclosure && <span className={`dp-badge${v.nonPublic ? " dp-badge--warn" : ""}`}>{v.disclosure}</span>}
+      </p>
+      {v.meta.length > 0 && (
+        <p className="dp-text-meta">
+          {v.meta.map((m) => (
+            <span key={m.label}>
+              {m.label} {m.value}
+            </span>
+          ))}
+        </p>
+      )}
+      {v.linkBasis && <p className="dp-text-meta">연결 기준 · {v.linkBasis}</p>}
+      <p className="dp-text-label">요약</p>
+      {v.headlines.map((h, i) => (
+        <p key={i}>
+          <MaskedText text={h} />
+        </p>
+      ))}
+      {v.sections.map((s, i) => (
+        <div key={i}>
+          {s.heading && <p className="dp-text-small-bold">{s.heading}</p>}
+          {s.lines.map((l, j) => (
+            <p key={j}>
+              <MaskedText text={l} />
+            </p>
+          ))}
+        </div>
+      ))}
+    </article>
   );
 }
 
@@ -439,39 +603,22 @@ function SimilarityView({ s }: { s: Sim | null }) {
             </tr>
           </thead>
           <tbody>
-            {(s.factors ?? []).flatMap((f, i) => {
-              // 값이 여러 칸(1시간·3시간… 강우)이면 칸마다 한 줄로 — 한 줄에 옆으로 늘어놓으면 표가 길어진다(사용자 지시 2026-11-24).
-              // 일치도·기여도는 요인 하나의 값이라 첫 줄에 줄 합치기로 한 번만
-              const subs = factorRows(f.current_value, f.past_value);
-              const name = `${f.factor_group} · ${f.factor}`;
-              const unit = f.unit ? ` (${f.unit})` : "";
-              if (!subs) {
-                return [
-                  <tr key={i}>
-                    <td>
-                      {name}
-                      {unit}
-                    </td>
-                    <td>{factorVal(f.current_value)}</td>
-                    <td>{factorVal(f.past_value)}</td>
-                    <td>{txt(f.match)}</td>
-                    <td>{txt(f.contribution)}</td>
-                  </tr>,
-                ];
-              }
-              return subs.map((r, j) => (
+            {/* 여러 칸 값(강우 1·3·6·12·24시간)은 칸마다 한 줄 — 일치도·기여도는 첫 줄에 합친 칸(lib/similarityFactors).
+                한쪽이 값 하나면 합친 칸에 받은 그대로, 시간 칸은 시간 순, 칸 하나뿐인 묶음도 이름에 「1시간」을 붙인다. */}
+            {(s.factors ?? []).flatMap((f, i) =>
+              factorRows(f).map((row, j) => (
                 <tr key={`${i}-${j}`}>
-                  <td>
-                    {name} {r.k}
-                    {unit}
-                  </td>
-                  <td>{txt(r.cur)}</td>
-                  <td>{txt(r.past)}</td>
-                  {j === 0 && <td rowSpan={subs.length}>{txt(f.match)}</td>}
-                  {j === 0 && <td rowSpan={subs.length}>{txt(f.contribution)}</td>}
+                  <td>{row.name}</td>
+                  {[row.current, row.past, row.match, row.contribution].map((c, k) =>
+                    c === null ? null : (
+                      <td key={k} rowSpan={c.span > 1 ? c.span : undefined}>
+                        {c.text}
+                      </td>
+                    ),
+                  )}
                 </tr>
-              ));
-            })}
+              )),
+            )}
           </tbody>
         </table>
       )}

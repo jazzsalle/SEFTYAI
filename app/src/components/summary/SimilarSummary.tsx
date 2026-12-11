@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { useT3qData, type T3qEnvelope } from "@/lib/t3qData";
 import { parseCases, type CaseMetric, type SimilarCase } from "@/lib/similarCases";
 import { SIMILAR_PAGE_SIZE } from "@/lib/similarPages";
+import { similarCount, similarOutcome } from "@/lib/similarOutcome";
 import "./summary.css";
 import "./similar.css";
 
@@ -68,7 +69,9 @@ export default function SimilarSummary({ ctx, answer, regionName, onEvent }: {
       </section>
     );
   }
-  if (items.length === 0 && !cases) return null;
+  // 정상 0건 · 미제공 · 연계오류를 구분해 알린다(FUN-UFR-401002, 개발서버 15fb1f5) — 0건이라고 카드를 통째로 숨기지 않는다.
+  // 우리 서버가 전 쪽을 이어받아 합친 봉투도 첫 쪽의 status · data_gaps 를 그대로 둔다(lib/similarPages collectSimilarPages)
+  const outcome = list.state === "ok" ? similarOutcome(list.data) : null;
 
   const open = (it: SimilarItem) => {
     if (it.event_master_id && onEvent) onEvent({ id: it.event_master_id, label: it.display_name ?? it.event_master_id, ctx });
@@ -78,7 +81,7 @@ export default function SimilarSummary({ ctx, answer, regionName, onEvent }: {
   for (const it of items) for (const t of it.disaster_types ?? []) types.set(t, (types.get(t) ?? 0) + 1);
   const scaleHi = Number(/[~-]\s*([\d.]+)\s*$/.exec(first?.similarity?.scale ?? "")?.[1] ?? 100) || 100;
   const shown = all ? items : items.slice(0, SHOW_ROWS);
-  const total = list.state === "ok" ? (list.data.result?.total_count ?? items.length) : items.length;
+  const total = list.state === "ok" ? similarCount(list.data.result) : items.length;
   const d = dmg.state === "ok" ? dmg.data.result?.damage : null;
   const ev = top.state === "ok" ? top.data.result : null;
   const displaced = d?.human?.displaced;
@@ -91,7 +94,7 @@ export default function SimilarSummary({ ctx, answer, regionName, onEvent }: {
       <header className="sm-card-head">
         <h3 className="sm-card-title">유사사례 · 현재 조건과 비슷한 과거 사건</h3>
       </header>
-      <p className="sm-cond">{[regionName, items.length > 0 ? `유사사례 ${total}건` : null].filter(Boolean).join(" · ")}</p>
+      <p className="sm-cond">{[regionName, items.length > 0 || outcome === "empty" ? `유사사례 ${items.length > 0 ? total : 0}건` : null].filter(Boolean).join(" · ")}</p>
 
       {items.length > 0 && (
         <ul className="sm-counts" aria-label="재난유형별 사례 수">
@@ -206,6 +209,8 @@ export default function SimilarSummary({ ctx, answer, regionName, onEvent }: {
         </>
       )}
 
+      {outcome === "empty" && <p className="sm-note">조건에 맞는 유사사례가 없습니다.</p>}
+      {outcome === "unavailable" && <p className="sm-note">제공된 데이터가 없습니다.</p>}
       {list.state === "error" && <p className="sm-note">유사사례 검색을 불러오지 못했습니다.</p>}
     </section>
   );

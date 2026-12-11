@@ -9,16 +9,25 @@ import { isFloodTraceId } from "@/lib/floodTrace";
 import EventDetail from "./EventDetail";
 import FloodTraceDetail from "./FloodTraceDetail";
 import EntityDetail, { CategoryIcon, RawView, Rows, Sec } from "./EntityDetail";
+import PlanDetail from "./PlanDetail";
+import RiverDetail from "./RiverDetail";
+import type { MapFeature } from "../map/MapView";
 import "./tree.css";
 
 /**
- * T3Q Data API 상세 탭 — 사건(T3Q-10) · 위험·취약 대상(T3Q-15, 개발서버 EntityTab) · 그 밖(같은 묶음 문법, R59).
+ * T3Q Data API 상세 탭 — 사건(T3Q-10) · 계획지식(T3Q-17, 개발서버 PlanTab) · 하천(T3Q-16, 개발서버 RiverTab) ·
+ * 위험·취약 대상(T3Q-15, 개발서버 EntityTab) · 그 밖(같은 묶음 문법, R59).
  * 값은 받은 그대로(가공 없음, R0) — 칸 이름만 한국어 필드 사전으로.
+ * features = 지금 지도에 실린 대상 — 계획지식 상세의 관련 객체 [지도에서 보기]가 쓴다.
  */
 type Env = { data_gaps?: { component: string; reason: string }[]; warnings?: { code: string; message: string }[] };
 
-export default function DetailPane({ apiId, id, label, ctx, hasGeometry }: { apiId: string; id: string; label: string; ctx?: Record<string, unknown> | null; hasGeometry?: boolean | null }) {
+export default function DetailPane({ apiId, id, label, ctx, hasGeometry, features }: { apiId: string; id: string; label: string; ctx?: Record<string, unknown> | null; hasGeometry?: boolean | null; features?: MapFeature[] }) {
   if (apiId === "T3Q-10") return <EventDetail id={id} label={label} ctx={ctx} />;
+  // 계획지식 — 계획 상세(T3Q-17)·관계(T3Q-18)·근거(T3Q-19)로(SCR-UNE-206002 · 개발서버 05e69d7)
+  if (apiId === "T3Q-17") return <PlanDetail id={id} label={label} features={features} />;
+  // 하천 — 하천 계획지식(T3Q-16)·관계(T3Q-18)·도형(EXT-01)으로(FUN-UFR-606001~606008 · 개발서버 13d10a0)
+  if (apiId === "T3Q-16") return <RiverDetail id={id} label={label} />;
   // 침수흔적(FT-)은 T3Q-15 에 없다 — 침수흔적 조회(T3Q-30)로 그린다(개발서버 SidePanel isFloodTrace → FloodTraceTab). T3Q-15 로 열린 탭도 이쪽으로
   if (apiId === "T3Q-30" || (apiId === "T3Q-15" && isFloodTraceId(id))) return <FloodTraceDetail id={id} label={label} ctx={ctx} hasGeometry={hasGeometry} />;
   // 위험·취약 대상 — 개발서버 EntityTab 그대로(갈래별 묶음·이름 견줌·예외 문구)
@@ -27,7 +36,7 @@ export default function DetailPane({ apiId, id, label, ctx, hasGeometry }: { api
 }
 
 /**
- * 그 밖의 상세(계획문서 T3Q-17 · 하천 계획지식 T3Q-16 등) — 개발서버에는 이 탭이 없고 상세는 모두 EntityTab 묶음 문법으로 선다 →
+ * 그 밖의 상세 — 개발서버에는 이 탭이 없고 상세는 모두 EntityTab 묶음 문법으로 선다 →
  * 같은 머리·칩·알약 제목 묶음·원본 항목 전체 보기로(R59, lib/detailGroups). 예외 문구도 EntityTab 그대로
  */
 function GroupedDetail({ apiId, id, label }: { apiId: string; id: string; label: string }) {

@@ -421,8 +421,18 @@ export const GeometryResult = z.looseObject({
   missing: z.array(z.looseObject({ ref: z.string().nullable(), value: z.string(), reason: z.enum(["NOT_FOUND", "UNKNOWN_KEY", "BAD_LATLON"]) })),
 });
 
-/** 늘 DATA_NOT_AVAILABLE 인 API(T3Q-20·32·33·34·35·36·13 reports) — 형태만 느슨하게 */
+/** 늘 DATA_NOT_AVAILABLE 인 API(T3Q-20·32·33·34·35·36) — 형태만 느슨하게 */
 export const NoSourceResult = z.looseObject({ total_count: z.null().optional(), items: z.array(z.unknown()).optional() });
+
+/**
+ * T3Q-13 GET /events/{id}/reports — 중대본·상황보고서 요약(사건 상세 「보고서·근거」, FUN-UFR-503001 · lib/eventReport).
+ * 예전에는 늘 DATA_NOT_AVAILABLE 로 보았으나 개발서버 ab3ec91 부터 보고서가 이어진 사건은 SUCCESS 로 온다(12/10 실측 한 사건 최대 38건).
+ * 이어지지 않은 사건(예: 2020.7 부산 호우)은 지금도 DATA_NOT_AVAILABLE(NOT_IN_SOURCE). 형태만 느슨하게.
+ */
+export const EventReportsResult = z.looseObject({
+  total_count: z.number().nullable().optional(),
+  reports: z.array(z.looseObject({ report_id: z.string().nullable().optional(), title: z.string().nullable().optional() })),
+});
 
 // ─── 지도 키 변환 (t3q_contract.md §8.4 — 소스 대조 결과, ⚠ 실측 확인 필요) ──────
 

@@ -36,15 +36,19 @@ const KIND_LABELS: Record<string, string> = {
   FLOOD_TRACE: "침수흔적",
   EVENT: "유사재난 사례",
   PLAN: "계획지식",
+  RIVER: "하천",
   MANUAL: "행동매뉴얼",
 };
+
+/** 상세 API 마다 갈래를 따로 주지 않을 때 쓰는 갈래 — 계획지식 상세(T3Q-17) · 하천 상세(T3Q-16)(개발서버는 둘 다 entity 탭) */
+const API_KINDS: Record<string, string> = { "T3Q-17": "PLAN", "T3Q-16": "RIVER" };
 
 /** 대상 상세 탭이면 그 갈래·객체 ID(개발서버 entity.entity_type · entity_id) */
 function entityOf(t: PanelTab): { type?: string; id?: string } | null {
   const d = t.detail;
-  if (!d || (d.api !== "T3Q-15" && d.api !== "T3Q-30")) return null;
+  if (!d || (d.api !== "T3Q-15" && d.api !== "T3Q-30" && !API_KINDS[d.api])) return null;
   const fromCtx = typeof d.ctx?.entityType === "string" ? d.ctx.entityType : undefined;
-  return { type: d.entityType ?? fromCtx, id: d.id?.trim() || undefined };
+  return { type: d.entityType ?? fromCtx ?? API_KINDS[d.api], id: d.id?.trim() || undefined };
 }
 
 /**

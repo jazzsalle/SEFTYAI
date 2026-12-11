@@ -31,6 +31,12 @@ export interface ExploreApi {
   openEntity: (jobId: string, ref: RefLike) => void;
   /** 지도에서 대상을 누름 — 고른 표시만(지도 맞춤 없음). key = `${jobId}:${ref}` */
   selectOnMap: (key: string) => void;
+  /**
+   * 하천 상세의 [지도에서 보기](FUN-UFR-606001, 개발서버 SidePanel showRiverOnMap) — 지도 탭으로 가서 그 하천을 짚는다.
+   * 지금 지도가 그리는 답에 그 하천이 있으면 그것을, 없으면(계획의 대상 하천 · 지류 · 상위 하천) EXT-01 도형을 지도에 얹어 짚는다.
+   * 얹은 하천은 지도가 다른 답으로 바뀌면 걷는다. 없으면 단추를 달지 않는다
+   */
+  showRiverOnMap?: (river: { id: string; name: string; code: string; geometry: { type: string; coordinates: unknown }; precision: string | null }) => void;
   /** 답의 근거 표지·「근거 문서」 줄·문서 속 그림을 누름 — 우측 「근거 문서」 탭에 그 쪽(view = 「figure:f1」 이면 그 그림부터) */
   openEvidence: (jobId: string, row: DocRow, rows: DocRow[], view?: string) => void;
   /** 지금 「근거 문서」 탭에 열려 있는 근거 */
