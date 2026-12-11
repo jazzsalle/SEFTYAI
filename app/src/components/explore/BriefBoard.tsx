@@ -8,6 +8,8 @@ import { fmtAgo, fmtElapsed, fmtRunning } from "@/lib/format";
 import { openBriefingSettings } from "@/components/briefing/BriefingSettingsModal";
 import { AnswerMarkdown } from "../answer/Markdown";
 import AnswerFeedback from "../answer/AnswerFeedback";
+import CompactSummary from "../summary/CompactSummary";
+import { t3qSummaryOf } from "@/lib/t3qSummary";
 import { ExploreContext } from "./ExploreCtx";
 import "./brief.css";
 
@@ -203,6 +205,24 @@ export default function BriefBoard({ turns, regionName, renderBody, onRetry, onN
     return typeof raw.result?.answer === "string" ? raw.result.answer.trim() : "";
   };
   const refsOf = (t: Turn): T3qRef[] => ((t.jobId ? s.full[t.jobId]?.raw?.result?.refs : undefined) ?? []) as T3qRef[];
+  /*
+    T3Q 한눈 요약(result.summary, 개발서버 69175bf · FUN-UFR-303010) — 크게 보기와 [더보기]로 편 항목에만(처음 결과에는 상세를 과도하게 내지 않는다).
+    대상 이름을 누르면 대화창처럼 상세·지도, 재난 사건은 사건 상세(개발서버 BriefingPanel·BriefingAnswer onEntity·onEvent)
+  */
+  const briefSummaryOf = (t: Turn): ReactNode => {
+    const jobId = t.jobId;
+    const t3q = jobId ? t3qSummaryOf(s.full[jobId]?.raw?.result) : null;
+    if (!jobId || !t3q) return null;
+    return (
+      <CompactSummary
+        refs={refsOf(t)}
+        summary={t3q}
+        basisAt={stamp}
+        onEntity={(r) => x?.openEntity(jobId, r)}
+        onEvent={(ev) => x?.openDetail("T3Q-10", ev.id, ev.label, null)}
+      />
+    );
+  };
   const toggle = (id: string) =>
     setOpened((p) => {
       const n = new Set(p);
@@ -250,6 +270,7 @@ export default function BriefBoard({ turns, regionName, renderBody, onRetry, onN
                   <span className="answer-card-who">재난안전 AI</span>
                   <span className="answer-card-at">{stamp} 기준</span>
                 </header>
+                {briefSummaryOf(big)}
                 <AnswerMarkdown text={text} refs={refs} onRef={x && jobId ? (r) => x.openEntity(jobId, r) : undefined} />
                 {n > 0 && (
                   <p className="answer-note">
@@ -370,6 +391,7 @@ export default function BriefBoard({ turns, regionName, renderBody, onRetry, onN
                       {/* 펼치면 답 글만(엔터티 링크 없음 — 개발서버 BriefingItemCard 는 onEntity 를 주지 않는다) */}
                       {isOpen && (
                         <div className="briefing-item-detail">
+                          {briefSummaryOf(t)}
                           <AnswerMarkdown text={text} refs={refsOf(t)} />
                         </div>
                       )}

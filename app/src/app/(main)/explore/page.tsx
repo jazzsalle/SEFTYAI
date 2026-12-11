@@ -23,6 +23,8 @@ import { WX_ASK_EVENT, takeWxAsk, wxAskQuestion, type WxAskRequest } from "@/lib
 import { receivedAt, type JobSummary, type T3qRef } from "@/lib/jobTypes";
 import type { AskEntry } from "@/lib/queueList";
 import { basisTime } from "@/lib/summary";
+import { t3qSummaryOf } from "@/lib/t3qSummary";
+import { sourceHasTargets } from "@/components/summary/PosterSummary";
 import { ExploreContext, type ExploreApi, type PanelTab } from "@/components/explore/ExploreCtx";
 import RightPanel from "@/components/explore/RightPanel";
 import Composer, { fillQuery } from "@/components/explore/Composer";
@@ -299,7 +301,7 @@ function Explore() {
       setActive("sop");
     } else {
       // 끄면 대응절차에서 연 원문 탭도 함께 닫는다(개발서버 usePanel.showManual)
-      setActive((a) => (a === "sop" || a.startsWith("doc:") ? (summary?.refs.length ? "summary" : "map") : a));
+      setActive((a) => (a === "sop" || a.startsWith("doc:") ? (sourceHasTargets(summary) ? "summary" : "map") : a));
       setTabs((p) => p.filter((t) => t.kind !== "doc"));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -699,7 +701,8 @@ function Explore() {
     const f = id ? s.full[id] : undefined;
     if (!id || !f?.raw) return null;
     const refs = (f.raw.result?.refs ?? []) as T3qRef[];
-    return { jobId: id, refs, regionName: conv?.baseName, basisAt: basisTime(receivedAt(f, f) ?? f.created_at) };
+    // T3Q result.summary 가 있는 답은 그것으로 그린다(개발서버 69175bf, FUN-UFR-303010)
+    return { jobId: id, refs, t3q: t3qSummaryOf(f.raw.result), regionName: conv?.baseName, basisAt: basisTime(receivedAt(f, f) ?? f.created_at) };
   }, [mapScope, s.full, conv?.baseName]);
   // 고른 답에 한눈 요약이 없으면 「한눈 요약」 탭에 머물지 않고 지도로 — 고른 답이 바뀐 순간에만(사람이 탭을 직접 누르면 막지 않는다)
   const lastSummaryJob = useRef(summary?.jobId ?? null);
@@ -707,7 +710,7 @@ function Explore() {
     const id = summary?.jobId ?? null;
     if (lastSummaryJob.current === id) return;
     lastSummaryJob.current = id;
-    if (active === "summary" && !summary?.refs.length) setActive("map");
+    if (active === "summary" && !sourceHasTargets(summary)) setActive("map");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [summary?.jobId]);
 

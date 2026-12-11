@@ -1,7 +1,7 @@
 "use client";
 // 개발 서버 features/search/summary/Blocks.tsx 그대로 옮김(2026-11-06) — 값은 받은 그대로, 그림은 크기·순서·기간만. 치수(rem)는 summary.css 에서 px 로.
 import { useState, type ReactNode } from 'react'
-import { MAX_ROWS as MaxRows, cell, depthUnit, shortDate, text, type SummaryGroup, type SummaryRow } from '@/lib/summary'
+import { MAX_ROWS as MaxRows, cell, shortDate, text, type SummaryGroup, type SummaryRow } from '@/lib/summary'
 
 /**
  * 구분별 블록 — 템플릿 정의 ② 블록 카탈로그.
@@ -18,11 +18,16 @@ interface BlockProps {
   variant: Variant
   /** 답 기준 시각 「2026.11.02 14:58」 — 간트의 빨간 기준선. */
   basisAt: string
+  /** 대상 이름을 누를 수 있는지·눌렀을 때(summary 카드). */
+  canOpen?: (row: SummaryRow) => boolean
+  onOpen?: (row: SummaryRow) => void
 }
 
 /** 한 구분이 차지하는 모듈들(침수흔적은 둘). */
 export function GroupBlocks(props: BlockProps): ReactNode {
   switch (props.group.block) {
+    case 'cards':
+      return <Cards {...props} />
     case 'trace':
       return <TraceBlocks {...props} />
     case 'gantt':
@@ -70,7 +75,8 @@ function Module({
       <h4 className="sm-mod-title">
         {title ?? (
           <>
-            {group.short} {group.count}곳
+            {group.short} {group.count}
+            {group.unit ?? '곳'}
           </>
         )}
         <span className="sm-mod-sub">{sub}</span>
@@ -81,6 +87,84 @@ function Module({
 }
 
 const head = (rows: SummaryRow[]) => rows.slice(0, MaxRows)
+
+// ── T3Q 한눈 요약(result.summary) — 군별 대상 카드 (개발서버 69175bf, FUN-UFR-303010) ─────────
+
+/** 처음 8건, 「외 N건 더 보기」로 받은 것을 모두 편다. N 은 T3Q 전체 건수에서 보인 8을 뺀 값. */
+function Cards({ group, variant, basisAt, canOpen, onOpen }: BlockProps) {
+  const [all, setAll] = useState(false)
+  const unit = group.unit ?? '건'
+  // 막대·점검표 블록이 그리는 대상은 목록에서 뺀다 — 같은 것을 두 번 적지 않는다.
+  const parts = group.parts ?? []
+  const drawn = new Set(parts.flatMap((p) => p.rows.map((r) => r.id)))
+  const listed = group.rows.filter((r) => !drawn.has(r.id))
+  const rows = all ? listed : head(listed)
+  const rest = group.count - drawn.size - MaxRows
+  const line = (list: [string, number][] | undefined) => (list ?? []).map(([n, c]) => `${n} (${c}${unit})`).join(' · ')
+  const categories = line(group.byCategory)
+  const grades = line(group.byGrade)
+
+  return (
+    <>
+      <article className={`sm-mod sm-mod--${variant} sm-tone--${group.tone} sm-mod--wide`}>
+        <h4 className="sm-mod-title">
+          {group.short} {group.count}
+          {unit}
+        </h4>
+        {categories && <p className="sm-cards-by">분류별 · {categories}</p>}
+        {grades && <p className="sm-cards-by">등급별 · {grades}</p>}
+        <ul className="sm-cards">
+          {rows.map((r) => (
+            <li key={r.id}>
+              <p className="sm-cards-name">
+                {r.rank != null && <b className="sm-cards-rank">{r.rank}</b>}
+                {onOpen && canOpen?.(r) ? (
+                  <button type="button" className="sm-link" onClick={() => onOpen(r)}>
+                    {r.name}
+                  </button>
+                ) : (
+                  <span>{r.name}</span>
+                )}
+                {r.score != null && <small>유사도 {r.score}</small>}
+              </p>
+              <p className="sm-cards-sub">{[r.category, r.grade && `등급 ${r.grade}`, r.area].filter(Boolean).join(' · ')}</p>
+              {r.attrs && r.attrs.length > 0 && (
+                <dl className="sm-cards-kv">
+                  {r.attrs.map((a) => (
+                    <div key={a.label}>
+                      <dt>{a.label}</dt>
+                      <dd>{a.value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+            </li>
+          ))}
+        </ul>
+        {listed.length > MaxRows && (
+          <button type="button" className="sim-more" onClick={() => setAll((v) => !v)}>
+            {all ? '접기' : `외 ${rest}${unit} 더 보기`}
+          </button>
+        )}
+        {group.truncated && (all || listed.length <= MaxRows) && (
+          <p className="sm-cards-by">
+            요약에는 {group.rows.length}
+            {unit}까지 담겨 있습니다.
+          </p>
+        )}
+        {(group.hidden ?? 0) > 0 && (
+          <p className="sm-cards-by">
+            {group.hidden}
+            {unit}은 상세 정보가 제공되지 않습니다.
+          </p>
+        )}
+      </article>
+      {parts.map((p) => (
+        <GroupBlocks key={p.key} group={p} variant={variant} basisAt={basisAt} />
+      ))}
+    </>
+  )
+}
 
 // ── 침수흔적 — 일자별 + 면적 ───────────────────────────────────────────────
 
@@ -95,14 +179,18 @@ function TraceBlocks({ group, variant, basisAt }: BlockProps) {
     .filter((r) => typeof r.f.area === 'number')
     .sort((a, b) => (b.f.area as number) - (a.f.area as number))
   const total = group.rows.length
-  // 평균 침수심(T3Q-30 avg_flood_depth_raw) — 깊은 순. 값이 온 곳만
+  // 침수심(FUN-UFR-303009, 개발서버 69175bf) — T3Q 가 준 값(m)을 길이로만, 깊은 순. summary 의 「침수심」, 없으면 T3Q-30 flood_depth_m
   const depths = group.rows
     .filter((r) => typeof r.f.depth === 'number')
     .sort((a, b) => (b.f.depth as number) - (a.f.depth as number))
-  const dUnit = depthUnit(depths[0]?.f.depthUnit)
-  const dNote = text(depths[0]?.f.depthUnit)
-  const depthRows = (n: number): [string, number, string][] =>
-    depths.slice(0, n).map((r) => [r.name, r.f.depth as number, `${cell(r.f.depth)}${dUnit}`])
+  const depthModule = depths.length > 0 && (
+    <article className={`sm-mod sm-mod--${variant} sm-tone--blue`}>
+      <h4 className="sm-mod-title">
+        침수심<span className="sm-mod-sub">깊은 순 (m)</span>
+      </h4>
+      <Bars rows={head(depths).map((r) => [r.name, r.f.depth as number, `${cell(r.f.depth)}m`])} />
+    </article>
+  )
 
   if (variant === 'poster') {
     const peak = [...dates].sort((a, b) => b[1] - a[1])[0]
@@ -146,14 +234,7 @@ function TraceBlocks({ group, variant, basisAt }: BlockProps) {
           </article>
         )}
         {areas.length > 0 && <Treemap rows={areas} />}
-        {depths.length > 0 && (
-          <article className="sm-mod sm-mod--poster sm-mod--wide sm-tone--blue">
-            <h4 className="sm-mod-title">
-              침수흔적 평균 침수심<span className="sm-mod-sub">깊은 순 {Math.min(depths.length, MaxRows)}곳 (물 높이 = 침수심)</span>
-            </h4>
-            <WaterBars rows={depthRows(MaxRows)} unit={dUnit} note={dNote} />
-          </article>
-        )}
+        {depthModule}
       </>
     )
   }
@@ -177,18 +258,7 @@ function TraceBlocks({ group, variant, basisAt }: BlockProps) {
           />
         </Module>
       )}
-      {depths.length > 0 && (
-        <Module
-          group={group}
-          variant={variant}
-          basisAt={basisAt}
-          sub={`깊은 순 ${Math.min(depths.length, 5)}곳`}
-          title="침수흔적 평균 침수심"
-          noMore
-        >
-          <WaterBars rows={depthRows(5)} unit={dUnit} note={dNote} />
-        </Module>
-      )}
+      {depthModule}
     </>
   )
 }
@@ -318,18 +388,18 @@ function Bars({ rows }: { rows: [string, number, string][] }) {
   )
 }
 
-// ── 물 높이(침수심 · 통제 수심 · 대응수위) — 한 가지 그림말 ───────────────
+// ── 물 높이(통제 수심 · 대응수위) — 한 가지 그림말 ───────────────
 /*
- * 사용자 지시 2026-11-20 — 침수심·수위처럼 「물 높이」인 값은 구분이 달라도 같은 그림으로 보인다.
+ * 사용자 지시 2026-11-20 — 수위처럼 「물 높이」인 값은 구분이 달라도 같은 그림으로 보인다.
  *  · 물색(파랑) 채움 + 눈금 — 구분 색(노랑·빨강 바탕)과 상관없이 늘 같은 물색
  *  · 길이는 받은 값 / 그 블록의 최댓값(다른 가로 막대와 같은 비례), 값 글은 받은 그대로
  *  · 대응수위(0.7·0.9)는 한 줄 물기둥 위 두 눈금 — 눈금 자리는 이름의 비율(70%·90%), 적힌 값은 받은 그대로
- * T3Q 실측(2026-11-20): T3Q-30 avg_flood_depth_raw(단위 글 「원천 단위 미표기(cm 로 보임)」) · T3Q-15 control_depth_cm ·
- * response_level_07/09 는 값이 온다. T3Q-30 max_depth_m · T3Q-16 stations(관측소 수위)는 원천에 없어 오지 않는다 — 오면 같은 그림에 얹는다.
+ * T3Q 실측(2026-11-20): T3Q-15 control_depth_cm · response_level_07/09 는 값이 온다. T3Q-16 stations(관측소 수위)는 원천에 없어 오지 않는다.
+ * 침수흔적 침수심은 2026-12-11 개발서버 모양(「침수심 · 깊은 순 (m)」 가로 막대, 69175bf)으로 바꿨다 — TraceBlocks.
  */
 
 /** 물 높이 막대 [이름, 값, 값 글] — 막대 길이 = 값 / 최댓값. 아래에 0 ~ 최댓값 눈금자 */
-function WaterBars({ rows, unit, note }: { rows: [string, number, string][]; unit: string; note?: string | null }) {
+function WaterBars({ rows, unit }: { rows: [string, number, string][]; unit: string }) {
   if (rows.length === 0) return null
   const max = Math.max(...rows.map(([, v]) => v), 0)
   return (
@@ -358,8 +428,6 @@ function WaterBars({ rows, unit, note }: { rows: [string, number, string][]; uni
           <span />
         </li>
       </ul>
-      {/* 단위 글이 「cm」 한 글자가 아니면(원천 단위 미표기 등) 받은 글을 그대로 적는다 */}
-      {note && note !== unit && <p className="sm-note">단위 — {note}</p>}
     </div>
   )
 }

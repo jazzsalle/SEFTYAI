@@ -48,7 +48,7 @@ export const FIELD_KO: Record<string, string> = {
   persons: "인원", actions: "조치",
   // 침수흔적
   flood_trace_id: "침수흔적 ID", district_name: "지구명", flood_event: "침수 사건", flood_event_id: "침수 사건 ID", flood_grade: "침수 등급",
-  max_depth_m: "최대 침수심(m)", avg_flood_depth_raw: "평균 침수심(원천값)", avg_flood_depth_unit: "침수심 단위", avg_flood_level_m: "평균 침수위(m)",
+  max_depth_m: "최대 침수심(m)", flood_depth_m: "평균 침수심(m)", avg_flood_level_m: "평균 침수위(m)",
   area_m2: "면적(㎡)", flood_hours: "침수 시간", cause: "원인", flood_year: "침수 연도", started_on: "시작일", ended_on: "종료일",
   // 계획
   plan_id: "계획 ID", plan_type: "계획 종류", scope_type: "범위", target_area: "대상 지역", target_admin_codes: "대상 행정코드", target_rivers: "대상 하천",

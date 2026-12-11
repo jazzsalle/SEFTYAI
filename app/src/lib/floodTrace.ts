@@ -15,9 +15,10 @@ export interface FloodTraceDetail {
   flood_event?: { flood_event_id?: string | null; name?: string | null } | null;
   flood_grade?: string | number | null;
   max_depth_m?: number | null;
-  avg_flood_depth_raw?: number | null;
-  /** 원천에 단위가 없어 T3Q 가 적어 준 단위 설명(예: 「원천 단위 미표기(cm 로 보임)」) */
-  avg_flood_depth_unit?: string | null;
+  /** 침수심(m 확정, T3Q v0.4.10 — 개발서버 89081f7). 데이터 구축 파트 검수값, 없으면 행안부 침수흔적도 값. 없으면 null */
+  flood_depth_m?: number | null;
+  /** 침수심의 출처(예: DATA_TEAM_VERIFIED) */
+  flood_depth_source?: string | null;
   avg_flood_level_m?: number | null;
   area_m2?: number | null;
   damage_amount_krw?: number | null;
@@ -64,7 +65,8 @@ export interface FloodTraceRow {
 /**
  * 침수흔적 상세 표의 줄들(UFR-003-001-06 — 갈래마다 제공되는 항목만).
  * 숫자에 천 단위 쉼표만 넣고, 단위는 필드 이름이 밝힌 것(area_m2 → ㎡, _m → m, _krw → 원, _hours → 시간)만 붙인다.
- * 평균 침수심은 원천에 단위가 없어 T3Q 가 적어 준 단위 설명(avg_flood_depth_unit)을 그대로 붙인다. 행정코드는 내보이지 않는다.
+ * 평균 침수심은 flood_depth_m(m 확정, T3Q v0.4.10 — 개발서버 89081f7, FUN-UFR-603001)을 m 단위로 적는다. 예전 칸 avg_flood_depth_raw 는
+ * 침수심이 아니라 원천 평균침수수위(단위 미표기)라서 쓰지 않는다 — flood_depth_m 이 없으면 비운다. 행정코드는 내보이지 않는다.
  */
 export function floodTraceRows(item: FloodTraceDetail): { basic: FloodTraceRow[]; scale: FloodTraceRow[] } {
   const period =
@@ -73,11 +75,6 @@ export function floodTraceRows(item: FloodTraceDetail): { basic: FloodTraceRow[]
         ? `${item.started_on} ~ ${item.ended_on}`
         : (item.started_on ?? item.ended_on ?? null)
       : null;
-
-  const depth =
-    item.avg_flood_depth_raw === null || item.avg_flood_depth_raw === undefined
-      ? null
-      : `${num(item.avg_flood_depth_raw)}${text(item.avg_flood_depth_unit) ? ` (${text(item.avg_flood_depth_unit)})` : ""}`;
 
   return {
     basic: [
@@ -89,7 +86,7 @@ export function floodTraceRows(item: FloodTraceDetail): { basic: FloodTraceRow[]
     ],
     scale: [
       { label: "침수 면적", value: unit(item.area_m2, "㎡") },
-      { label: "평균 침수심", value: depth },
+      { label: "평균 침수심", value: unit(item.flood_depth_m, "m") },
       { label: "최대 침수심", value: unit(item.max_depth_m, "m") },
       { label: "평균 침수위", value: unit(item.avg_flood_level_m, "m") },
       { label: "침수 시간", value: unit(item.flood_hours, "시간") },

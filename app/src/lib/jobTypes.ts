@@ -1,3 +1,5 @@
+import type { T3qSummary } from "./t3qSummary";
+
 /** 질의 작업 — 화면용 타입 (서버 lib/server/jobs.ts 와 같은 모양) */
 export type JobState = "QUEUED" | "SUBMITTED" | "RUNNING" | "DONE" | "FAILED" | "CANCELLED" | "LOST" | "TIMEOUT";
 export type JobSource = "USER" | "BRIEFING" | "QUICK" | "SUGGEST" | "LIBRARY" | "FOLLOW_UP" | "AI_MODE";
@@ -81,6 +83,8 @@ export interface AgentEnvelope {
     limitations?: string[];
     context_used?: unknown;
     job_status?: string;
+    /** 화면용 한눈 요약(T3Q v1.0 6.15, 개발서버 69175bf · FUN-UFR-303010). 옛 답에는 없다 — 읽을 때는 t3qSummaryOf */
+    summary?: T3qSummary | null;
     [k: string]: unknown;
   } | null;
   data_gaps?: { component: string; reason: string }[];
