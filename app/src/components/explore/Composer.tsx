@@ -7,6 +7,8 @@ import CondModal, { useClearMeasuresOnNation } from "./CondModal";
 import { formatDate, formatTime, parsePeriod } from "./period";
 import { openBriefingSettings } from "@/components/briefing/BriefingSettingsModal";
 import { useUpdateGuard } from "@/components/UpdateNotice";
+import { AiTagText, aiTagTooltip } from "@/lib/aiModeChanges";
+import type { AimWarning } from "@/lib/aiMode";
 
 /** 질문 칸에 글을 넣는다(보내지 않음) — 시작 화면 브리핑 타일(개발서버 StartGuide onPick) */
 export const FILL_QUERY_EVENT = "sa:fill-query";
@@ -18,9 +20,10 @@ const MAX_LEN = 2000;
 /**
  * 질의 입력 (시안 201000) — 개발서버 QueryBox 그대로.
  * 위에 적용 중인 조건(재난유형 · 발생기간 · 상황 상세정보) 요약, 가운데 질문 칸, 아래 [브리핑 세트] · [질문 모음 보기] · 글자 수 · [질의].
- * 보내면 칸을 바로 비운다(답을 기다리지 않음 — 보낸 질문은 대화에 말풍선으로 남는다). 개별 질문 넷이 다 돌거나 브리핑 세트가 도는 동안은 입력·[질의]를 막는다(askLocked — R57).
+ * 보내면 칸을 바로 비운다(답을 기다리지 않음 — 보낸 질문은 대화에 말풍선으로 남는다). 질문 수는 막지 않는다 — 동시에 돌 수 있는 수를 넘으면
+ * 서버 대기열에서 「대기 중입니다.」로 기다린다(개발서버 7405094 통합 대기열 · FUN-UFR-301008 — 전의 질문 칸 잠금 R57 은 없앴다).
  */
-export default function Composer({ onAsk, onBriefing, onLibrary, libraryOpen = false, objectRefs = [], onDropRef, expired = false, locked = false, briefDisabled = false }: {
+export default function Composer({ onAsk, onBriefing, onLibrary, libraryOpen = false, objectRefs = [], onDropRef, expired = false, aiTag = null, onDropAiTag }: {
   onAsk: (q: string) => Promise<void>;
   onBriefing: () => void;
   /** [질문 모음 보기] — 서랍을 여닫는다(개발서버 setLibraryOpen(v => !v)) */
@@ -32,10 +35,12 @@ export default function Composer({ onAsk, onBriefing, onLibrary, libraryOpen = f
   onDropRef?: (id: string) => void;
   /** 이어서 물을 수 없는 대화(마지막 활동 7일 뒤 — 개발서버 QueryBox expired) — 입력·[질의]를 막고 「이 대화는 만료되었습니다」 */
   expired?: boolean;
-  /** 질문을 더 받을 수 없다(개별 질문 넷이 다 돌거나 브리핑 세트가 도는 중 — 개발서버 askLocked). 입력을 막고 단추는 「질의 중…」 */
-  locked?: boolean;
-  /** [브리핑 세트]를 막는다 — 질문이 하나라도 돌거나 브리핑 세트가 도는 중(개발서버 BriefingSetMenu disabled) */
-  briefDisabled?: boolean;
+  /**
+   * AI 모드 참조대상 태그 「기상특보 적용중」(개발서버 QueryBox aiTag — f8956b7, FUN-UFR-305002) — AI 모드 창에서 실행할 때 발효 중이던 특보 전부.
+   * 있는 동안은 직접 입력한 질문에도 이 특보를 싣는다(부르는 쪽). × 로 한꺼번에 푼다
+   */
+  aiTag?: AimWarning[] | null;
+  onDropAiTag?: () => void;
 }) {
   const s = useSession();
   const id = useId();
@@ -56,7 +61,7 @@ export default function Composer({ onAsk, onBriefing, onLibrary, libraryOpen = f
   const [condOpen, setCondOpen] = useState(false);
   const c = s.cond;
   // 시안의 단추 이름이 「질의 (입력 전 비활성)」 — 글자가 들어오면 켜진다
-  const ready = q.trim().length > 0 && !locked && !expired;
+  const ready = q.trim().length > 0 && !expired;
   const send = () => {
     if (!ready) return;
     const t = q.trim();
@@ -94,6 +99,26 @@ export default function Composer({ onAsk, onBriefing, onLibrary, libraryOpen = f
           <CaretRight />
         </button>
       </div>
+      {/*
+        AI 모드 참조대상 태그(화면설계서 v1.6 SCR-UNE-203001 「참조대상 설정」 ② ⑥~⑨ — 개발서버 QueryBox). AI 모드 창에서 실행할 때의
+        발효 특보 전부를 태그 하나로 보이고, 마우스·초점을 두면 적용 중인 특보를 줄마다 보인다. × 로 한꺼번에 푼다.
+      */}
+      {aiTag !== null && aiTag.length > 0 && (
+        <div className="query-refs">
+          <span className="query-refs-label">참조대상</span>
+          <ul className="query-refs-list">
+            <li className="query-ref query-ref--weather">
+              <span className="query-ref-name" title={aiTagTooltip(aiTag)} tabIndex={0}>
+                {AiTagText}
+                <span className="sr-only">. {aiTagTooltip(aiTag).split("\n").join(". ")}</span>
+              </span>
+              <button type="button" className="query-ref-drop" aria-label={`${AiTagText} 참조 해제`} title="참조 해제" onClick={onDropAiTag}>
+                <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M1 1l8 8M9 1l-8 8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
+              </button>
+            </li>
+          </ul>
+        </div>
+      )}
       {/* 지도에서 집어 둔 객체(개발 서버 QueryBox query-refs) — 질문 칸 바로 위. 엉뚱한 것을 쥔 채 묻지 않게 늘 보이고, 없으면 줄을 내지 않는다 */}
       {objectRefs.length > 0 && (
         <div className="query-refs">
@@ -123,7 +148,7 @@ export default function Composer({ onAsk, onBriefing, onLibrary, libraryOpen = f
         id={id}
         ref={input}
         className="cmp-input"
-        disabled={locked || expired}
+        disabled={expired}
         value={q}
         maxLength={MAX_LEN}
         rows={2}
@@ -138,14 +163,14 @@ export default function Composer({ onAsk, onBriefing, onLibrary, libraryOpen = f
         }}
       />
       <div className="cmp-row">
-        <BriefSetMenu onBriefing={onBriefing} disabled={briefDisabled} />
+        <BriefSetMenu onBriefing={onBriefing} />
         {/* 「질문 목록」은 왼쪽 보낸 질문 목록 이름이다 — 여는 것은 「질문 모음」(개발서버 QueryBox) */}
         <button type="button" className={libraryOpen ? "query-library is-open" : "query-library"} aria-expanded={libraryOpen} onClick={onLibrary}>질문 모음 보기</button>
         <span className="query-count">
           {/* 한 글자마다 읽히면 방해가 되므로 보조기기에는 알리지 않는다 */}
           <span aria-hidden="true">{q.length.toLocaleString()} / {MAX_LEN.toLocaleString()}</span>
         </span>
-        <button type="button" className="btn primary query-submit" disabled={!ready} onClick={send}>{locked ? "질의 중…" : "질의"}</button>
+        <button type="button" className="btn primary query-submit" disabled={!ready} onClick={send}>질의</button>
       </div>
       {condOpen && <CondModal onClose={() => setCondOpen(false)} />}
     </div>

@@ -229,6 +229,11 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [live, setLive] = useState<Record<string, LiveAnswer>>({});
   const liveRef = useRef<Record<string, LiveAnswer>>({});
   const liveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** 스트림으로 받기로 한 작업(접수 때 stream) · 지금 스트림을 읽고 있는 작업 — 줄에서 기다리다 차례가 오면 폴링마다 스트림을 다시 연다(FUN-UFR-301008) */
+  const streamWanted = useRef(new Set<string>());
+  const streaming = useRef(new Set<string>());
+  /** [중단]을 보내는 중인 작업 */
+  const cancelling = useRef(new Set<string>());
   /** 접수 응답을 기다리는 질문 수(보내는 중인 턴 — AI 모드 점검 접수는 세지 않음, R44) — 화면용 값과 바로 읽는 값 */
   const [sending, setSending] = useState(0);
   const sendingRef = useRef(0);
@@ -510,7 +515,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   // ── 질문 큐 (R1·R2) ──
-  const putJob = useCallback((j: JobSummary) => {
+  const putJob = useCallback((j0: JobSummary) => {
+    // [중단]을 보내는 사이에 온 폴링 응답이 화면의 중단 표시를 지우지 않게(취소 응답이 오면 그것을 따른다)
+    const j = cancelling.current.has(j0.id) && isActive(j0.state) && !j0.cancel_requested_at ? { ...j0, cancel_requested_at: jobsRef.current[j0.id]?.cancel_requested_at ?? null } : j0;
     // 바로 읽는 값도 함께(화면을 다시 그리기 전에 기준지역 변경을 막을 수 있게 — setBase)
     jobsRef.current = { ...jobsRef.current, [j.id]: { ...jobsRef.current[j.id], ...j } };
     setJobs((p) => ({ ...p, [j.id]: { ...p[j.id], ...j } }));
@@ -535,6 +542,12 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     if (!account) return;
     let stop = false;
     const tick = async () => {
+      // 줄에서 기다리던 스트림 작업 — 자리가 났는지 스트림을 다시 열어 본다(서버가 보낸 순서대로만 자리를 준다). 줄을 떠난 작업은 잊는다
+      for (const id of [...streamWanted.current]) {
+        const j = jobsRef.current[id];
+        if (!j || j.state !== "QUEUED" || j.cancel_requested_at) streamWanted.current.delete(id);
+        else if (!streaming.current.has(id)) void openStreamRef.current?.(id);
+      }
       const act = Object.values(jobsRef.current).filter((j) => isActive(j.state) && !inflight.current.has(j.id));
       await Promise.all(
         act
@@ -569,9 +582,12 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, []);
   const openStream = useCallback(
     async (jobId: string) => {
+      if (streaming.current.has(jobId)) return;
+      streaming.current.add(jobId);
       try {
         const r = await fetch(`/api/agent/jobs/${jobId}/stream`, { cache: "no-store" });
         if (r.status !== 200 || !r.body) return;
+        streamWanted.current.delete(jobId);
         liveRef.current = { ...liveRef.current, [jobId]: { text: "", stage: null, refs: [] } };
         flushLive();
         const reader = r.body.getReader();
@@ -616,10 +632,14 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         }
       } catch {
         /* 폴링이 이어 받는다 */
+      } finally {
+        streaming.current.delete(jobId);
       }
     },
     [flushLive, putJob],
   );
+  const openStreamRef = useRef(openStream);
+  openStreamRef.current = openStream;
 
   const submit = useCallback(
     async (a: SubmitArgs) => {
@@ -636,7 +656,10 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         const r = await api<{ job: JobSummary }>("/api/agent/jobs", { method: "POST", json: { ...submitBody(c, a), stream } });
         if (a.revealMs && a.pinId && r.job.cached_from && r.job.state === "DONE") await new Promise((ok) => setTimeout(ok, a.revealMs));
         putJob(r.job);
-        if (stream && r.job.state === "QUEUED") void openStream(r.job.id);
+        if (stream && r.job.state === "QUEUED") {
+          streamWanted.current.add(r.job.id);
+          void openStream(r.job.id);
+        }
         return r.job;
       } finally {
         if (lock) {
@@ -648,10 +671,26 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     [cond, putJob, openStream],
   );
 
+  /**
+   * [중단](FUN-UFR-301009) — 누르는 즉시 중단으로 보인다(개발서버 cancelTurn 처럼 화면이 먼저). 서버가 상류의 끝을 받아 닫는다.
+   * 늦은 취소(이미 답을 만든 질의)면 서버가 표시를 지워 돌려주고 답이 그 자리에 선다. 보내지 못하면 표시를 되돌린다
+   */
   const cancel = useCallback(
     async (jobId: string) => {
-      const r = await api<{ job: JobSummary }>(`/api/agent/jobs/${jobId}/cancel`, { method: "POST" });
-      putJob(r.job);
+      const before = jobsRef.current[jobId];
+      if (before && isActive(before.state)) putJob({ ...before, cancel_requested_at: before.cancel_requested_at ?? new Date().toISOString() });
+      streamWanted.current.delete(jobId);
+      cancelling.current.add(jobId);
+      try {
+        const r = await api<{ job: JobSummary }>(`/api/agent/jobs/${jobId}/cancel`, { method: "POST" });
+        cancelling.current.delete(jobId);
+        putJob(r.job);
+      } catch (e) {
+        cancelling.current.delete(jobId);
+        const now = jobsRef.current[jobId];
+        if (before && now && isActive(now.state)) putJob({ ...now, cancel_requested_at: before.cancel_requested_at ?? null });
+        throw e;
+      }
     },
     [putJob],
   );

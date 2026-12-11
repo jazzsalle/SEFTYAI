@@ -54,27 +54,28 @@ describe("① 스트리밍 — 진행 단계와 자라는 글(개발서버 글�
     sess.on = false;
   });
 
-  it("글이 오기 전: 「답변을 만들고 있습니다… 1분 5초」 + [취소] — 진행 단계(도구·인자 이름)는 보이지 않는다(개발서버 9603d93, FUN-UFR-303005)", () => {
+  it("글이 오기 전: 「답변 생성 중 · 1분 5초」 + [중단] — 진행 단계(도구·인자 이름)는 보이지 않는다(개발서버 9603d93 · f8956b7 RunningLine, FUN-UFR-303005 · 301009)", () => {
     sess.live = { j1: { text: "", stage: "데이터 조회", refs: [] } };
     const { container } = wrap(<AnswerCard job={running()} full={undefined} />);
     const card = container.querySelector(".answer-running")!;
-    expect(card.querySelector("p")!.textContent).toBe("답변을 만들고 있습니다… 1분 5초");
+    expect(card.querySelector("p")!.textContent).toBe("답변 생성 중 · 1분 5초");
     expect(card.querySelector("p strong")!.textContent).toBe("1분 5초");
     expect(card.querySelector(".answer-stage")).toBeNull();
-    // 순서: 도는 고리 → 글 → [취소](줄 오른쪽 끝)
+    // 순서: 도는 고리 → 글 → [중단](줄 오른쪽 끝)
     expect([...card.children].map((c) => c.className || c.tagName)).toEqual(["answer-spinner", "P", "answer-cancel"]);
     expect(container.querySelector(".answer-streaming")).toBeNull();
-    expect(screen.getByRole("button", { name: "취소" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "중단" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "취소" })).toBeNull();
     expect(container.querySelector(".acard")).toBeNull();
     expect(container.textContent).not.toContain("재난안전 AI");
     expect(card.textContent).not.toContain("째");
   });
 
-  it("글이 흘러오면: 「답변을 작성하고 있습니다…」 · 진행 단계는 감춤 · 받은 글 그대로 aria-live 칸에(답변 대상 이름 연결 없음 — 개발서버)", () => {
+  it("글이 흘러오면: 상태 줄은 그대로 「답변 생성 중 · 경과」(개발서버 RunningLine — 글이 와도 바뀌지 않는다) · 진행 단계는 감춤 · 받은 글 그대로 aria-live 칸에(답변 대상 이름 연결 없음 — 개발서버)", () => {
     sess.live = { j1: { text: "### 결론\n\n부산 [[저지대]](ref:r1) **저지대**", stage: "데이터 조회", refs: [{ ref: "r1", display_name: "저지대", entity_type: "RISK_AREA" }] } };
     const { container } = wrap(<AnswerCard job={running()} full={undefined} />);
     const line = container.querySelector(".answer-running")!;
-    expect(line.textContent).toContain("답변을 작성하고 있습니다… 1분 5초");
+    expect(line.textContent).toContain("답변 생성 중 · 1분 5초");
     expect(line.querySelector(".answer-stage")).toBeNull();
     // 흐르는 글 칸은 기다리는 줄 아래(형제) — 완성 답 카드와 같은 틀(article)
     const body = line.nextElementSibling!;
@@ -85,12 +86,12 @@ describe("① 스트리밍 — 진행 단계와 자라는 글(개발서버 글�
     expect(body.querySelector("button")).toBeNull(); // 이름을 눌러 상세로 가는 연결이 없다
   });
 
-  it("브리핑 항목: 「확인하고 있습니다…」 · [취소]는 그 줄 안(개발서버 briefing-cancel) · 흘러오는 글은 .briefing-item-streaming", () => {
+  it("브리핑 항목: 「답변 생성 중 · 경과」 · [중단]은 그 줄 안(개발서버 BriefingItemCard briefing-cancel — 7405094) · 흘러오는 글은 .briefing-item-streaming", () => {
     sess.live = { j1: { text: "", stage: "데이터 조회", refs: [] } };
     const { container, rerender } = wrap(<AnswerCard job={running({ source: "BRIEFING" })} full={undefined} brief noActions />);
     const line = container.querySelector("p.briefing-item-wait")!;
-    expect(line.textContent).toBe("확인하고 있습니다… 1분 5초취소");
-    expect(line.querySelector("button.briefing-cancel")?.textContent).toBe("취소");
+    expect(line.textContent).toBe("답변 생성 중 · 1분 5초중단");
+    expect(line.querySelector("button.briefing-cancel")?.textContent).toBe("중단");
     expect(container.querySelector(".acard")).toBeNull();
     // 그만두는 것은 이 항목 하나
     const cancel = vi.spyOn(sess, "cancel");
@@ -99,7 +100,7 @@ describe("① 스트리밍 — 진행 단계와 자라는 글(개발서버 글�
     cancel.mockRestore();
     sess.live = { j1: { text: "강수 50mm", stage: "데이터 조회", refs: [] } };
     rerender(<ExploreContext.Provider value={x}><AnswerCard job={running({ source: "BRIEFING" })} full={{ ...running(), request: {}, raw: null, preview: null, geo: null } as JobFull} brief noActions /></ExploreContext.Provider>);
-    expect(container.textContent).toContain("확인하고 있습니다… 1분 5초");
+    expect(container.textContent).toContain("답변 생성 중 · 1분 5초");
     expect(container.querySelector(".answer-stage")).toBeNull();
     expect(container.querySelector(".briefing-item-streaming")!.textContent).toContain("강수 50mm");
   });

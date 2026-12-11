@@ -5,6 +5,7 @@
  */
 import { isActive, type JobSummary } from "./jobTypes";
 import { isAnswerOk } from "./answerText";
+import { jobStartedAt, jobStopped, jobWaiting } from "./answerQueue";
 
 export type QueueFilter = "all" | "running" | "done" | "bad";
 export const QUEUE_FILTERS: { key: QueueFilter; label: string }[] = [
@@ -61,8 +62,10 @@ export interface AskEntry {
   origin: string;
   running: boolean;
   failed: boolean;
-  /** 사람이 그만둔 브리핑 항목(대화 질문의 취소는 개발서버처럼 실패로 센다 — 그쪽은 「질의를 그만두었습니다」를 오류 글로 둔다) */
+  /** 사람이 중단한 것(대화 질문·브리핑 항목 모두) — 실패도 완료도 아니다. 「실패·중단」 안에서 「중단」으로 따로 적는다(개발서버 7405094) */
   cancelled: boolean;
+  /** 줄에서 차례를 기다리는 중 — 아직 시작하지 않았다(「대기 중입니다.」 — FUN-UFR-301008) */
+  waiting: boolean;
   /** 걸린 시간(ms) — 도는 동안에도 센다 */
   elapsedMs: number;
   jobId: string | null;
@@ -76,11 +79,14 @@ const ms = (iso: string | null | undefined) => {
   return Number.isFinite(t) ? t : 0;
 };
 
+type AskJob = Pick<JobSummary, "state" | "t3q_status" | "created_at" | "finished_at" | "elapsed_ms"> & Partial<Pick<JobSummary, "submitted_at" | "cancel_requested_at" | "slot_wait_at">>;
+
 /**
  * 지금 대화의 질문 현황(개발서버 useAskList build · originOf).
  * 브리핑 «세트» 자체는 올리지 않고 항목마다 한 줄. 끝난 줄은 먼저 끝난 것이 위다.
+ * [중단]한 질문은 누르는 즉시 끝난 줄(중단)로 옮긴다 — 상류의 끝을 기다리는 동안에도(개발서버 cancelTurn). 경과는 상류에 보낸 때부터
  */
-export function askEntriesOf(turns: readonly AskTurn[], jobOf: (id: string) => Pick<JobSummary, "state" | "t3q_status" | "created_at" | "finished_at" | "elapsed_ms"> | undefined, now: number): { running: AskEntry[]; done: AskEntry[] } {
+export function askEntriesOf(turns: readonly AskTurn[], jobOf: (id: string) => AskJob | undefined, now: number): { running: AskEntry[]; done: AskEntry[] } {
   const list: AskEntry[] = [];
   let talk = 0;
   for (const t of turns) {
@@ -90,13 +96,19 @@ export function askEntriesOf(turns: readonly AskTurn[], jobOf: (id: string) => P
     if (!brief) talk++;
     const base = { id: t.id, kind, question: t.q, origin, jobId: t.jobId || null, groupId: t.group?.id ?? null } as const;
     if (t.error) {
-      list.push({ ...base, running: false, failed: true, cancelled: false, elapsedMs: 0, endedAt: ms(t.at) });
+      list.push({ ...base, running: false, failed: true, cancelled: false, waiting: false, elapsedMs: 0, endedAt: ms(t.at) });
       continue;
     }
     const job = t.jobId ? jobOf(t.jobId) : undefined;
+    if (job && isActive(job.state) && jobStopped(job)) {
+      // 중단을 받아들여 상류의 끝을 기다리는 중 — 이미 중단한 줄
+      list.push({ ...base, running: false, failed: false, cancelled: true, waiting: false, elapsedMs: Math.max(0, ms(job.cancel_requested_at) - ms(jobStartedAt(job))), endedAt: ms(job.cancel_requested_at) || now });
+      continue;
+    }
     if (t.pending || !t.jobId || !job || isActive(job.state)) {
-      const from = job ? ms(job.created_at) : ms(t.at);
-      list.push({ ...base, running: true, failed: false, cancelled: false, elapsedMs: Math.max(0, now - from), endedAt: 0 });
+      const waiting = !!job && jobWaiting(job);
+      const from = job ? ms(jobStartedAt(job)) : ms(t.at);
+      list.push({ ...base, running: true, failed: false, cancelled: false, waiting, elapsedMs: waiting ? 0 : Math.max(0, now - from), endedAt: 0 });
       continue;
     }
     const stopped = job.state === "CANCELLED";
@@ -104,9 +116,11 @@ export function askEntriesOf(turns: readonly AskTurn[], jobOf: (id: string) => P
     list.push({
       ...base,
       running: false,
-      failed: bad && !(stopped && brief),
-      cancelled: stopped && brief,
-      elapsedMs: job.elapsed_ms ?? Math.max(0, ms(job.finished_at) - ms(job.created_at)),
+      // 사람이 중단한 질문은 실패가 아니다 — 「실패·중단」 안에서 「중단」으로 따로 적는다(개발서버 useAskList — 7405094)
+      failed: bad && !stopped,
+      cancelled: stopped,
+      waiting: false,
+      elapsedMs: job.elapsed_ms ?? Math.max(0, ms(job.finished_at) - ms(jobStartedAt(job))),
       endedAt: ms(job.finished_at ?? job.created_at),
     });
   }

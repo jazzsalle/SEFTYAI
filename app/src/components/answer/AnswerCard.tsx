@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } 
 import { useSession } from "@/lib/session";
 import { isActive, receivedAt, type JobFull, type JobSummary, type T3qRef, type WxSeen } from "@/lib/jobTypes";
 import { ANSWER_FAILED, BRIEF_FAILED, failureText, isAnswerOk, mappable } from "@/lib/answerText";
+import { GeneratingText, jobStartedAt, jobStopped, jobWaiting, StoppedItemText, StoppedTurnText, WaitingText } from "@/lib/answerQueue";
 import { fmtElapsed } from "@/lib/format";
 import { activeAdvisories } from "@/lib/wxref";
 import { legacyAdvIds, seenArea, wxCovers, wxTargetOfT3q, type WxTarget } from "@/lib/wxMatch";
@@ -129,8 +130,51 @@ export function AnswerWait({ text, since, brief }: { text: string; since?: strin
   );
 }
 
-/** noActions — 브리핑 항목 카드처럼 머리에 취소·다시 시도 단추가 따로 있는 자리에서는 카드 안 단추를 뺀다 · brief — 브리핑 항목(받지 못한 답 문구가 대화창과 다르다) */
-type CardProps = { job: JobSummary; full: JobFull | undefined; compact?: boolean; noActions?: boolean; brief?: boolean };
+/**
+ * 답변 생성 중 줄 — 「답변 생성 중 · 경과」와 [중단](개발서버 AnswerPanel RunningLine — f8956b7, FUN-UFR-303005). 안내 문구·경과 시간·[중단]만 보인다.
+ * 대화창에서는 질문 띠(answer-ask-row--running) 안, 답 글 위에 선다 — 글이 길어져도 상태 줄과 [중단]이 함께 보인다.
+ * since = 경과를 세기 시작한 때(상류에 보낸 때 — 줄에서 기다린 시간 제외). onCancel 이 없으면(작업 번호를 아직 모름) [중단]을 두지 않는다
+ */
+export function RunningLine({ since, onCancel }: { since: string; onCancel?: () => void }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  return (
+    <div className="answer-running answer-running--live" aria-busy="true">
+      <span className="answer-spinner" aria-hidden="true" />
+      <p>
+        {GeneratingText} <strong>{fmtWaiting(now - Date.parse(since))}</strong>
+      </p>
+      {/* 실제로 25~100초가 걸린다. 기다리다 그만둘 수 있어야 한다 */}
+      {onCancel && <button type="button" className="answer-cancel" onClick={onCancel}>중단</button>}
+    </div>
+  );
+}
+
+/** 줄에서 차례를 기다리는 질문·항목 — 「대기 중입니다.」 + [중단](개발서버 TurnAnswer answer-waiting · BriefingItemCard 「로딩」 ②). 도는 고리·경과 시간은 없다 */
+export function WaitingLine({ brief, onCancel }: { brief?: boolean; onCancel: () => void }) {
+  if (brief)
+    return (
+      <p className="briefing-item-wait">
+        {WaitingText}
+        <button type="button" className="briefing-cancel" onClick={onCancel}>중단</button>
+      </p>
+    );
+  return (
+    <div className="answer-running answer-waiting">
+      <p>{WaitingText}</p>
+      <button type="button" className="answer-cancel" onClick={onCancel}>중단</button>
+    </div>
+  );
+}
+
+/**
+ * noActions — 브리핑 항목 카드처럼 머리에 취소·다시 시도 단추가 따로 있는 자리에서는 카드 안 단추를 뺀다 · brief — 브리핑 항목(받지 못한 답 문구가 대화창과 다르다) ·
+ * inStrip — 답변 생성 중 줄을 부르는 쪽이 질문 띠 안에 따로 그린다(대화창 — 여기서는 자라는 글만)
+ */
+type CardProps = { job: JobSummary; full: JobFull | undefined; compact?: boolean; noActions?: boolean; brief?: boolean; inStrip?: boolean };
 
 /** 작업이 바뀌면(다시 질의·새로 받기) 카드 상태를 새로 시작한다 */
 export default function AnswerCard(props: CardProps) {
@@ -165,7 +209,7 @@ export function AnswerError({ text, onRetry }: { text: string; onRetry?: () => v
   );
 }
 
-function Card({ job, full, compact, noActions, brief }: CardProps) {
+function Card({ job, full, compact, noActions, brief, inStrip }: CardProps) {
   const s = useSession();
   const x = useExplore();
   const raw = full?.raw ?? null;
@@ -214,13 +258,23 @@ function Card({ job, full, compact, noActions, brief }: CardProps) {
     return () => clearInterval(t);
   }, [active]);
 
+  // 다시 시도 — 브리핑 항목(머리에 따로 있음)·다시 연 대화의 턴(개발서버: 되살린 턴은 보낼 재료가 없어 단추를 두지 않는다)에는 없다
+  const retry = noActions || endedBefore(job.finished_at) ? undefined : () => x.retry(job.id);
+
   if (active) {
-    const ms = now - new Date(job.created_at).getTime();
-    const lv = s.live?.[job.id];
-    const partial = lv?.text ?? "";
-    const cancel = () => s.cancel(job.id).catch(() => s.toast("취소하지 못했습니다."));
+    const cancel = () => s.cancel(job.id).catch(() => s.toast("중단하지 못했습니다."));
+    // [중단]을 받아들여 상류의 끝을 기다리는 동안 — 이미 중단으로 보인다(받은 글은 지우고 알럿만 — 개발서버 cancelTurn). 브리핑 항목은 항목 카드가 그린다
+    if (jobStopped(job)) return brief ? <p className="briefing-item-wait" role="alert">{StoppedItemText}</p> : <AnswerError text={StoppedTurnText} onRetry={retry} />;
     /*
-      진행 중 모양 — 개발서버 BriefingItemCard·AnswerPanel(b818af0) 글자·순서 그대로. 머리줄·상태 딱지·점선 카드 없이 기다리는 한 줄 + 흐르는 글 칸.
+      줄에서 차례를 기다리는 질문(화면설계서 203001 「다중 질문」 ④ · 202003 「로딩」 ②) — 「대기 중입니다.」.
+      아직 시작하지 않았으므로 도는 고리도 경과 시간도 없다. 그래도 [중단]으로 줄에서 뺄 수 있다(개발서버 7405094)
+    */
+    if (jobWaiting(job)) return <WaitingLine brief={brief} onCancel={cancel} />;
+    const ms = now - new Date(jobStartedAt(job)).getTime();
+    const partial = s.live?.[job.id]?.text ?? "";
+    /*
+      답변 생성 중 — 개발서버 AnswerPanel·BriefingItemCard(f8956b7) 글자·순서 그대로. 대화 질문의 상태 줄 「답변 생성 중 · 경과」와 [중단]은
+      질문 띠 안(page.tsx RunningLine — FUN-UFR-303005)에 서므로 여기서는 자라는 글만. 브리핑 항목은 항목 카드 안 한 줄 + 자라는 글.
       흐르는 글은 받은 글 조각 그대로(답변 대상 이름 연결 없음 — 개발서버 AnswerText 에 refs 를 주지 않는다). 끝나면 저장된 원응답으로 완성 답 카드가 이 자리를 대신한다
     */
     if (brief)
@@ -228,9 +282,9 @@ function Card({ job, full, compact, noActions, brief }: CardProps) {
         <>
           <p className="briefing-item-wait" aria-busy="true">
             <span className="answer-spinner" aria-hidden="true" />
-            확인하고 있습니다… <strong>{fmtWaiting(ms)}</strong>
+            {GeneratingText} <strong>{fmtWaiting(ms)}</strong>
             {/* 한 건이 1~5분 — 그만두는 것은 이 항목 하나(개발서버 briefing-cancel, 줄 안) */}
-            <button type="button" className="briefing-cancel" onClick={cancel}>취소</button>
+            <button type="button" className="briefing-cancel" onClick={cancel}>중단</button>
           </p>
           {partial && (
             <div className="briefing-item-streaming" aria-live="polite">
@@ -241,14 +295,8 @@ function Card({ job, full, compact, noActions, brief }: CardProps) {
       );
     return (
       <>
-        <div className="answer-running" aria-busy="true">
-          <span className="answer-spinner" aria-hidden="true" />
-          <p>
-            {partial ? "답변을 작성하고 있습니다…" : "답변을 만들고 있습니다…"} <strong>{fmtWaiting(ms)}</strong>
-          </p>
-          {/* 실제로 25~100초가 걸린다. 기다리다 그만둘 수 있어야 한다 */}
-          {!noActions && <button type="button" className="answer-cancel" onClick={cancel}>취소</button>}
-        </div>
+        {/* 질문 띠 밖에서 쓰는 카드(noActions 가 아닌 단독 자리)는 상태 줄을 여기에 */}
+        {!inStrip && <RunningLine since={jobStartedAt(job)} onCancel={noActions ? undefined : cancel} />}
         {partial && (
           <article className="acard answer-streaming" aria-live="polite">
             <AnswerMarkdown text={partial} refs={NO_REFS} />
@@ -257,9 +305,6 @@ function Card({ job, full, compact, noActions, brief }: CardProps) {
       </>
     );
   }
-
-  // 다시 시도 — 브리핑 항목(머리에 따로 있음)·다시 연 대화의 턴(개발서버: 되살린 턴은 보낼 재료가 없어 단추를 두지 않는다)에는 없다
-  const retry = noActions || endedBefore(job.finished_at) ? undefined : () => x.retry(job.id);
   // 완료됐지만 원응답을 아직 못 받은 경우 — 실패가 아니라 불러오는 중
   if (job.state === "DONE" && !raw) return <AnswerWait text="답변을 불러오는 중…" brief={brief} />;
   // 정해 둔 문구만(개발서버와 같은 문장) — 서버가 준 사유·경고 글은 기술 용어가 섞여 내지 않는다

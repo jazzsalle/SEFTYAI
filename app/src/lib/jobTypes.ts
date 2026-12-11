@@ -35,6 +35,10 @@ export interface JobSummary {
   /** 재사용(cached_from)이면 원래 답을 받은 때의 특보(원본 작업의 wx_seen). 재사용이 아니면 null */
   source_wx_seen?: WxSeen[] | null;
   hasPreview?: boolean;
+  /** [중단]을 받아들여 상류의 끝을 기다리는 동안(FUN-UFR-301009) — 화면은 곧바로 중단으로 보인다(lib/answerQueue jobStopped) */
+  cancel_requested_at?: string | null;
+  /** 동시 한도에 막혀 줄에서 차례를 기다리기 시작한 때(FUN-UFR-301008) — 있으면 「대기 중입니다.」(lib/answerQueue jobWaiting) */
+  slot_wait_at?: string | null;
 }
 
 /** 답을 받은 때 발효 중이던 특보 하나 — 기상청 특보 현황에서 받은 값 그대로(서버 kma.ts 의 Advisory 일부) */

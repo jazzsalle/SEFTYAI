@@ -189,9 +189,15 @@ describe("⑥⑦⑧ 문구(개발서버 글자 그대로)", () => {
     const wx = read("components/wx/WxDetailModal.tsx");
     expect(wx).toContain('"출처를 아직 확인하지 못했습니다."');
     expect(wx).toContain('"갱신 기록 없음"');
+    // 브리핑 대기·중단 문구는 개발서버 통합 대기열(7405094 · 7b124a7) 글자로 — lib/answerQueue(「대기 중입니다.」 · 「이 항목의 생성을 중단했습니다.」)
     const bb = read("components/explore/BriefBoard.tsx");
-    expect(bb).toContain('"차례를 기다리고 있습니다."');
-    expect(bb).toContain('"그만두었습니다."');
+    expect(bb).toContain("WaitingLine");
+    expect(bb).toContain("StoppedItemText");
+    expect(bb).not.toContain('"차례를 기다리고 있습니다."');
+    expect(bb).not.toContain('"그만두었습니다."');
+    const q = read("lib/answerQueue.ts");
+    expect(q).toContain('WaitingText = "대기 중입니다."');
+    expect(q).toContain('StoppedItemText = "이 항목의 생성을 중단했습니다."');
     const lib = read("components/explore/LibraryDrawer.tsx");
     expect(lib).not.toContain("시연 질문이 준비되어 있지 않습니다."); // 「시연」 갈피를 지움(R62 — 개발서버 256e5ec)
     expect(lib).not.toContain("이 기준지역에서 쓸 수 있는 질문이 없습니다."); // 「지역 질문」 갈피를 지움(사용자 지시 2026-11-24 — 개발서버와 다른 점)

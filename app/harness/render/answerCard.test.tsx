@@ -164,7 +164,7 @@ describe("답변 카드 — 개발서버 AnswerPanel DoneAnswer 와 같은 모�
     const later = new Date(Date.now() + 60_000).toISOString();
     for (const [state, msg] of [
       ["TIMEOUT", "질의가 제한 시간을 넘겼습니다. 조건을 좁혀 다시 시도하세요."],
-      ["CANCELLED", "질의를 취소했습니다."],
+      ["CANCELLED", "답변 생성을 중단했습니다."],
       ["LOST", "답변을 불러오지 못했습니다."],
       ["FAILED", "답변을 불러오지 못했습니다."],
     ] as const) {
@@ -334,16 +334,16 @@ describe("C10 — 답변 복사(카드 아래 답변 동작 영역 [복사] — 
 });
 
 describe("진행 중", () => {
-  it("aria-busy · 경과 시계 「1분 45초」(개발서버 formatElapsed, R63) · 예상 시간·이용 안내 같은 설명 없음", () => {
+  it("aria-busy · 「답변 생성 중 · 1분 45초」(개발서버 RunningLine — f8956b7, R63) + [중단] · 예상 시간·이용 안내 같은 설명 없음", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 9, 28, 2, 47, 45));
     const job = makeJob({ state: "RUNNING", created_at: local(2, 46), finished_at: null });
     const { container } = wrap(<AnswerCard job={job} full={undefined} />);
-    // 개발서버 진행 중 모양(answer-running) — 머리줄(「재난안전 AI」·상태 딱지)·카드 테두리 없이 한 줄 + [취소]
+    // 개발서버 진행 중 모양(answer-running) — 머리줄(「재난안전 AI」·상태 딱지)·카드 테두리 없이 한 줄 + [중단](FUN-UFR-301009)
     const card = container.querySelector(".answer-running")!;
     expect(card.getAttribute("aria-busy")).toBe("true");
-    expect(card.textContent).toContain("답변을 만들고 있습니다… 1분 45초");
-    expect(card.querySelector("button.answer-cancel")?.textContent).toBe("취소");
+    expect(card.textContent).toContain("답변 생성 중 · 1분 45초");
+    expect(card.querySelector("button.answer-cancel")?.textContent).toBe("중단");
     expect(container.querySelector(".acard")).toBeNull();
     expect(container.textContent).not.toContain("재난안전 AI");
     expect(card.textContent).not.toContain("보통");

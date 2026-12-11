@@ -80,10 +80,10 @@ describe("브리핑 항목 카드 — 다시 시도 · 크게 보기", () => {
     expect(document.querySelector(".briefing-panel-error")).toBeNull();
   });
 
-  it("다시 시도는 그 항목 하나만 — 그만둔 항목은 「그만두었습니다.」", () => {
+  it("다시 시도는 그 항목 하나만 — 중단한 항목은 「이 항목의 생성을 중단했습니다.」(개발서버 StoppedItemText — 7405094)", () => {
     const { cancel, onRetry, item } = setup(["RUNNING", "CANCELLED", "RUNNING"]);
     expect(cancel).not.toHaveBeenCalled();
-    expect(item("b").querySelector(".briefing-item-wait")!.textContent).toBe("그만두었습니다.");
+    expect(item("b").querySelector(".briefing-item-wait")!.textContent).toBe("이 항목의 생성을 중단했습니다.");
     fireEvent.click(screen.getByRole("button", { name: "2번 피해 다시 시도" }));
     expect(onRetry).toHaveBeenCalledTimes(1);
     expect(onRetry.mock.calls[0][0].id).toBe("b");

@@ -13,7 +13,7 @@ import "@/components/explore/dialogue.css";
 import { REGIONS } from "@/lib/config";
 import { api } from "@/lib/api";
 import type { Citation } from "@/lib/contract/agent";
-import { activeAdvisories, aimWarningsPayload, latestBulletinKeys, toRefBulletin, toRefInfo, warningsPayload } from "@/lib/wxref";
+import { activeAdvisories, aimRefPayload, latestBulletinKeys, toRefBulletin, toRefInfo, warningsPayload } from "@/lib/wxref";
 import type { WxBulletin, WxInfo } from "@/lib/wxBulletin";
 import { baseKey, baseName, basePilot, baseTarget, type BaseRegion } from "@/lib/baseRegion";
 import { detailIdOf, entityKey, objectIdOf, type RefLike } from "@/lib/mapRef";
@@ -31,7 +31,8 @@ import StartScreen from "@/components/explore/StartScreen";
 import LibraryDrawer from "@/components/explore/LibraryDrawer";
 import BriefBoard, { showBriefItem, type BriefGroup } from "@/components/explore/BriefBoard";
 import QueuePanel from "@/components/queue/QueuePanel";
-import AnswerCard, { AnswerError, AnswerWait } from "@/components/answer/AnswerCard";
+import AnswerCard, { AnswerError, AnswerWait, RunningLine } from "@/components/answer/AnswerCard";
+import { useNewAnswers } from "@/components/answer/useNewAnswers";
 import "@/components/answer/thread.css";
 import type { MapFeature } from "@/components/map/MapView";
 import { IcChevL, IcPlus } from "@/components/Icons";
@@ -39,7 +40,15 @@ import { AutoDemoBar } from "@/components/autodemo/AutoDemoBar";
 import AimPrep from "@/components/autodemo/AimPrep";
 import { ScenarioPicker } from "@/components/autodemo/ScenarioPicker";
 import { useExploreAutoDemo } from "@/components/autodemo/useExploreAutoDemo";
-import { askLockBus, askLockOf, countRunning } from "@/lib/askLock";
+import { askActivityBus, askActivityOf, countRunning } from "@/lib/askLock";
+import { GeneratingText, jobLookups, jobRunning, jobStartedAt, jobWaiting } from "@/lib/answerQueue";
+import { replyHasAnswer } from "@/lib/cancelJudge";
+import { newAnswerLabel, type ArrivalTurn } from "@/lib/newAnswers";
+import { briefingAlone } from "@/lib/mixedView";
+import { aiInfoTime, NewConversationNotice, opensNewConversation, type AiLink } from "@/lib/aiModeLink";
+import { aiTagClearedText, keepsAiTag, referenceBreakText } from "@/lib/aiModeChanges";
+import type { AimWarning } from "@/lib/aiMode";
+import { aimViewBus, useAimView } from "@/lib/aimViewBus";
 
 const SOP_TAB: PanelTab = { key: "sop", kind: "sop", title: "대응절차", pinned: true };
 const MAP_TAB: PanelTab = { key: "map", kind: "map", title: "지도" };
@@ -68,6 +77,14 @@ export default function ExplorePage() {
 
 /** 질문 현황 펼침 — 이 탭 메모리(개발서버 asksOpen 은 라우터 위 상태, 기본 접힘) */
 let queueOpenMem = false;
+
+/**
+ * AI 모드 연계(개발서버 SearchSessionProvider aiRunRegion · aiRunWarnings · aiTag · aiLink — 라우터 위 상태라 다른 화면에 다녀와도 남는다). 이 탭이 살아 있는 동안만.
+ *  · region — 이번 AI 모드에서 마지막으로 실행했을 때의 기준지역(아직 없으면 null — 다음 실행은 새 대화). AI 모드를 끄면 비운다
+ *  · warnings — 마지막으로 실행했을 때 참조한 특보(같은 대화에 이어 실행할 때 바뀐 것을 구분선으로)
+ *  · tag — 참조대상 태그 「기상특보 적용중」에 담긴 특보 · link — AI 모드 연계 표시와 정보 기준시각
+ */
+const aimMem: { region: { base: BaseRegion | null } | null; warnings: AimWarning[] | null; tag: AimWarning[] | null; link: AiLink | null } = { region: null, warnings: null, tag: null, link: null };
 
 function Explore() {
   const s = useSession();
@@ -170,6 +187,40 @@ function Explore() {
   const latest = useRef(new Map<string, Conversation>());
   const sRef = useRef(s);
   sRef.current = s;
+  /*
+    AI 모드 참조대상 태그 「기상특보 적용중」(개발서버 aiTag — f8956b7, FUN-UFR-305002)과 AI 모드 연계 표시(aiLink — FUN-UFR-206002).
+    태그가 있는 동안은 직접 입력한 질문·이어서 물어보기에도 그 특보를 싣는다. 새 대화·시·도 변경·AI 모드 종료·태그 ×·특보 모두 해제 때 비운다
+  */
+  const [aiTag, setAiTagS] = useState<AimWarning[] | null>(() => aimMem.tag);
+  const setAiTag = useCallback((v: AimWarning[] | null) => {
+    aimMem.tag = v;
+    setAiTagS(v);
+  }, []);
+  const [aiLink, setAiLinkS] = useState<AiLink | null>(() => aimMem.link);
+  const setAiLink = useCallback((v: AiLink | null) => {
+    aimMem.link = v;
+    setAiLinkS(v);
+  }, []);
+  const aimView = useAimView();
+  // AI 모드 태그일 때 특보가 모두 해제되면 태그를 숨긴다(화면설계서 v1.6 SCR-UNE-203001 ② 예외). 특보 조회 실패는 해제가 아니다(keepsAiTag)
+  useEffect(() => {
+    if (aiTag !== null && !keepsAiTag(aimView)) setAiTag(null);
+  }, [aimView, aiTag, setAiTag]);
+  // AI 모드를 끄면 다음에 켜서 처음 실행하는 것은 다시 새 대화다(개발서버 SearchSessionProvider)
+  const aimWasOn = useRef(s.aimOn);
+  useEffect(() => {
+    if (aimWasOn.current && !s.aimOn) {
+      aimMem.region = null;
+      aimMem.warnings = null;
+      setAiTag(null);
+    }
+    aimWasOn.current = s.aimOn;
+  }, [s.aimOn, setAiTag]);
+  // 사용자가 특보를 참조하면 AI 모드 태그(발효 특보 전부)는 그 한 건으로 바뀐다(개발서버 askAlert setAiTag(null))
+  useEffect(() => {
+    if (s.wxRef) setAiTag(null);
+  }, [s.wxRef, setAiTag]);
+
   // 지금 보는 대화를 머리줄(기준지역 변경 창)·다음에 열 대화와 나눈다(lib/dialogue openConvBus). 빈 화면으로 처음 열 때는 마지막으로 본 대화를 그대로 둔다 — 비우는 것은 [새 대화]뿐
   useEffect(() => {
     if (conv) openConvBus.set({ convId: conv.id, turns: conv.turns });
@@ -192,11 +243,16 @@ function Explore() {
   /** 새 대화 — 빈 대화(시작 화면)로. [＋ 새 대화] 단추와 머리줄 기준지역 변경(sa:new-conv)이 함께 쓴다 */
   const newConv = useCallback(() => {
     openConvBus.reset();
+    // 바로 이어 보내는 질문(AI 모드 실행 — runFromAiMode)이 앞 대화에 붙지 않게 지금 대화를 곧바로 비운다
+    convRef.current = null;
     setConv(null);
     resetPicks();
     resetPanel();
+    // AI 모드 연계 표시·태그는 그 대화의 것이다(개발서버 resetAll — setAiLink(null) · setAiTag(null))
+    setAiLink(null);
+    setAiTag(null);
     router.replace("/explore");
-  }, [router, resetPicks, resetPanel]);
+  }, [router, resetPicks, resetPanel, setAiLink, setAiTag]);
   useEffect(() => {
     window.addEventListener("sa:new-conv", newConv);
     return () => window.removeEventListener("sa:new-conv", newConv);
@@ -210,7 +266,7 @@ function Explore() {
   const [leave, setLeave] = useState<{ kind: "new" | "open"; action: () => void; onCancel?: () => void } | null>(null);
   const leaving = () => {
     const cur = openConvBus.get();
-    return { cur, act: activityOf(cur.turns, (id) => sRef.current.jobs[id]?.state) };
+    return { cur, act: activityOf(cur.turns, (id) => sRef.current.jobs[id]?.state, jobLookups(sRef.current.jobs)) };
   };
   const requestLeave = (kind: "new" | "open", action: () => void, onCancel?: () => void) => {
     const { act } = leaving();
@@ -285,6 +341,13 @@ function Explore() {
     window.addEventListener(REGION_BREAK_EVENT, on);
     return () => window.removeEventListener(REGION_BREAK_EVENT, on);
   }, []);
+  /** 기준지역 변경이 아닌 구분선 — AI 모드 참조대상 설정·변경·해제(개발서버 agent.markBreak(text, label)). 대화 끝에 선다 */
+  const markBreak = useCallback((text: string, label: string) => {
+    const c = convRef.current;
+    if (!c) return;
+    const afterTurnId = c.turns.length ? c.turns[c.turns.length - 1].id : null;
+    setBreaks((m) => ({ ...m, [c.id]: [...(m[c.id] ?? []), { afterTurnId, from: "", to: "", at: new Date().toISOString(), text, label }] }));
+  }, []);
 
   // 대응절차 탭 켜고 끄기(특보 줄 [대응절차] — 개발서버 usePanel.showManual). 켜면 그 탭으로, 끄면 한눈 요약(없으면 지도)으로
   const manualOn = useManualPanel();
@@ -330,16 +393,19 @@ function Explore() {
   }, [conv, s.jobs]);
 
   /*
-    질문 칸 잠금(개발서버 SearchPage askLocked — R57). 개별 질문은 넷까지 함께 돌고, 브리핑 세트가 도는 동안은 개별 질문을 받지 않는다.
-    특보 상세 창·머리줄 [자동 시연](AppShell)도 같은 값을 본다(lib/askLock).
+    질문 칸은 막지 않는다(개발서버 7405094 통합 대기열 — 질문 수에 제한이 없고, 동시에 받는 수를 넘으면 「대기 중입니다.」로 기다린다 · FUN-UFR-301008).
+    도는 질문이 있는지만 머리줄 [자동 시연](브리핑 세트가 도는 동안 막음 — AppShell)·새 배포 새로고침 미룸(UpdateNotice)에 알린다(lib/askLock)
   */
-  const lock = useMemo(() => askLockOf(countRunning(conv?.turns ?? [], (id) => s.jobs[id]?.state)), [conv?.turns, s.jobs]);
-  useEffect(() => askLockBus.set(lock), [lock]);
-  useEffect(() => () => askLockBus.reset(), []);
+  const activity = useMemo(
+    () => askActivityOf(countRunning(conv?.turns ?? [], (id) => s.jobs[id]?.state, jobLookups(s.jobs).stoppedOf)),
+    [conv?.turns, s.jobs],
+  );
+  useEffect(() => askActivityBus.set(activity), [activity]);
+  useEffect(() => () => askActivityBus.reset(), []);
 
   /*
-    가운데 칸(개발서버 SearchPage 524-575) — 브리핑이 있는 대화는 브리핑 화면만, 질문 현황에서 대화 질문을 고르거나 새로 물을 때만 대화(턴 목록).
-    convSel = 가운데에 대화를 보일 때 고른 턴(개발서버 asks.selected — kind 'turn'). null 이면 브리핑(없으면 대화)
+    가운데 칸(개발서버 SearchPage · AnswerPanel briefing — f25c681, FUN-UFR-205003 · 301008). 브리핑 세트도 이 대화의 턴이다 —
+    한 대화창에 보낸 순서대로 놓고, 브리핑 세트는 그 항목들의 첫 턴 자리에 한 덩어리로 선다(lib/mixedView). 일반 질문이 하나도 없을 때만 브리핑 결과를 따로 그린다
   */
   const blocks = useMemo(() => {
     const out: { group?: Turn["group"]; turns: Turn[] }[] = [];
@@ -352,27 +418,22 @@ function Explore() {
   }, [conv]);
   const lastBrief = [...blocks].reverse().find((b) => b.group)?.group;
   const convTurns = useMemo(() => (conv?.turns ?? []).filter((t) => !t.group), [conv]);
-  const [convSel, setConvSel] = useState<string | null>(null);
-  const showConv = !!conv && (!lastBrief || (convSel !== null && convTurns.some((t) => t.id === convSel)));
+  /** 브리핑 결과만 따로 그리나(개발서버 briefingAlone) — 일반 질문이 하나도 없을 때만 */
+  const alone = !!conv && briefingAlone(convTurns.length, !!lastBrief);
   /*
-    새로 물으면 그 질문으로(개발서버 useAskList — 보낸 사람은 그 답을 기다린다) · 새 턴이 붙으면 그 턴으로 굴린다(개발서버 AnswerPanel — 여럿이면 그 가운데 첫 턴).
-    대화가 바뀌면(새 대화·브리핑·이력에서 열기) 고른 것을 놓는다
+    새 턴이 붙으면 그 턴으로 굴린다(개발서버 AnswerPanel — 여럿이면 그 가운데 첫 턴, 브리핑 세트면 그 덩어리). 대화가 바뀌면(새 대화·이력에서 열기) 셈만 다시 맞춘다
   */
   const seenTurns = useRef<{ id: string | null; n: number }>({ id: null, n: 0 });
   useEffect(() => {
     const prev = seenTurns.current;
     const id = conv?.id ?? null;
-    const n = convTurns.length;
-    seenTurns.current = { id, n };
-    if (prev.id !== id) {
-      setConvSel(null);
-      return;
-    }
-    if (n <= prev.n) return;
-    setConvSel(convTurns[n - 1].id);
-    const first = convTurns[prev.n].id;
-    window.setTimeout(() => document.querySelector(`[data-turn-id="${first}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
-  }, [conv?.id, convTurns]);
+    const all = conv?.turns ?? [];
+    seenTurns.current = { id, n: all.length };
+    if (prev.id !== id || all.length <= prev.n) return;
+    const first = all[prev.n];
+    const sel = first.group ? `#brief-${first.group.id}` : `[data-turn-id="${first.id}"]`;
+    window.setTimeout(() => document.querySelector(sel)?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  }, [conv?.id, conv?.turns]);
 
   /** 대화 저장 — 최신본 갱신, 보고 있는 대화면 화면에도 반영 */
   const commit = useCallback((c: Conversation, show: boolean) => {
@@ -426,14 +487,16 @@ function Explore() {
     [commit],
   );
 
+  /** 접수 응답을 기다리는 사이 [중단]을 누른 턴 — 작업 ID 를 받는 즉시 멈춘다(개발서버는 보내는 즉시 답변 생성 중이라 [중단]이 늘 있다) */
+  const stopOnArrive = useRef(new Set<string>());
   /** 접수 — 자리(보내는 중) 턴을 먼저 붙이고, 응답이 오면 작업 ID 를, 실패하면 실패 문구를 채운다 */
   const submitInto = useCallback(
     async (convId: string, turnId: string, a: AskArgs, turnNo: number) => {
       try {
         const job = await sRef.current.submit({ ...a, convId, turnNo });
         patchTurn(convId, turnId, { jobId: job.id, pending: undefined, error: undefined });
-        // 보내는 사이 이 대화를 떠났다(중지 안내창에서 확인 — 대기 중인 질문은 보내지 않는다) — 받은 작업을 바로 멈춘다
-        if (openConvBus.isLeft(convId)) void sRef.current.cancel(job.id).catch(() => {});
+        // 보내는 사이 이 대화를 떠났거나(중지 안내창에서 확인 — 대기 중인 질문은 보내지 않는다) [중단]을 눌렀다 — 받은 작업을 바로 멈춘다
+        if (openConvBus.isLeft(convId) || stopOnArrive.current.delete(turnId)) void sRef.current.cancel(job.id).catch(() => {});
         return job;
       } catch (e) {
         patchTurn(convId, turnId, { pending: undefined, error: (e as Error).message });
@@ -463,12 +526,63 @@ function Explore() {
     [appendTurns, submitInto, withRefs],
   );
   const toastErr = (e: unknown) => s.toast((e as Error).message);
+  /** 대화창 질문 띠의 [중단](개발서버 agent.cancelTurn · FUN-UFR-301009). 접수 응답을 아직 기다리면 작업 ID 를 받는 즉시 멈춘다 */
+  const cancelTurn = (t: Turn) => {
+    if (!t.jobId) {
+      stopOnArrive.current.add(t.id);
+      return;
+    }
+    sRef.current.cancel(t.jobId).catch(() => sRef.current.toast("중단하지 못했습니다."));
+  };
 
   /**
-   * AI 모드 창에서 보내는 브리핑 세트·개별 질문에만 싣는 특보 — 지금 기준지역에서 발효 중인 모든 특보를 질의 1건에 한 번에, 없으면 싣지 않는다(개발서버 aiModeWarnings · 810fe49).
-   * 일반 창 질의(시작 화면·질의 줄 브리핑)는 AI 모드를 켜 두었어도 싣지 않는다. 시연 시나리오를 켠 시연 계정은 서버가 준 시나리오 특보만(R45 — 기상청 실시간 끊음)
+   * AI 모드가 참조할 특보 — 점검이 근거로 삼은 발효 특보 전부. 특보 조회에 실패한 점검이면 특보 없이 지금 재난상황 조건으로 실행한다
+   * (개발서버 aiModeReferenced — 화면설계서 v1.6 SCR-UNE-202001 「특보 조회 실패」 ⑥ · FUN-UFR-206001). 자동 시연이면 가상 점검(lib/aimViewBus)
    */
-  const aimWarnings = () => aimWarningsPayload(s.weather, activeAdvisories(s.weather, wxTarget));
+  const aimReferenced = (): AimWarning[] => {
+    const v = aimViewBus.get();
+    return v === null || v.collectStatus === "FAILED" ? [] : v.warnings;
+  };
+  /**
+   * AI 모드 창에서 브리핑·항목을 실행한다(개발서버 runFromAiMode — FUN-UFR-206001 · 화면설계서 SCR-UNE-202001 ⑨⑩).
+   * 켠 뒤 처음 실행하거나 기준지역 시·도를 바꾼 뒤 실행하면 새 대화를 연다 — 하던 대화가 있으면 이력에 남기고 토스트로 알리고,
+   * 답변 생성 중·대기 중인 질문이 있으면 중지 안내창을 먼저 띄운다(FUN-UFR-306004). 그 밖에는 특보가 바뀌어도 하던 대화에 등록하고
+   * 참조 특보가 바뀌었으면 그 자리에 구분선(설정·변경·해제)을 남긴다. 발효 특보 전부를 질의 1건에 한 번에 싣는다(없으면 싣지 않는다)
+   */
+  const runFromAiMode = (run: (warnings: ReturnType<typeof aimRefPayload>) => unknown) => {
+    const link: AiLink = { checkedAt: aimViewBus.get()?.checkedDe ?? null };
+    const referenced = aimReferenced();
+    const base = sRef.current.cond.base;
+    const payload = aimRefPayload(sRef.current.weather, referenced);
+    if (!opensNewConversation(aimMem.region, base)) {
+      const text = referenceBreakText(aimMem.warnings ?? [], referenced, new Date());
+      if (text !== null) markBreak(text, text.startsWith("참조대상이 해제") ? "참조대상 해제" : "참조대상 변경");
+      aimMem.warnings = referenced;
+      setAiTag(referenced.length > 0 ? referenced : null);
+      setAiLink(link);
+      run(payload);
+      return;
+    }
+    const had = (convRef.current?.turns.length ?? 0) > 0;
+    requestLeave("new", () => {
+      newConv();
+      aimMem.region = { base };
+      aimMem.warnings = referenced;
+      setAiTag(referenced.length > 0 ? referenced : null);
+      setAiLink(link);
+      if (had) sRef.current.toast(NewConversationNotice);
+      run(payload);
+    });
+  };
+  /** 태그 × — 참조를 한꺼번에 풀고 대화 끝에 「참조대상이 해제되었습니다」 구분선을 남긴다(개발서버 dropAiTag) */
+  const dropAiTag = () => {
+    if (aiTag === null) return;
+    markBreak(aiTagClearedText(aiTag, new Date()), "참조대상 해제");
+    aimMem.warnings = [];
+    setAiTag(null);
+  };
+  /** 직접 입력한 질문·이어서 물어보기에 싣는 특보 — AI 모드 태그가 있으면 그 특보(개발서버 askConditions · FUN-UFR-305002 ⑨), 없으면 싣지 않는다 */
+  const tagWarnings = () => (aiTag !== null ? aimRefPayload(s.weather, aiTag) : null);
 
   /**
    * 시작 화면 브리핑 항목 타일로 넣은 글 — 그 글 그대로 보내면 출처 BRIEFING(개발서버 StartGuide onPick → setSource('BRIEFING')).
@@ -490,7 +604,7 @@ function Explore() {
       s.toast("참조한 특보가 해제되어 특보 참조 없이 보냅니다.");
     }
     await ask(
-      { question: q, source: fromTile ? "BRIEFING" : still ? "QUICK" : "USER", warnings: still ? warningsPayload(s.weather, [still]) : null },
+      { question: q, source: fromTile ? "BRIEFING" : still ? "QUICK" : "USER", warnings: still ? warningsPayload(s.weather, [still]) : tagWarnings() },
       still ? { refAdv: { type: still.type, level: still.level, area: still.area, issuedAt: still.issuedAt, ...(still.scenario ? { scenario: true } : {}) } } : undefined,
     );
   };
@@ -501,6 +615,8 @@ function Explore() {
    */
   const askWx = async (r: WxAskRequest) => {
     const a = r.adv;
+    // 사용자가 특보를 참조하면 AI 모드 태그(발효 특보 전부)는 그 한 건으로 바뀐다 — 이 질문이 그 특보를 싣는다(개발서버 askAlert)
+    setAiTag(null);
     const reset = condReset();
     if (hasInputCond(sRef.current.cond)) s.toast("특보 기준으로 묻기 위해 재난상황 조건을 기본으로 되돌렸습니다.");
     s.setCond(reset);
@@ -517,9 +633,12 @@ function Explore() {
   };
   /** 질문 모음 「추천 질문」 하나 — T3Q-03 이 기준지역에 맞춰 준 글 그대로. 우리 기록 출처는 SUGGEST(「추천 질문」), T3Q 에는 개발서버 askLibrary(defdc8a)처럼 QUICK 으로 보낸다(jobs.ts T3Q_SOURCE). 재난상황 조건은 싣지 않는다(한눈 요약 질의와 같음) */
   const askSuggest = (text: string) => ask({ question: text, source: "SUGGEST", warnings: null }, undefined, false, true).catch(toastErr);
-  /** 브리핑 항목 하나 질의 (시작 화면 타일 · 질의 줄 메뉴 · AI 모드 타일) — q 는 질의문 원형. 개발서버처럼 질의문 그대로(출처 BRIEFING). aim = AI 모드 창에서 보냄(특보를 싣는다) */
-  const askBrief = (q: string, aim = false) =>
-    ask({ question: q.replaceAll("{지역}", regionName), source: "BRIEFING", warnings: aim ? aimWarnings() : null, ...showPin(q, 0) }, undefined, true).catch(toastErr);
+  /**
+   * 브리핑 항목 하나 질의 (질의 줄 메뉴 · AI 모드 타일) — q 는 질의문 원형. 개발서버 askItem 처럼 질의문 그대로(출처 BRIEFING) 이 대화에 잇는다(통합 대기열 — 새 대화를 열지 않는다).
+   * warnings = AI 모드 창에서 보낸 것이면 그때의 참조 특보(runFromAiMode)
+   */
+  const askBrief = (q: string, warnings: ReturnType<typeof aimRefPayload> = null) =>
+    ask({ question: q.replaceAll("{지역}", regionName), source: "BRIEFING", warnings, ...showPin(q, 0) }).catch(toastErr);
   /**
    * 브리핑 항목 글이 질문 모음 「시연」 질문과 같으면 그 항목의 고정 답을 쓴다 — 받아 둔 답을 몇 초 뒤 차례로 보인다(사용자 지시 2026-11-02).
    * 「한눈 요약 질의」·영천·인제 브리핑 자리도 찾는다(개발서버 useBriefing storedAnswer). 질문 글과 지역(기준지역 코드)이 모두 같을 때만 — 인제·영천 브리핑에 부산 답이 놓이지 않게(개발서버 6d3c72d pickBriefingPin).
@@ -538,7 +657,7 @@ function Explore() {
   // 받아 둔 답은 시연 모드(대상 계정)일 때만 — 평소에는 개발서버 askDay 처럼 질문 글만 실시간으로(사용자 결정 2026-11-24). 자동 시연은 따로 늘 받아 둔 답(useExploreAutoDemo)
   const askDemo = (d: DemoItem) => ask({ question: d.text, source: "QUICK", libraryId: d.id, quickQueryId: d.quickQueryId ?? null, pinId: d.id, pinDemo: true, revealMs: 3000 }, undefined, false, true).catch(toastErr);
   /** 「이어서 물어보기」 추천 후속질문 — 질문 글 그대로 이 대화에 이어 묻는다(개발서버 onFollowUp: FOLLOW_UP · 지금 조건 · FUN-UFR-301003) */
-  const askSuggested = (text: string) => ask({ question: text, source: "FOLLOW_UP" }).catch(toastErr);
+  const askSuggested = (text: string) => ask({ question: text, source: "FOLLOW_UP", warnings: tagWarnings() }).catch(toastErr);
   /** 자동 시연(개발서버 features/demoMode — R54) — 받아 둔 답을 대본대로 놓고 음성으로 안내. 시연 배치 = 질의 목록 접고 대화 55% */
   const autoDemo = useExploreAutoDemo({
     newConv,
@@ -549,15 +668,15 @@ function Explore() {
   });
 
   /**
-   * 브리핑 세트 — 항목마다 자리 턴을 먼저 만들고(실패해도 자리 유지) 동시에 보낸다(R2). aim = AI 모드 창에서 시작(발효 특보를 싣는다 — 개발서버 startBriefing(aiModeWarnings())).
-   * 단추 onClick 에 그대로 물리지 않는다 — 클릭 이벤트가 aim 자리로 들어간다(개발서버 8fe1980). 참·거짓만 받는다
+   * 브리핑 세트 — 항목마다 자리 턴을 먼저 만들고(실패해도 자리 유지) 동시에 보낸다(R2). 지금 대화의 턴으로 잇는다(개발서버 f25c681 — 브리핑 항목도 대화 ID·순번을 받는다,
+   * 서버 대기열이 넷을 넘는 것을 「대기 중입니다.」로 둔다). warnings = AI 모드 창에서 시작했으면 그때의 참조 특보(runFromAiMode — 개발서버 startBriefing(aiModeWarnings())).
+   * 단추 onClick 에 그대로 물리지 않는다 — 클릭 이벤트가 warnings 자리로 들어간다(개발서버 8fe1980)
    */
-  const startBriefing = async (aim?: boolean) => {
+  const startBriefing = async (warnings: ReturnType<typeof aimRefPayload> = null) => {
     const items = briefItems;
     if (!items.length) return s.toast("브리핑 항목이 없습니다. [브리핑 항목 설정]에서 사용할 항목을 고르세요.");
     const gid = uid("b");
     const now = new Date().toISOString();
-    const warnings = aim === true ? aimWarnings() : null;
     const plan = items.map((it, i) => {
       // 질문 글·briefing 칸(lib/library briefRequest — 질의문 그대로)
       const a: AskArgs = withRefs({ ...briefRequest(it, i, items.length, regionName), source: "BRIEFING", warnings, ...showPin(it.question, i) });
@@ -566,8 +685,14 @@ function Explore() {
       const t: Turn = { id: uid("t"), jobId: "", pending: true, q: a.question, source: "BRIEFING", libraryId: a.libraryId ?? null, at: now, args: a, group };
       return { a, t };
     });
-    const c = appendTurns("현재 상황 브리핑", plan.map((p) => p.t), null);
-    await Promise.all(plan.map((p, i) => submitInto(c.id, p.t.id, p.a, i + 1).catch(() => null)));
+    // 이 대화를 시작한 시·도와 지금 기준지역의 시·도가 다르면 새 대화로(대화 하나는 시·도 하나 — 질문과 같다)
+    const open = convRef.current;
+    const moved = otherBase(open, sRef.current.cond.base);
+    if (moved) s.toast(`기준지역이 이 대화(${open?.baseName})와 달라 새 대화로 보냅니다.`);
+    const c = appendTurns("현재 상황 브리핑", plan.map((p) => p.t), moved ? null : open?.id ?? null);
+    // 대화 안 순번 — 앞 턴 다음부터
+    const from = c.turns.length - plan.length;
+    await Promise.all(plan.map((p, i) => submitInto(c.id, p.t.id, p.a, from + i + 1).catch(() => null)));
   };
 
   /** 실패한 턴 다시 보내기 — 접수 실패면 같은 내용으로, 답 실패·유실이면 서버가 같은 요청(문맥 포함)을 다시 보낸다 */
@@ -603,10 +728,16 @@ function Explore() {
   askRef.current = ask;
   const askWxRef = useRef(askWx);
   askWxRef.current = askWx;
+  const runAimRef = useRef(runFromAiMode);
+  runAimRef.current = runFromAiMode;
   useEffect(() => {
-    // sa:briefing 은 AI 모드 창만 보낸다 — 발효 특보를 싣는다
-    const onBrief = () => briefRef.current(true).catch(toastErr);
-    const onAsk = (e: Event) => { const d = (e as CustomEvent<{ q: string; aim?: boolean }>).detail; askBriefRef.current(d.q, d.aim === true); };
+    // sa:briefing 은 AI 모드 창만 보낸다 — 새 대화 여부·참조 특보는 runFromAiMode 가 가린다
+    const onBrief = () => runAimRef.current((w) => briefRef.current(w).catch(toastErr));
+    const onAsk = (e: Event) => {
+      const d = (e as CustomEvent<{ q: string; aim?: boolean }>).detail;
+      if (d.aim === true) runAimRef.current((w) => askBriefRef.current(d.q, w));
+      else askBriefRef.current(d.q);
+    };
     // 특보 상세 「이 특보로 질의」 — 다른 화면에서 맡기고 옮겨 왔으면 처음 그릴 때 받아 간다
     const onWx = () => { const r = takeWxAsk(); if (r) void askWxRef.current(r); };
     onWx();
@@ -627,8 +758,8 @@ function Explore() {
     handledQ.current = key;
     if (q) askRef.current({ question: q, source: "USER" }, undefined, true).catch(toastErr);
     // ?brief=1 · ?bq= 는 다른 화면에서 연 AI 모드 창이 보낸다(components/explore/AiModeModal) — 발효 특보를 싣는다
-    else if (brief) briefRef.current(true).catch(toastErr);
-    else if (bq) askBriefRef.current(bq, true);
+    else if (brief) runAimRef.current((w) => briefRef.current(w).catch(toastErr));
+    else if (bq) runAimRef.current((w) => askBriefRef.current(bq, w));
     router.replace("/explore");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sp, s.account, briefLoaded]);
@@ -636,24 +767,30 @@ function Explore() {
   // ── 지도: 지금 보는 답(턴 기준 표시 — 개발 서버 mapRefs)의 refs + 서버가 미리 받은 도형(geo) ──
   // 새 턴이 붙으면 고른 답을 놓고 마지막 답을 따라간다
   const nTurns = conv?.turns.length ?? 0;
-  useEffect(() => setMapJob(null), [conv?.id, nTurns]);
+  /** 질문 현황 「(브리핑 이름) 전체 보기」로 고른 브리핑 묶음 — 지도가 그 묶음 전체를 그린다 */
+  const [briefPick, setBriefPick] = useState<string | null>(null);
+  useEffect(() => {
+    setMapJob(null);
+    setBriefPick(null);
+  }, [conv?.id, nTurns]);
   const answered = useCallback((jobId: string) => !!s.full[jobId]?.raw, [s.full]);
   /**
-   * 지도가 그릴 답 — 고른 답(답 글·대상·카드에서 짚은 것)이 있으면 그 답만, 없으면 마지막 묶음이 브리핑이면 그 브리핑 항목 전부,
-   * 아니면 마지막으로 답이 온 턴. 대화는 마지막 턴만 — 앞 턴 대상까지 찍히면 지도가 「여태 물은 것 전부」가 된다
+   * 지도가 그릴 답 — 고른 답(답 글·대상·카드에서 짚은 것)이 있으면 그 답만, 「전체 보기」로 고른 브리핑 묶음이 있으면 그 항목 전부,
+   * 없으면 마지막 턴이 브리핑 항목이면 그 브리핑 항목 전부, 아니면 마지막으로 답이 온 턴. 대화는 마지막 턴만 — 앞 턴 대상까지 찍히면 지도가 「여태 물은 것 전부」가 된다
    */
   const mapScope = useMemo(() => {
     const turns = (conv?.turns ?? []).filter((t) => t.jobId);
     if (mapJob && turns.some((t) => t.jobId === mapJob)) return { key: mapJob, jobs: [mapJob], summaryJob: mapJob };
     const last = turns[turns.length - 1];
-    const bg = !showConv && lastBrief ? lastBrief : last?.group;
+    const picked = briefPick ? conv?.turns.find((t) => t.group?.id === briefPick)?.group : undefined;
+    const bg = picked ?? last?.group;
     if (bg) {
       const jobs = turns.filter((t) => t.group?.id === bg.id).map((t) => t.jobId);
       return { key: `b:${bg.id}`, jobs, summaryJob: null as string | null };
     }
     for (let i = turns.length - 1; i >= 0; i--) if (answered(turns[i].jobId)) return { key: turns[i].jobId, jobs: [turns[i].jobId], summaryJob: turns[i].jobId };
     return { key: "", jobs: [] as string[], summaryJob: null as string | null };
-  }, [conv, mapJob, answered, showConv, lastBrief]);
+  }, [conv, mapJob, answered, briefPick]);
   const mapData = useMemo(() => {
     const out: MapFeature[] = [];
     const seen = new Set<string>();
@@ -778,9 +915,7 @@ function Explore() {
    */
   const pickFromQueue = (e: AskEntry) => {
     if (e.jobId) setMapJob(e.jobId);
-    // 대화 질문이면 대화로, 브리핑 항목이면 브리핑으로(개발서버 SearchPage 가운데 칸 전환)
-    setConvSel(e.groupId ? null : e.id);
-    // 브리핑 항목이면 그 항목을 크게 보기로(개발서버 BriefingAnswer) — 브리핑 화면이 서고 나서
+    // 브리핑 항목이면 그 항목을 크게 보기로(개발서버 BriefingAnswer) — 브리핑 묶음은 대화창 안 제자리에 있다
     if (e.groupId) setTimeout(() => showBriefItem(e.id), 30);
     setTimeout(
       () =>
@@ -798,8 +933,8 @@ function Explore() {
   const convBreaks = conv ? breaks[conv.id] ?? [] : [];
   const breaksAfter = (t: Turn) => convBreaks.filter((b) => b.afterTurnId === t.id);
   const breakLine = (b: RegionBreak, i: number) => (
-    <div key={`rb-${b.at}-${i}`} className="answer-region-break" role="note" aria-label="기준지역 변경">
-      <span>{regionBreakText(b.from, b.to, new Date(b.at))}</span>
+    <div key={`rb-${b.at}-${i}`} className="answer-region-break" role="note" aria-label={b.label ?? "기준지역 변경"}>
+      <span>{b.text ?? regionBreakText(b.from, b.to, new Date(b.at))}</span>
     </div>
   );
 
@@ -829,13 +964,89 @@ function Explore() {
         // 브리핑 전체로 — 고른 답을 놓는다(지도도 브리핑 묶음 전체로 · 개발서버 asks.clear)
         onShow: () => {
           setMapJob(null);
-          setConvSel(null);
+          setBriefPick(lastBrief.id);
           showBriefItem(null);
           setTimeout(() => document.getElementById(`brief-${lastBrief.id}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
         },
         shown: mapScope.key === `b:${lastBrief.id}`,
       }
     : null;
+
+  /*
+    새 답변 알림(개발서버 AnswerPanel useNewAnswers — FUN-UFR-303007)이 볼 일반 질문 턴. 답을 기다리는 동안(대기·답을 받아 원응답을 읽는 중 포함)은 running,
+    답 글이 있는 답만 hasAnswer — 실패·중단은 알리지 않는다
+  */
+  const arrivals = useMemo<ArrivalTurn<string>[]>(
+    () =>
+      convTurns.map((t) => {
+        const j = t.jobId ? s.jobs[t.jobId] : undefined;
+        const raw = t.jobId ? s.full[t.jobId]?.raw : undefined;
+        const done = j?.state === "DONE";
+        const live = !!j && (jobRunning(j) || jobWaiting(j));
+        return { no: t.id, running: !t.error && (!!t.pending || live || (done && !raw)), hasAnswer: done && !!raw && replyHasAnswer(raw) };
+      }),
+    [convTurns, s.jobs, s.full],
+  );
+
+  /** 질문 띠 안의 「답변 생성 중 · 경과」(개발서버 RunningLine — FUN-UFR-303005). 대기·중단·끝난 턴은 없다 */
+  const runningSince = (t: Turn): string | null => {
+    if (t.error) return null;
+    if (!t.jobId) return t.pending ? t.at : null;
+    const j = s.jobs[t.jobId];
+    return j && jobRunning(j) ? jobStartedAt(j) : null;
+  };
+  /** 일반 질문 한 턴 */
+  const turnSection = (c: Conversation, t: Turn) => {
+    const since = runningSince(t);
+    return (
+      <section
+        className={`turn${convTurns.length > 1 && t.jobId && t.jobId === mapScope.key ? " answer-turn--on-map" : ""}`}
+        data-turn-id={t.id}
+        id={t.jobId ? `job-${t.jobId}` : undefined}
+        // 버블링으로 받는다 — 답 속 이름을 눌러도 이 턴이 지도의 기준이 된다(개발서버 onSelectTurn)
+        onClick={() => t.jobId && setMapJob(t.jobId)}
+      >
+        {/*
+          보낸 질문 말풍선 — 굴러도 제 턴이 끝날 때까지 맨 위에 붙어 있는다(개발서버 answer-ask-row).
+          답변 생성 중 줄은 질문 띠 안, 답 글 위에 둔다(화면설계서 v1.6 「답변 작성 중」 ② · FUN-UFR-303005) — 글이 길어져도 상태 줄과 [중단]이 함께 보인다
+        */}
+        <div className={since ? "answer-ask-row answer-ask-row--running" : "answer-ask-row"}>
+          <p className="qbubble">{t.q}</p>
+          {since && <RunningLine since={since} onCancel={() => cancelTurn(t)} />}
+        </div>
+        <TurnBody t={t} onRetry={() => retryTurn(c.id, t)} />
+      </section>
+    );
+  };
+  /** 브리핑 세트 한 덩어리 — embedded = 일반 질문과 함께 대화창 안에(개발서버 BriefingPanel embedded · answer-turn--briefing) */
+  const briefSection = (c: Conversation, turns: Turn[], g: NonNullable<Turn["group"]>, embedded: boolean) => (
+    <section className={embedded ? "brief-block answer-turn--briefing briefing-embedded" : "brief-block"} id={`brief-${g.id}`}>
+      <div className="qbubble">
+        <ol>{turns.map((t) => <li key={t.id}>{t.q}</li>)}</ol>
+      </div>
+      {/* 기준지역 — 보낼 때 남긴 이름(group.region)이 없는 예전 브리핑은 이 대화의 기준지역(지금 고른 지역이 아니라) */}
+      <BriefBoard
+        turns={turns}
+        regionName={c.baseName ?? (c.region === "national" ? "전국" : (REGIONS[c.region]?.name ?? regionName))}
+        renderBody={(t, large) => <TurnBody t={t} compact={!large} inBrief onRetry={() => retryTurn(c.id, t)} />}
+        onRetry={(t) => retryTurn(c.id, t)}
+        onNew={() => requestLeave("new", newConv)}
+        disasterType={c.disasterType}
+        embedded={embedded}
+      />
+    </section>
+  );
+  /** 대화의 한 덩어리(일반 질문 하나 · 브리핑 세트 하나)와 그 뒤 구분선 */
+  const renderBlock = (b: { group?: Turn["group"]; turns: Turn[] }, embedded: boolean) => {
+    const c = conv;
+    if (!c) return null;
+    return (
+      <Fragment key={b.group ? `g:${b.group.id}` : b.turns[0].id}>
+        {b.group ? briefSection(c, b.turns, b.group, embedded) : turnSection(c, b.turns[0])}
+        {b.turns.flatMap(breaksAfter).map(breakLine)}
+      </Fragment>
+    );
+  };
 
   return (
     <ExploreContext.Provider value={x}>
@@ -848,54 +1059,23 @@ function Explore() {
           {!panelOpen && (
             <button className="btn panel-open" onClick={() => setPanelOpen(true)}><IcChevL size={14} /> 패널 펼치기</button>
           )}
-          {conv && !showConv ? (
-            /* 브리핑 화면(개발서버 BriefingPanel) — 안쪽 모양은 BriefBoard 가 맡는다. 머리줄까지 함께 구른다 */
+          {conv && alone ? (
+            /* 브리핑 결과만 있는 대화(개발서버 briefingAlone → BriefingPanel) — 안쪽 모양은 BriefBoard 가 맡는다. 머리줄까지 함께 구른다 */
             <div className="thread thread--brief">
               {convHead}
-              {blocks.filter((b) => b.group).slice(-1).map((b) => (
-                <section key={b.group!.id} className="brief-block" id={`brief-${b.group!.id}`}>
-                  <div className="qbubble">
-                    <ol>{b.turns.map((t) => <li key={t.id}>{t.q}</li>)}</ol>
-                  </div>
-                  {/* 기준지역 — 보낼 때 남긴 이름(group.region)이 없는 예전 브리핑은 이 대화의 기준지역(지금 고른 지역이 아니라) */}
-                  <BriefBoard
-                    turns={b.turns}
-                    regionName={conv.baseName ?? (conv.region === "national" ? "전국" : (REGIONS[conv.region]?.name ?? regionName))}
-                    renderBody={(t, large) => <TurnBody t={t} compact={!large} inBrief onRetry={() => retryTurn(conv.id, t)} />}
-                    onRetry={(t) => retryTurn(conv.id, t)}
-                    onNew={() => requestLeave("new", newConv)}
-                    disasterType={conv.disasterType}
-                  />
-                </section>
-              ))}
+              {aiLink && <AiLinkNote link={aiLink} />}
+              {convBreaks.filter((b) => b.afterTurnId === null).map(breakLine)}
+              {blocks.map((b) => renderBlock(b, false))}
             </div>
-          ) : conv && convTurns.length > 0 ? (
-            /* 대화(개발서버 AnswerPanel) — 머리줄은 붙박이, 턴 목록만 구른다 */
+          ) : conv && conv.turns.length > 0 ? (
+            /* 대화(개발서버 AnswerPanel) — 머리줄은 붙박이, 턴 목록만 구른다. 브리핑 세트는 보낸 차례 자리에 한 덩어리로(lib/mixedView) */
             <div className="thread thread--conv">
               {convHead}
-              <div className="thread-turns">
+              {aiLink && <AiLinkNote link={aiLink} />}
+              <TurnList arrivals={arrivals}>
                 {convBreaks.filter((b) => b.afterTurnId === null).map(breakLine)}
-                {conv.turns.map((t) => (
-                  <Fragment key={t.id}>
-                    {!t.group && (
-                      <section
-                        className={`turn${convTurns.length > 1 && t.jobId && t.jobId === mapScope.key ? " answer-turn--on-map" : ""}`}
-                        data-turn-id={t.id}
-                        id={t.jobId ? `job-${t.jobId}` : undefined}
-                        // 버블링으로 받는다 — 답 속 이름을 눌러도 이 턴이 지도의 기준이 된다(개발서버 onSelectTurn)
-                        onClick={() => t.jobId && setMapJob(t.jobId)}
-                      >
-                        {/* 보낸 질문 말풍선 — 굴러도 제 턴이 끝날 때까지 맨 위에 붙어 있는다(개발서버 answer-ask-row) */}
-                        <div className="answer-ask-row">
-                          <p className="qbubble">{t.q}</p>
-                        </div>
-                        <TurnBody t={t} onRetry={() => retryTurn(conv.id, t)} />
-                      </section>
-                    )}
-                    {breaksAfter(t).map(breakLine)}
-                  </Fragment>
-                ))}
-              </div>
+                {blocks.map((b) => renderBlock(b, true))}
+              </TurnList>
             </div>
           ) : (
             <StartScreen
@@ -912,8 +1092,8 @@ function Explore() {
             objectRefs={picked.map((x) => ({ id: x.eid, name: x.ref.display_name ?? x.ref.ref }))}
             onDropRef={(eid) => setPicked((list) => list.filter((x) => x.eid !== eid))}
             expired={isExpired(conv)}
-            locked={lock.locked}
-            briefDisabled={lock.running || lock.briefingRunning}
+            aiTag={aiTag}
+            onDropAiTag={dropAiTag}
           />
         </main>
         {panelOpen && (
@@ -961,7 +1141,7 @@ function Explore() {
         {libOpen && (
           <LibraryDrawer
             regionName={regionName}
-            busy={lock.locked}
+            busy={false}
             onClose={() => setLibOpen(false)}
             onAskDemo={(d) => { setLibOpen(false); askDemo(d); }}
             onAskSuggest={(t) => { setLibOpen(false); askSuggest(t); }}
@@ -993,12 +1173,57 @@ function TurnBody({ t, compact, inBrief, onRetry }: { t: Turn; compact?: boolean
   const s = useSession();
   // 접수 실패 — 답 실패와 같은 알럿 한 덩이(개발서버 answer-error). 브리핑 항목은 머리의 [다시 시도]로
   if (t.error) return <AnswerError text={t.error} onRetry={inBrief ? undefined : onRetry} />;
-  // 보내는 중 — 개발서버는 보내는 즉시 「답변을 만들고 있습니다…」(브리핑 항목은 「확인하고 있습니다…」)로 센다. 작업 번호를 받기 전이라 취소 단추는 없다
-  if (t.pending || !t.jobId) return <AnswerWait text={inBrief ? "확인하고 있습니다…" : "답변을 만들고 있습니다…"} since={t.at} brief={inBrief} />;
+  // 보내는 중 — 개발서버는 보내는 즉시 「답변 생성 중 · 경과」로 센다. 대화 질문은 그 줄을 질문 띠 안에 그리므로(RunningLine) 여기는 비운다
+  if (t.pending || !t.jobId) return inBrief ? <AnswerWait text={GeneratingText} since={t.at} brief /> : null;
   const job = s.jobs[t.jobId];
   const full = s.full[t.jobId];
   if (!job) return <AnswerWait text="불러오는 중…" brief={inBrief} />;
-  return <AnswerCard job={job} full={full} compact={compact} noActions={inBrief} brief={inBrief} />;
+  // 대화 질문의 답변 생성 중 줄은 질문 띠 안에 따로 그린다(inStrip — 여기서는 자라는 글만)
+  return <AnswerCard job={job} full={full} compact={compact} noActions={inBrief} brief={inBrief} inStrip={!inBrief} />;
+}
+
+/**
+ * 대화의 턴 목록과 「새 답변 n개」(개발서버 AnswerPanel answer-turns · new-answer-dock — 871ea5e, FUN-UFR-303007 · 화면설계서 SCR-UNE-203001 「새 답변 알림」).
+ * 턴 목록과 함께 붙고 떨어지게 따로 둔다(목록이 구르는 칸을 재는 훅이 목록과 함께 산다)
+ */
+function TurnList({ arrivals, children }: { arrivals: ArrivalTurn<string>[]; children: React.ReactNode }) {
+  const listRef = useRef<HTMLDivElement>(null);
+  const newAnswers = useNewAnswers(arrivals, listRef);
+  return (
+    <>
+      <div className="thread-turns" ref={listRef}>
+        {children}
+      </div>
+      {/* 목록 아래 가장자리에 붙는다. 낭독기에는 도착만 알리고 초점은 옮기지 않는다 — 알림 영역(polite)은 늘 두고 안을 채운다 */}
+      <div className="new-answer-dock" aria-live="polite">
+        {newAnswers.count > 0 && (
+          <button type="button" className="new-answer-btn" onClick={newAnswers.goNext}>
+            <NewAnswerArrow dir={newAnswers.direction} />
+            {newAnswerLabel(newAnswers.count)}
+          </button>
+        )}
+      </div>
+    </>
+  );
+}
+
+/** 새 답변 버튼의 화살표 — 기본은 아래, 새 답변이 화면 위쪽에 있으면 위 */
+function NewAnswerArrow({ dir }: { dir: "up" | "down" }) {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+      <path d={dir === "up" ? "M8 13V3M3.5 7.5 8 3l4.5 4.5" : "M8 3v10M3.5 8.5 8 13l4.5-4.5"} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/** 대화에 붙는 AI 모드 연계 표시와 정보 기준시각(개발서버 AiLinkNote — FUN-UFR-206002 · 화면설계서 SCR-UNE-203001·202003) */
+function AiLinkNote({ link }: { link: AiLink }) {
+  return (
+    <p className="ai-link-note">
+      <span className="ai-link-tag">AI 모드 연계</span>
+      <span>정보 기준시각 {aiInfoTime(link.checkedAt)}</span>
+    </p>
+  );
 }
 
 /** 대화 제목 보기·수정 — 개발서버 AnswerPanel 제목 · [수정](연필) · TitleEditor(Enter 저장 · Esc 취소). 빈 제목은 「새 대화」, 비운 채 저장하면 그대로 둔다 */

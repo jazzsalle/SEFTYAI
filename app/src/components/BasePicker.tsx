@@ -17,6 +17,7 @@ import { usePathname } from "next/navigation";
 import { api } from "@/lib/api";
 import { useSession } from "@/lib/session";
 import { baseKey, baseName, type AreaPick, type BaseRegion } from "@/lib/baseRegion";
+import { jobLookups } from "@/lib/answerQueue";
 import { activityOf, openConvBus, planRegionChange, REGION_BREAK_EVENT, regionChangeDialog, regionNewConversationNotice, useOpenConv } from "@/lib/dialogue";
 import { Dialog } from "./account/Dialog";
 
@@ -80,7 +81,7 @@ export default function BasePicker() {
   const path = usePathname();
   // 지금(또는 마지막으로) 통합 탐색에서 본 대화의 진행 상황 — 중지 안내창 문구(FUN-UFR-306004)
   const openConv = useOpenConv();
-  const act = activityOf(openConv.turns, (id) => s.jobs[id]?.state);
+  const act = activityOf(openConv.turns, (id) => s.jobs[id]?.state, jobLookups(s.jobs));
 
   const sidoOpts = withCurrent(sido.items, base?.sido);
   const sggOpts = withCurrent(sgg.items, base?.sigungu);
@@ -101,7 +102,7 @@ export default function BasePicker() {
     const cur = openConvBus.get();
     const hadConversation = cur.turns.length > 0;
     openConvBus.markLeft(cur.convId);
-    for (const id of activityOf(cur.turns, (j) => s.jobs[j]?.state).jobIds) void s.cancel(id).catch(() => {});
+    for (const id of activityOf(cur.turns, (j) => s.jobs[j]?.state, jobLookups(s.jobs)).jobIds) void s.cancel(id).catch(() => {});
     openConvBus.reset();
     s.setBase(next);
     // 통합 탐색 화면의 「새 대화」와 같게 — 빈 대화(시작 화면)로. 다른 화면이면 옮기지 않는다(개발서버도 그 자리에서 대화만 비운다 — 통합 탐색은 열 때 빈 대화)
@@ -111,7 +112,7 @@ export default function BasePicker() {
   // 개발서버 requestRegionChange(planRegionChange) — 전국 변경 확인 · 같은 시·도 안 그대로 · 진행 중인 질문이 있으면 기준지역 변경 확인 · 그 밖에는 바로
   const request = (next: BaseRegion | null) => {
     if (baseKey(next) === baseKey(base)) return;
-    const now = activityOf(openConvBus.get().turns, (id) => s.jobs[id]?.state);
+    const now = activityOf(openConvBus.get().turns, (id) => s.jobs[id]?.state, jobLookups(s.jobs));
     const plan = planRegionChange(base, next, { aimOn: s.aimOn, running: now.running, waiting: now.waiting });
     if (plan === "apply-same") return applySame(next);
     if (plan === "apply-new") return applyOther(next);

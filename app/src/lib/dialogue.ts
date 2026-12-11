@@ -114,6 +114,13 @@ export interface RegionBreak {
   from: string;
   to: string;
   at: string;
+  /**
+   * 기준지역 변경이 아닌 구분선의 글 — AI 모드 참조대상 설정·변경·해제(개발서버 RegionBreak.text · markBreak — f8956b7, FUN-UFR-206001 · 305002).
+   * 있으면 from·to 대신 이 글을 그대로 보인다
+   */
+  text?: string;
+  /** 보조기기 이름(개발서버 label — 「참조대상 변경」 「참조대상 해제」). 없으면 「기준지역 변경」 */
+  label?: string;
 }
 
 /** 같은 시·도 안 기준지역 변경을 통합 탐색에 알리는 이벤트(머리줄 BasePicker → explore) */
@@ -132,14 +139,18 @@ interface TurnLike {
 }
 
 /**
- * 대화의 진행 상황 — 개발서버 SearchSessionProvider activity 기준(정의서 UFR-006-001-04 · FUN-UFR-306004).
- * 「개별 질문은 보내는 즉시 도므로 대기가 없고, 브리핑 항목 가운데 아직 차례가 오지 않은 것이 대기다.」
- *  · 개별 질문(묶음 없음) — 보내는 중·대기열(QUEUED)·보냄·답변 생성 중 모두 답변 생성 중
- *  · 브리핑 항목(묶음) — 아직 차례가 오지 않은 것(보내는 중·우리 대기열 QUEUED — 계정 동시 4건 한도 뒤)은 대기, 보냄·답변 생성 중은 답변 생성 중
- *    (개발서버는 브라우저가 넷씩 차례로 보내 나머지가 waiting — 우리는 한꺼번에 보내고 서버 대기열이 넷을 넘는 것을 QUEUED 로 둔다)
+ * 대화의 진행 상황 — 개발서버 SearchSessionProvider activity 기준(정의서 UFR-006-001-04 · FUN-UFR-306004, 통합 대기열 7405094 뒤).
+ * 「답변 생성 중(running && !waiting) + 브리핑 running」과 「대기 중(running && waiting) + 브리핑 waiting」을 센다.
+ *  · 개별 질문(묶음 없음) — 대기열에서 차례를 기다리는 것(서버가 「대기 중입니다.」로 둔 QUEUED — waitingOf)은 대기, 나머지(보내는 중·보냄·답변 생성 중)는 답변 생성 중
+ *  · 브리핑 항목(묶음) — 아직 차례가 오지 않은 것(보내는 중·대기열 QUEUED)은 대기, 보냄·답변 생성 중은 답변 생성 중
+ *  · [중단]을 받아들여 상류의 끝을 기다리는 작업(stoppedOf)은 이미 멈춘 것이라 세지 않는다
  * jobIds = 멈출 작업(작업 ID 를 받은 것). 아직 접수 응답을 기다리는 질문은 openConvBus.markLeft 로 받는 즉시 멈춘다
  */
-export function activityOf(turns: readonly TurnLike[], stateOf: (jobId: string) => string | undefined): { running: number; waiting: number; jobIds: string[] } {
+export function activityOf(
+  turns: readonly TurnLike[],
+  stateOf: (jobId: string) => string | undefined,
+  more: { waitingOf?: (jobId: string) => boolean; stoppedOf?: (jobId: string) => boolean } = {},
+): { running: number; waiting: number; jobIds: string[] } {
   let running = 0;
   let waiting = 0;
   const jobIds: string[] = [];
@@ -154,11 +165,10 @@ export function activityOf(turns: readonly TurnLike[], stateOf: (jobId: string) 
       continue;
     }
     const st = stateOf(t.jobId);
-    if (st === "QUEUED") {
-      if (brief) waiting++;
-      else running++;
-    } else if (st !== undefined && ACTIVE_RUNNING.includes(st)) running++;
-    else continue;
+    if (st === undefined || (st !== "QUEUED" && !ACTIVE_RUNNING.includes(st))) continue;
+    if (more.stoppedOf?.(t.jobId)) continue;
+    if (st === "QUEUED" && (brief || more.waitingOf?.(t.jobId))) waiting++;
+    else running++;
     jobIds.push(t.jobId);
   }
   return { running, waiting, jobIds };
