@@ -1,0 +1,163 @@
+/* 상세 패널 공통 모양 — 개발서버 styles/renewal/detail.css · plan.css(05e69d7 · 13d10a0 · ab3ec91)의 dp-* · plp-* · rvp-* 를 우리 토큰으로.
+   계획지식 상세(PlanDetail, SCR-UNE-206002) · 하천 상세(RiverDetail, 606001~606008) · 사건 상세의 중대본보고서(EventDetail)가 함께 쓴다.
+   개발서버 KRDS 부품(아코디언 · 배지 · 단추 · 빈 상태 · 안내 상자)은 우리 CSS 로 다시 그렸다 — 아코디언은 <details>(처음엔 모두 접힘).
+   치수는 개발서버 KRDS 토큰 값을 px 로, 글자는 우리 토큰(--fs-*). 빨강 없음 — 「비공개」만 주의 색(--c-warn). */
+
+/* 패널 몸통 — 머리는 고정, 본문만 스크롤(Figma 「고정 헤더」 · 「본문 스크롤 영역」) */
+.dp-pane { min-width: 0; color: var(--c-text); font-size: var(--fs-xs); background: #fff; min-height: 100%; }
+
+/* 머리 — 위아래 24 · 좌우 32 · 아래 구분선. 제목 · 한 줄(회색) · 오른쪽 단추 */
+.dp-head {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 24px 32px;
+  border-bottom: 1px solid var(--c-line);
+  background: #fff;
+}
+.dp-head-t { flex: 1 1 auto; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.dp-title { margin: 0; font-size: var(--fs-hs); font-weight: 700; line-height: 1.5; color: #131416; word-break: keep-all; overflow-wrap: break-word; }
+.dp-sub { margin: 0; font-size: var(--fs-xs); line-height: 1.5; color: var(--c-mute); word-break: keep-all; overflow-wrap: break-word; }
+.dp-head-actions { flex: none; display: flex; gap: 8px; }
+/* 머리 단추 — [지도에서 보기](객체 상세의 entity-btn--map 과 같은 모양) */
+.dp-btn {
+  display: inline-flex; align-items: center; gap: 5px; height: 36px; padding: 0 14px; font-family: inherit;
+  font-size: var(--fs-xs); font-weight: 600; color: #0b50d0; white-space: nowrap;
+  background: #ecf2fe; border: 1px solid #256ef4; border-radius: var(--r-m); cursor: pointer;
+}
+.dp-btn:hover { background: #d8e5fd; }
+@container dp (max-width: 480px) { .dp-head { flex-wrap: wrap; padding: 20px 16px; } }
+.dp-pane { container: dp / inline-size; }
+
+/* 본문 — 둘레 32 · 묶음 사이 24 */
+.dp-body { display: grid; gap: 24px; padding: 32px; }
+@container dp (max-width: 480px) { .dp-body { padding: 20px 16px; } }
+
+/* 회색 안내 한 줄(불러오는 중 · 미제공) */
+.dp-note, .plp-note { margin: 0; font-size: var(--fs-2xs); color: var(--c-mute); }
+
+/* 아코디언 — 상자 · 옆 테두리 없음, 항목마다 위 구분선, 제목 굵게, 오른쪽 화살표. 닫힘 = 연한 구분선 · 펼침 = 진한 구분선 */
+.dp-acc { display: grid; gap: 8px; }
+.dp-acc-item { padding: 4px 0; border-top: 1px solid var(--c-line); }
+.dp-acc-item[open] { padding-bottom: 20px; border-top-color: var(--c-sub); }
+.dp-acc-item > summary {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: 12px 32px 12px 0;
+  font-size: var(--fs-s);
+  font-weight: 700;
+  line-height: 1.5;
+  color: #131416;
+  cursor: pointer;
+  list-style: none;
+}
+.dp-acc-item > summary::-webkit-details-marker { display: none; }
+.dp-acc-item > summary::after { content: '▾'; position: absolute; right: 4px; font-size: var(--fs-xs); color: var(--c-mute); }
+.dp-acc-item[open] > summary { color: var(--c-primary-dk); }
+.dp-acc-item[open] > summary::after { content: '▴'; color: var(--c-primary-dk); }
+.dp-acc-body { padding: 8px 0 0; font-size: var(--fs-xs); }
+
+/* 항목·값 줄 — 줄마다 아래 구분선 · 위아래 14 · 좌우 8 · 항목명 폭 160 */
+.dp-kv { display: grid; grid-template-columns: 160px minmax(0, 1fr); margin: 0; }
+@container dp (max-width: 480px) { .dp-kv { grid-template-columns: 104px minmax(0, 1fr); } }
+.dp-kv > dt,
+.dp-kv > dd { margin: 0; padding: 14px 0; border-bottom: 1px solid var(--c-line); font-size: var(--fs-xs); line-height: 1.5; }
+.dp-kv > dt { padding-left: 8px; padding-right: 24px; color: var(--c-mute); font-weight: 400; }
+.dp-kv > dd { padding-right: 8px; min-width: 0; overflow-wrap: anywhere; white-space: pre-line; color: var(--c-text); }
+
+/* 묶음 소제목 — 중대본보고서 · 근거(사건 상세 「보고서·근거」) */
+.dp-h { margin: 0; font-size: var(--fs-xs); font-weight: 700; line-height: 1.5; color: #131416; }
+.dp-h--lg { font-size: var(--fs-s); }
+
+/* 묶음 쌓기 — 소제목 · 줄 · 표 사이 12 */
+.dp-stack { display: grid; gap: 12px; min-width: 0; }
+
+/* 줄 목록 — 관련 객체 한 건마다 아래 구분선 */
+.dp-list { list-style: none; margin: 0; padding: 0; }
+.dp-list > li { padding: 14px 8px; border-bottom: 1px solid var(--c-line); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.dp-related { display: flex; align-items: center; gap: 10px; }
+.dp-related-name { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; overflow-wrap: anywhere; text-align: left; }
+.dp-related-map { margin-left: auto; flex: none; }
+
+/* 배지 — 연한 채움(관련 객체 유형 · 위험구간 · 공개등급). 「비공개」만 주의 색 */
+.dp-badge {
+  display: inline-flex; align-items: center; flex: none; padding: 2px 8px; border-radius: var(--r-s);
+  font-size: var(--fs-2xs); font-weight: 600; line-height: 1.5; color: var(--c-sub); background: #f4f5f6; white-space: nowrap;
+}
+.dp-badge--sec { color: var(--c-primary-dk); background: var(--c-primary-sub); }
+.dp-badge--warn { color: var(--c-warn-dk); background: var(--c-warn-sub); }
+
+/* 글자 단추(근거 원문 보기 · {N}건 더보기 ▾ · 지도에서 보기) */
+.dp-tbtn {
+  display: inline-flex; align-items: center; gap: 4px; height: auto; min-height: 0; padding: 0 2px; border: 0; background: none;
+  font-family: inherit; font-size: var(--fs-xs); font-weight: 600; color: var(--c-primary-dk); cursor: pointer;
+}
+.dp-tbtn:hover { text-decoration: underline; }
+/* 이름 링크(계획명 · 상위 하천 · 관련 객체 이름 · 다른 판) — 밑줄 글자 */
+.dp-link {
+  display: inline; padding: 0; border: 0; background: none; font: inherit; font-weight: 500; text-align: left;
+  color: var(--c-primary-dk); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; overflow-wrap: anywhere;
+}
+/* 줄 아래 단추 자리 — 위 16 */
+.dp-after { display: flex; flex-wrap: wrap; gap: 10px; padding-top: 16px; }
+
+/* 글 묶음(중대본보고서) — 회색 바탕 없이 아래 구분선 · 좌우 8 */
+.dp-text { display: grid; gap: 8px; margin: 0; padding: 4px 8px 16px; border-bottom: 1px solid var(--c-line); font-size: var(--fs-xs); line-height: 1.5; color: var(--c-text); }
+.dp-text p { margin: 0; white-space: pre-line; }
+.dp-text-label { font-weight: 700; color: var(--c-mute); }
+.dp-text-strong { font-weight: 700; }
+.dp-text-meta { display: flex; flex-wrap: wrap; gap: 8px 24px; font-size: var(--fs-2xs); color: var(--c-mute); }
+.dp-text-small-bold { font-size: var(--fs-2xs); font-weight: 700; }
+
+/* 핵심 요약 칸 — 흰 바탕 · 연한 테두리 · 모서리 12 · 칸 사이 세로 구분선 · 대표 값 굵은 파랑 */
+.dp-cells { display: flex; flex-wrap: wrap; margin: 0; border: 1px solid var(--c-line); border-radius: var(--r-xl); background: #fff; overflow: hidden; }
+.dp-cell {
+  flex: 1 1 150px; min-width: 150px; display: grid; align-content: start; gap: 4px; padding: 20px;
+  box-shadow: -1px 0 0 var(--c-line), 0 -1px 0 var(--c-line);
+}
+.dp-cell dt { margin-bottom: 4px; font-size: var(--fs-xs); line-height: 1.5; color: var(--c-mute); }
+.dp-cell dd { margin: 0; font-size: var(--fs-s); font-weight: 700; line-height: 1.5; color: var(--c-primary-dk); word-break: keep-all; overflow-wrap: break-word; }
+
+/* 계획요약 상자 — 회색 바탕 + 왼쪽 4px 파란 선 · 둘레 24 */
+.dp-summary { display: grid; gap: 8px; margin: 0; padding: 24px; border-left: 4px solid var(--c-primary); background: #f4f5f6; font-size: var(--fs-xs); line-height: 1.5; color: var(--c-text); }
+.dp-summary > b { font-weight: 700; }
+.dp-summary > p { margin: 0; white-space: pre-line; }
+
+/* 안내 상자(KRDS Infobox primary 자리) — 공통 글 · 용역 전체 기준 안내 */
+.dp-info { margin: 0 0 12px; padding: 10px 12px; border-radius: var(--r-l); font-size: var(--fs-2xs); line-height: 1.5; color: var(--c-primary-dk); background: var(--c-primary-sub); }
+
+/* 빈 상태(KRDS EmptyState 자리) — 하천을 찾지 못함 · 못 불러옴 */
+.dp-empty { display: grid; place-items: center; min-height: 360px; padding: 32px; text-align: center; }
+.dp-empty p { margin: 0; font-size: var(--fs-s); font-weight: 700; color: var(--c-sub); }
+
+/* ── 계획지식 상세(plp-*) ── */
+.plp-versions { display: flex; flex-wrap: wrap; gap: 8px; }
+.plp-group { margin-top: 20px; }
+.plp-group-h { margin: 0; font-size: var(--fs-xs); font-weight: 700; color: #131416; }
+.plp-evidence { list-style: none; margin: 0; padding: 0; }
+.plp-evidence-row { display: grid; gap: 8px; justify-items: start; }
+.plp-evidence-row + .plp-evidence-row { margin-top: 10px; }
+.plp-evidence-row .dp-kv { width: 100%; }
+
+/* ── 하천 상세(rvp-*) — 확률강우량 · 측점별 제원 표는 칸이 많아 옆으로 밀어서 본다 ── */
+.rvp-table-wrap { overflow-x: auto; max-width: 100%; }
+.rvp-table-wrap.rvp-tall { max-height: 420px; overflow-y: auto; }
+.rvp-table { border-collapse: collapse; font-size: var(--fs-2xs); white-space: nowrap; }
+.rvp-table th,
+.rvp-table td { padding: 4px 8px; border-bottom: 1px solid var(--c-line); text-align: right; font-variant-numeric: tabular-nums; }
+.rvp-table th { font-weight: 700; color: #131416; }
+.rvp-table thead th { position: sticky; top: 0; background: #f4f5f6; }
+.rvp-table th:first-child,
+.rvp-table td:first-child { text-align: left; }
+.rvp-src { margin: 12px 0 0; padding-top: 8px; border-top: 1px solid var(--c-line); font-size: var(--fs-2xs); color: var(--c-mute); }
+.rvp-lines { display: grid; gap: 8px; }
+.rvp-lines > p { margin: 0; white-space: pre-line; }
+.rvp-kv dd { white-space: pre-line; }
+.rvp-rel { font-size: var(--fs-2xs); color: var(--c-mute); }
+.rvp-site + .rvp-site { margin-top: 10px; }
+.rvp-site .plp-group-h { margin-bottom: 8px; }
+.rvp-risk + .rvp-risk { margin-top: 10px; }

@@ -18,6 +18,8 @@ import { baseKey, baseName, basePilot, baseTarget, type BaseRegion } from "@/lib
 import { detailIdOf, entityKey, objectIdOf, type RefLike } from "@/lib/mapRef";
 import { capDetailTabs, isClosable } from "@/lib/panelTabs";
 import { isFloodTrace } from "@/lib/floodTrace";
+import { isPlanRef, planIdOf } from "@/lib/plan";
+import { riverIdOf, riverRef } from "@/lib/river";
 import { WX_ASK_EVENT, takeWxAsk, wxAskQuestion, type WxAskRequest } from "@/lib/wxAsk";
 import { receivedAt, type JobSummary, type T3qRef } from "@/lib/jobTypes";
 import type { AskEntry } from "@/lib/queueList";
@@ -691,6 +693,15 @@ function Explore() {
     return { features: out, missing, missingItems, status: failed ? ("failed" as const) : loading ? ("loading" as const) : null };
   }, [mapScope, s.full, s.jobs]);
   const features = mapData.features;
+  /*
+   * 하천 상세의 [지도에서 보기]로 지도에 얹은 하천(개발서버 SidePanel extra · FUN-UFR-606001). 답이 가리킨 객체가 아니어도
+   * (계획의 대상 하천 · 지류 · 상위 하천) 지도가 그 하천을 그려야 짚을 수 있다. 지도가 다른 답으로 바뀌면(mapScope) 걷는다.
+   */
+  const [extraRiver, setExtraRiver] = useState<{ scope: string; feature: MapFeature } | null>(null);
+  const mapFeatures = useMemo(() => {
+    const f = extraRiver && extraRiver.scope === mapScope.key ? extraRiver.feature : null;
+    return f && !features.some((x) => x.eid === f.eid) ? [...features, f] : features;
+  }, [features, extraRiver, mapScope.key]);
   /** 「한눈 요약」이 그릴 답 — 지도와 같은 턴(브리핑 묶음 전체를 볼 때는 없음). 개발 서버 summaryOf */
   const summary = useMemo(() => {
     const id = mapScope.summaryJob;
@@ -727,15 +738,44 @@ function Explore() {
     openDetail: (api, id, label, ctx) => openTab({ key: `d:${api}:${id}`, kind: "detail", title: label, detail: { api, id, label, ctx } }),
     showOnMap: (jobId, ref) => showOnMap(jobId, ref),
     openEntity: (jobId, r) => {
+      const label = r.display_name ?? r.ref;
+      // 계획지식은 지도 도형이 없다 — 지도 대신 계획지식 상세 탭(SCR-UNE-206002)을 바로 보인다(개발서버 usePanel.openEntity · 05e69d7)
+      const planId = isPlanRef(r) ? planIdOf(r) : null;
+      if (planId) return openTab({ key: `d:T3Q-17:${planId}`, kind: "detail", title: label, detail: { api: "T3Q-17", id: planId, label, entityType: "PLAN" } });
+      // 하천도 하천 상세 탭을 바로 보인다(FUN-UFR-304001 · 606001) — 지도는 탭의 [지도에서 보기]로 간다.
+      // 지도에 있는 하천이면 고른 표시는 맞춰 두어 지도 탭으로 넘어가면 그 하천이 짚여 있게 한다(지도는 숨어 있어 맞추지는 않는다)
+      const riverId = riverIdOf(r);
+      if (riverId) {
+        const mapKey = `${jobId}:${r.ref}`;
+        if (features.some((f) => f.key === mapKey)) {
+          setMapJob(jobId);
+          setSelectedKey(mapKey);
+        }
+        return openTab({ key: `d:T3Q-16:${riverId}`, kind: "detail", title: label, detail: { api: "T3Q-16", id: riverId, label, ctx: { mapJob: jobId, mapRef: r.ref }, entityType: r.entity_type ?? "RIVER" } });
+      }
       // 개발서버 usePanel.openEntity — 탭은 만들되(열쇠가 없어도 — 상세 탭이 「지역 단위로 가리킨 것」을 알린다) 보이는 것은 지도
       const id = detailIdOf(r);
-      const label = r.display_name ?? r.ref;
       // 침수흔적은 T3Q-15 에 없다 — 침수흔적 조회(T3Q-30)로(개발서버 a4cb228)
       const apiId = isFloodTrace(r) ? "T3Q-30" : "T3Q-15";
       const key = `d:${apiId}:${id ?? `${jobId}:${r.ref}`}`;
       const tab: PanelTab = { key, kind: "detail", title: label, detail: { api: apiId, id: id ?? "", label, ctx: { mapJob: jobId, mapRef: r.ref }, entityType: r.entity_type ?? null } };
       setTabs((p) => (p.some((t) => t.key === key) ? p : capDetailTabs([...p, tab], key)));
       showOnMap(jobId, r.ref);
+    },
+    showRiverOnMap: (river) => {
+      // 지금 지도가 그리는 답에 그 하천이 있으면 그것을 짚는다(같은 열쇠 river_code — lib/river riverRef)
+      const ref = riverRef(river.id, river.name, river.code);
+      const eid = entityKey(ref);
+      const hit = features.find((f) => f.eid === eid);
+      if (hit) return showOnMap(hit.jobId, hit.ref);
+      // 없으면 EXT-01 도형을 지도에 얹어 짚는다 — 지도가 보는 답은 그대로 둔다
+      const scope = mapScope.key;
+      const feature: MapFeature = { key: `${scope}:${ref.ref}`, ref: ref.ref, jobId: scope, entityType: "RIVER", displayName: ref.display_name, draw: null, precision: river.precision, geometry: river.geometry, eid, mapValue: ref.map.value, t3qRef: ref };
+      setExtraRiver({ scope, feature });
+      setSelectedKey(feature.key);
+      setFocusToken((n) => n + 1);
+      setActive("map");
+      setPanelOpen(true);
     },
     selectOnMap: (key) => {
       // 지도에서 누름 — 고른 표시만(지도는 MapView 가 배율 그대로 가운데로 옮긴다)
@@ -937,7 +977,7 @@ function Explore() {
               setTabs((p) => p.filter((t) => !isClosable(t)));
               setActive((a) => (a === "map" || a === "summary" || a === "sop" ? a : "map"));
             }}
-            features={features}
+            features={mapFeatures}
             activeJobId={null}
             mapScope={mapScope.key}
             missing={mapData.missing}

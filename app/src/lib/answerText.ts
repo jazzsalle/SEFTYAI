@@ -1,4 +1,5 @@
 import type { T3qRef } from "./jobTypes";
+import { isRiverRef } from "./river";
 
 /**
  * 답변 글 화면 처리 (사용자 결정 2026-11-06 — 「답변 표시는 개발서버처럼」. 앞선 「T3Q 답 글자 그대로(R0)」를 이 규칙이 대신한다)
@@ -139,6 +140,12 @@ export const isRefId = (text: string) => /^#?ref:[A-Za-z0-9_-]+$/.test(text.trim
 
 /** 지도에 보일 수 있는 대상인가 — T3Q 가 위치 없음(map.has_geometry: false)을 짚어 준 것만 뺀다. 칸이 없으면 모르는 것이라 남긴다 */
 export const mappable = (ref: T3qRef) => (ref.map as { has_geometry?: boolean } | null | undefined)?.has_geometry !== false;
+/**
+ * 답 글에서 링크로 만들 대상 — 지도에 보일 수 있는 것과 하천(개발서버 answerRefs.linkableRefs · 13d10a0).
+ * 하천은 눌렀을 때 지도가 아니라 하천 상세(FUN-UFR-304001 · 606001)가 열리므로, 도형이 없다고 짚혀 와도 누를 곳이 있다.
+ * 세는 일과 지도 레이어는 여전히 mappable 이다.
+ */
+export const linkable = (ref: T3qRef) => mappable(ref) || isRiverRef(ref);
 
 // ── 실패 안내 문구(개발서버 lib/agentRun.ts describe·AnswerFailed) ──
 export const ANSWER_FAILED = "답변을 불러오지 못했습니다.";

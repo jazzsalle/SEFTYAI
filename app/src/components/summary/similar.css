@@ -117,12 +117,50 @@
 .evp-h { margin: 0; font-size: var(--fs-xs); font-weight: 700; color: #131416; }
 .evp-lead { margin: 0; font-size: var(--fs-2xs); line-height: 1.7; color: var(--c-text); }
 .evp-note { margin: 0; font-size: var(--fs-2xs); color: var(--c-mute); }
+/* 사건 이력 일부 실패 알럿(슬라이드 60 ② · 61 ①) — 주의 색(빨강 아님) */
+.evp-alert { margin: 0; padding: 6px 8px; border-radius: 4px; font-size: var(--fs-2xs); background: var(--c-warn-sub); color: var(--c-warn-dk); }
 
+/* 상세 영역 아코디언(슬라이드 59 ⑧) — 묶음마다 위 구분선, 처음에는 모두 접힘 */
+.evp-fold { padding-top: 12px; border-top: 1px solid var(--c-line); }
 .evp-fold summary { display: flex; align-items: center; gap: 6px; cursor: pointer; list-style: none; }
 .evp-fold summary::-webkit-details-marker { display: none; }
 .evp-fold summary::after { content: '펼치기 ▾'; font-size: calc(11px * var(--fs-scale)); color: var(--c-primary-dk); }
 .evp-fold[open] summary::after { content: '접기 ▴'; }
 .evp-fold[open] summary { margin-bottom: 8px; }
+
+/* 유사도 점수와 도움말(슬라이드 59 ⑦) — 값·안내문은 T3Q-11 그대로, 도움말은 호버·초점에서 */
+.evp-sim { display: flex; align-items: center; gap: 6px; margin: 0; font-size: var(--fs-2xs); color: var(--c-sub); }
+.evp-sim-score { font-size: var(--fs-xs); color: var(--c-primary-dk); font-variant-numeric: tabular-nums; }
+.evp-help { position: relative; display: inline-flex; }
+.evp-help-btn {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--c-line);
+  border-radius: 50%;
+  font-size: calc(11px * var(--fs-scale));
+  line-height: 1;
+  color: var(--c-sub);
+  background: var(--c-surface);
+  cursor: help;
+}
+.evp-help-tip {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 4px);
+  z-index: 2;
+  display: none;
+  width: max-content;
+  max-width: 240px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  font-size: calc(11px * var(--fs-scale));
+  line-height: 1.5;
+  color: var(--c-surface);
+  background: #131416;
+}
+.evp-help:hover .evp-help-tip,
+.evp-help:focus-within .evp-help-tip { display: block; }
 
 .evp-evd { margin: 0; padding-left: 16px; font-size: var(--fs-2xs); color: var(--c-sub); display: grid; gap: 4px; list-style: disc; }
 .evp-evd b { color: #131416; }

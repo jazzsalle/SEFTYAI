@@ -191,7 +191,7 @@ type Rec = { id: string; response: { status: string; result: Record<string, unkn
 const DATA = JSON.parse(readFileSync(join(__dirname, "..", "recordings", "data_2026-10-27T15-53-38-514Z.json"), "utf8")) as Rec[];
 const PLAN = DATA.find((r) => r.id === "T3Q-17")!.response;
 
-describe("③ 계획문서(T3Q-17) 등 — 대상 상세와 같은 묶음 화면", () => {
+describe("③ 그 밖의 상세 — 대상 상세와 같은 묶음 화면(계획지식 T3Q-17 은 계획지식 상세로)", () => {
   it("머리·칩 · 기본정보 · 받은 묶음(문서·구간·수계·수문·하도·제방)마다 한 칸 · 값이 모두 빈 묶음(위험)·빈 칸은 세우지 않음", () => {
     const d = groupDetail(PLAN.result)!;
     expect(d.name).toContain("묵현천 하천기본계획");
@@ -214,20 +214,21 @@ describe("③ 계획문서(T3Q-17) 등 — 대상 상세와 같은 묶음 화면
     expect(groupedStateOf({ state: "loading", data: null }).kind).toBe("loading");
   });
 
-  it("화면 — 알약 제목 묶음 · 원본 항목 전체 보기 · 받은 값 나무(예전 GenericDetail)는 없음", async () => {
+  // 계획지식(T3Q-17)은 개발서버 05e69d7 부터 묶음 화면이 아니라 계획지식 상세(PlanTab · SCR-UNE-206002)로 선다 — 우리 PlanDetail(harness/detail/planRiverPane)
+  it("화면 — 계획지식 상세(PlanDetail): 머리 계획명 · 「유형 · 대상지역」 · 요약 칸 · 접힌 아코디언, 묶음 화면(알약 제목 · 원본 항목)은 없음", async () => {
     h.env.set("T3Q-17:RBP-1024180202010", { http: 200, envelope: PLAN });
     const { container } = render(<ExploreContext.Provider value={mockExplore()}><DetailPane apiId="T3Q-17" id="RBP-1024180202010" label="묵현천" /></ExploreContext.Provider>);
-    await waitFor(() => expect(container.querySelector(".ev-sec")).not.toBeNull());
-    expect(container.querySelector(".entity-tab .evd-id")!.textContent).toBe("계획문서 상세 · RBP-1024180202010");
-    expect([...container.querySelectorAll(".di-pill")].map((p) => p.textContent)).toEqual(expect.arrayContaining(["기본정보", "문서", "수문"]));
-    expect(container.querySelector(".ev-chips")!.textContent).toContain("기준 2020");
-    expect(screen.getByRole("button", { name: "상세 원본 항목 전체 보기" })).toBeTruthy();
-    expect(container.querySelector(".gdp-hero")).toBeNull();
+    await waitFor(() => expect(container.querySelector(".dp-acc")).not.toBeNull());
+    expect(container.querySelector(".dp-title")!.textContent).toContain("묵현천 하천기본계획");
+    expect(container.querySelector(".dp-sub")!.textContent).toBe("하천기본계획 · 묵현천(1024180)");
+    expect([...container.querySelectorAll(".dp-acc-item > summary")].map((p) => p.textContent)).toEqual(["기본정보", "상세내용"]);
+    expect(container.querySelector(".di-pill, .entity-tab")).toBeNull();
+    expect(screen.queryByRole("button", { name: "상세 원본 항목 전체 보기" })).toBeNull();
   });
 
-  it("못 받으면 「상세 정보를 불러오지 못했습니다…」", async () => {
+  it("못 받으면 「계획 상세 정보를 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요.」", async () => {
     render(<ExploreContext.Provider value={mockExplore()}><DetailPane apiId="T3Q-17" id="RBP-NONE" label="없는 계획" /></ExploreContext.Provider>);
-    await waitFor(() => expect(screen.getByText(UNAVAILABLE.failed)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("계획 상세 정보를 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요.")).toBeTruthy());
   });
 });
 

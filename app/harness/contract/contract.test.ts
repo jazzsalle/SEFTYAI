@@ -12,7 +12,7 @@ const load = (prefix: string) => files.filter((f) => f.startsWith(prefix)).map((
 
 // API ID → 결과 스키마(SUCCESS/PARTIAL_SUCCESS 일 때)
 const RESULT: Record<string, import("zod").ZodType> = {
-  "T3Q-04": S.SimilarSearchResult, "T3Q-10": S.EventDetailResult, "T3Q-11": S.SimilarityResult, "T3Q-12": S.TimelineResult,
+  "T3Q-04": S.SimilarSearchResult, "T3Q-10": S.EventDetailResult, "T3Q-11": S.SimilarityResult, "T3Q-12": S.TimelineResult, "T3Q-13-reports": S.EventReportsResult,
   "T3Q-05": S.RiskSearchResult, "T3Q-15": S.RiskObjectResult, "T3Q-15-HZ": S.RiskObjectResult, "T3Q-15-SL": S.RiskObjectResult,
   "T3Q-30": S.FloodTraceResult, "T3Q-19": S.EvidenceResult, "T3Q-18": S.KgResult, "EXT-01": S.GeometryResult,
   "EXT-01-from-agent-fixture": S.GeometryResult,

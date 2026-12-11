@@ -234,6 +234,15 @@ const DetailField = `${UI.detailPane} .di-pill, ${UI.detailPane} .kv > *`
 const SimCard = `${LastTurn} .sim-card`
 const SimOpen = `${LastTurn} .sim-open`
 const EventTimeline = ".evp-tl" // 개발서버 사건 상세 타임라인(EventDetail — 11/19 화면 맞춤 뒤 이름)
+/**
+ * 사건 상세 아코디언(개발서버 15fb1f5 — 유사도 근거 · 피해·복구 · 사건 이력 · 보고서·근거, 처음에 모두 접힘).
+ * 이력 줄·피해 칸은 접혀 있으면 보이지 않는다 — 비추기 전에 말 없이 펼친다(접혀 있을 때만 눌러 닫히지 않게)
+ */
+const SimFold = ".evp-fold--sim"
+const OpenTimeline: DemoStep = { silentClick: { sel: ".evp-fold--tl:not([open]) > summary" }, wait: 300 }
+const OpenDamage: DemoStep = { silentClick: { sel: ".evp-fold--dmg:not([open]) > summary" }, wait: 300 }
+/** 사건 이력은 처음 5건만 보인다(개발서버 745c72c) — 예전처럼 12건 넘게 보이도록 [사건 이력 더보기]를 말 없이 두 번(5 → 15) */
+const MoreTimeline: DemoStep = { silentClick: { sel: ".evp-tl-more" }, wait: 300 }
 /** AI 모드 창 브리핑 줄·[브리핑 시작](개발서버 .aim-brief · .aim-brief-go) */
 const AimBriefGo = `${UI.aimBrief} .btn`
 /** 답이 온 브리핑 항목의 [크게 보기](개발서버 .briefing-item.is-done .briefing-item-open) · 브리핑 묶음 */
@@ -702,6 +711,9 @@ export const AutoScript: AutoScene[] = [
         focus: ["panel"],
         say: "유사사례 가운데 하나를 열면 당시 피해와 복구 기록뿐 아니라 재난문자 발송 이력도 시간순으로 확인할 수 있습니다.",
       },
+      OpenTimeline,
+      MoreTimeline,
+      MoreTimeline,
       {
         scroll: { sel: `${EventTimeline} > li`, text: "저지대 차량" },
         focus: [
@@ -1080,6 +1092,7 @@ export const AutoScript: AutoScene[] = [
         waitFor: EventTimeline,
         focus: ["panel"],
       },
+      OpenTimeline,
       {
         scroll: { sel: `${EventTimeline} > li` },
         focus: [{ sel: EventTimeline }],
@@ -1226,18 +1239,19 @@ export const AutoScript: AutoScene[] = [
         wait: 400,
       },
       {
-        scroll: { sel: ".evp-fold > summary" },
-        click: { sel: ".evp-fold > summary" },
-        focus: [{ sel: ".evp-fold" }],
+        scroll: { sel: `${SimFold} > summary` },
+        click: { sel: `${SimFold} > summary` },
+        focus: [{ sel: SimFold }],
         say: "유사도 근거를 펼치면",
         wait: 600,
       },
       {
-        scroll: { sel: ".evp-fold .evp-table tr:last-child" },
-        focus: [{ sel: ".evp-fold .evp-table" }],
+        scroll: { sel: `${SimFold} .evp-table tr:last-child` },
+        focus: [{ sel: `${SimFold} .evp-table` }],
         say: "강우·지역·계절·피해 규모를 요인별로 견줘 볼 수 있고,",
         wait: 1000,
       },
+      OpenTimeline,
       {
         scroll: { sel: `${EventTimeline} > li` },
         focus: [{ sel: EventTimeline }],
@@ -1343,10 +1357,10 @@ export const AutoScript: AutoScene[] = [
         focus: ["panel", { sel: `${LastTurn} .dg-name`, text: "2021년 08.25" }],
         say: "유사도 1위 사건의 상세정보를 열면,",
       },
-      { silentClick: { sel: ".evp-fold:not([open]) > summary" }, wait: 300 },
+      { silentClick: { sel: `${SimFold}:not([open]) > summary` }, wait: 300 },
       {
-        scroll: { sel: ".evp-fold .evp-table" },
-        focus: [{ sel: ".evp-fold .evp-table" }],
+        scroll: { sel: `${SimFold} .evp-table` },
+        focus: [{ sel: `${SimFold} .evp-table` }],
         say: "설정한 조건과 그 사건이 얼마나 닮았는지 유사도 근거를 요인별로 확인할 수 있습니다.",
         wait: 1200,
       },
@@ -1620,25 +1634,27 @@ export const AutoScript: AutoScene[] = [
         wait: 400,
       },
       {
-        scroll: { sel: ".evp-fold > summary" },
-        click: { sel: ".evp-fold > summary" },
-        focus: [{ sel: ".evp-fold" }],
+        scroll: { sel: `${SimFold} > summary` },
+        click: { sel: `${SimFold} > summary` },
+        focus: [{ sel: SimFold }],
         say: "유사도 근거를 펼치면",
         wait: 600,
       },
       // 요인 표가 길어 아래가 잘린다 — 표 끝까지 내려 보인다(사용자 지시 2026-11-24)
       {
-        scroll: { sel: ".evp-fold .evp-table tr:last-child" },
-        focus: [{ sel: ".evp-fold .evp-table" }],
+        scroll: { sel: `${SimFold} .evp-table tr:last-child` },
+        focus: [{ sel: `${SimFold} .evp-table` }],
         say: "강우·지역·계절·피해 규모를 요인별로 견줘 볼 수 있습니다.",
         wait: 1000,
       },
+      OpenTimeline,
       {
         scroll: { sel: `${EventTimeline} > li` },
         focus: [{ sel: EventTimeline }],
         say: "당시 재난문자와 특보가 시간순으로 이어지고,",
         wait: 600,
       },
+      OpenDamage,
       {
         scroll: { sel: ".evp-sec", text: "피해·복구" },
         focus: [{ sel: ".evp-sec", text: "피해·복구" }],

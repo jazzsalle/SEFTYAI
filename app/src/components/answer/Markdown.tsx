@@ -5,7 +5,7 @@ import remarkGfm from "remark-gfm";
 // 읽기(마크다운 → 나무)만 쓴다 — 같은 꾸러미의 읽기 전용 입구(쓰기 확장은 번들에 넣지 않음)
 import remarkCjkFriendly from "remark-cjk-friendly/parseOnly";
 import type { T3qRef } from "@/lib/jobTypes";
-import { displayAnswer, isRefId, mappable, sameThing } from "@/lib/answerText";
+import { displayAnswer, isRefId, linkable, sameThing } from "@/lib/answerText";
 import { MASK_CHAR, MASK_LABEL, MASK_TIP, markMasks } from "@/lib/piiMask";
 import { cleanT3qText } from "@/lib/t3qText";
 import "./answer.css";
@@ -249,7 +249,8 @@ function MdLink({ node, href, children }: ComponentProps<"a"> & ExtraProps) {
   const m = href?.match(/^#ref:([A-Za-z0-9_-]+)$/);
   if (m) {
     const r = c?.byRef.get(m[1]);
-    if (!r || !mappable(r)) return <>{children}</>;
+    // 지도에 보일 수 있는 것 + 하천(도형이 없어도 하천 상세가 열린다 — 개발서버 linkableRefs)
+    if (!r || !linkable(r)) return <>{children}</>;
     // 본문 글자와 번호가 가리키는 대상이 같은 것일 때만 — 어긋나면 눌렀을 때 다른 곳이 열린다(개발서버 refMatch)
     const label = node ? textOf(node as HNode) : "";
     const asId = isRefId(label);
