@@ -54,7 +54,15 @@ export type Advisory = z.infer<typeof Advisory>;
 
 export const WeatherResponse = z.object({
   mode: z.literal("live"),
-  status: z.object({ ok: z.boolean(), fetchedAt: z.string(), message: z.string() }),
+  status: z.object({
+    ok: z.boolean(),
+    fetchedAt: z.string(),
+    message: z.string(),
+    /** 마지막으로 기상청 조회에 성공한 시각(서버 기억 — 조회가 실패해도 남는다). 모르면 없다 */
+    lastOkAt: z.string().optional(),
+    /** 마지막 성공 조회가 몇 초 묵었는지 — 서버 시계로 센 값(개발서버 WarningStatus.StaleSeconds — ca38eb2). 띠·상세의 「N분 지연」. 시연 특보는 싣지 않는다 */
+    staleSeconds: z.number().nullable().optional(),
+  }),
   advisories: z.array(Advisory),
   preliminary: z.array(z.object({ text: z.string(), at: z.string() })),
   /** 이 응답을 받은 로그인 계정(/api/weather — 화면이 자기 계정과 견준다, R43). 서버 안에서 쓰는 값에는 없다 */

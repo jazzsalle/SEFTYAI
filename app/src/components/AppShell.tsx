@@ -11,10 +11,11 @@ import { Toast } from "./krds/Toast";
 import type { Advisory } from "@/lib/contract/agent";
 import { aimTone, wxLabel } from "@/lib/wxref";
 import { wxCovers } from "@/lib/wxMatch";
-import { baseName, baseTarget, baseWire } from "@/lib/baseRegion";
+import { baseName, baseTarget } from "@/lib/baseRegion";
 import { teamOf } from "@/lib/accountRules";
 import { Dialog } from "./account/Dialog";
-import { aimSupported } from "@/lib/aiMode";
+import { aimTargetOf } from "@/lib/aiMode";
+import { staleText, wxUpdatedAt } from "@/lib/staleness";
 import BasePicker from "./BasePicker";
 import WxDetailModal from "./wx/WxDetailModal";
 import { SopProvider } from "@/lib/sopState";
@@ -119,7 +120,10 @@ export function WxBar() {
     </>
   );
   const modal = detail && <WxDetailModal mine={mine} onClose={() => setDetail(false)} />;
-  const updated = weather?.status.fetchedAt ? `기상청 ${fmtT(weather.status.fetchedAt)} 갱신` : "";
+  // 「기상청 HH:MM 갱신」 — 마지막으로 조회에 성공한 시각, 3분 넘게 갱신이 없으면 끝에 「· N분 지연」(서버 시계로 센 값 — 개발서버 updatedLine, ca38eb2)
+  const okAt = wxUpdatedAt(weather);
+  const stale = staleText(weather?.status.staleSeconds);
+  const updated = okAt ? `기상청 ${fmtT(okAt)} 갱신${stale ? ` · ${stale}` : ""}` : "";
 
   // 받지 못함 — 「특보 없음」과 섞지 않는다(개발서버 FAILED·NOT_COLLECTED)
   if (!demoWx && (!weather || !weather.status.ok)) {
@@ -127,8 +131,8 @@ export function WxBar() {
       <div className="wxbar fail" role="alert" onClick={open}>
         <span className="tag fail"><IcBell size={16} /> 특보</span>
         <p className="tit">기상특보를 불러오지 못했습니다.</p>
-        {/* 설계 ② 안내 본문 — 우리 응답에는 마지막으로 받은 때가 없다(실패 응답의 시각은 시도한 때)라 「최종 갱신」은 적지 않는다 */}
-        <p className="meta">자동으로 다시 확인합니다.</p>
+        {/* 설계 ② 안내 본문 — 서버가 기억한 마지막 성공 시각이 있으면 「최종 갱신 HH:MM · 」(개발서버 AlertBanner) */}
+        <p className="meta">{weather?.status.lastOkAt ? `최종 갱신 ${fmtT(weather.status.lastOkAt)} · 자동으로 다시 확인합니다.` : "자동으로 다시 확인합니다."}</p>
         {trailing}
         {modal}
       </div>
@@ -299,7 +303,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             // 특보를 받기 전(개발서버 !aiMode.ready)에는 막는다. 쓸 수 없는 기준지역이면 눌리게 두고 까닭을 말한다(설계 202001 「전국 실행 불가」)
             disabled={!weather}
             onClick={() => {
-              if (!aimSupported(baseWire(cond.base))) return setAimDenied(true);
+              // 기준지역이 점검 대상에 없으면 그 시·도로 점검한다 — 쓸 수 없는 것은 전국뿐(개발서버 aiModeCandidates — f8956b7)
+              if (!aimTargetOf(cond.base)) return setAimDenied(true);
               if (!aimOn) setAimOn(true);
               setAimOpen(true);
             }}
@@ -347,8 +352,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       {explore && <WxBar />}
       {/* 대응 단계 바 — 2026-11-03 사용자 지시로 숨김(되살리려면 SHOW_SOPBAR = true) */}
       {SHOW_SOPBAR && <SopBar />}
-      {/* AI 모드 — 켜 둔 동안 점검 결과를 읽고(창을 닫아도), 창은 머리줄 단추로 다시 연다(R52) */}
-      {(aimOn || demo.aim) && <AiModeModal open={aimOpen || demo.aimOpen} onClose={() => { setAimOpen(false); autoDemoBus.set({ aimOpen: false }); }} demo={demo.aim} />}
+      {/* AI 모드 — 켜 둔 동안 점검 결과를 읽고(창을 닫아도), 창은 머리줄 단추로 다시 열거나 특보가 바뀌면 저절로 뜬다(R52 · 개발서버 f8956b7) */}
+      {(aimOn || demo.aim) && (
+        <AiModeModal open={aimOpen || demo.aimOpen} onClose={() => { setAimOpen(false); autoDemoBus.set({ aimOpen: false }); }} onAutoOpen={() => setAimOpen(true)} demo={demo.aim} />
+      )}
       {aimDenied && (
         // 화면설계 SCR-UNE-202001 「전국 실행 불가」의 확정 문구(개발서버 SearchPage aiModeDenied Modal — ✕·Escape·[확인])
         <Dialog

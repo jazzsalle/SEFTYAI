@@ -11,7 +11,7 @@ import type { JobSource, JobState, JobSummary } from "@/lib/jobTypes";
 import type { BaseRegion } from "@/lib/baseRegion";
 import {
   activityOf, ASK_LIST_MAX, BARE_COND, baseFromSaved, DEFAULT_TITLE_LENGTH, defaultTitleOf, isSameProvince, LEAVE_OK, LEAVE_TITLE, leaveMessage,
-  openConvBus, recentDone, REGION_BREAK_EVENT, regionBreakText, regionChangeDialog, regionChangeStep, restoreCond,
+  openConvBus, planRegionChange, recentDone, REGION_BREAK_EVENT, regionBreakText, regionChangeDialog, regionNewConversationNotice, restoreCond,
 } from "@/lib/dialogue";
 import { CONTEXT_TTL_MS, isExpired } from "@/lib/convList";
 import { submitBody, type Cond } from "@/lib/session";
@@ -78,21 +78,35 @@ describe("규칙 함수(lib/dialogue — 개발서버 search/lib/dialogue.ts 글
     expect(act).toEqual({ running: 5, waiting: 2, jobIds: ["a", "b", "c", "f", "g"] });
   });
 
-  it("기준지역 변경 판정(개발서버 requestRegionChange) — 같은 시·도(AI 모드 꺼짐) 그대로 · 잃을 것 없으면 묻지 않음 · 그 밖에 확인 창", () => {
-    expect(regionChangeStep({ same: true, aimOn: false, hasTurns: true })).toBe("same");
-    expect(regionChangeStep({ same: false, aimOn: false, hasTurns: false })).toBe("apply");
-    expect(regionChangeStep({ same: false, aimOn: false, hasTurns: true })).toBe("ask");
-    expect(regionChangeStep({ same: true, aimOn: true, hasTurns: false })).toBe("ask");
-    expect(regionChangeStep({ same: false, aimOn: true, hasTurns: false })).toBe("ask");
+  it("기준지역 변경 판정(개발서버 planRegionChange — f8956b7, tests/regionChange 이식) — 전국 변경 확인 · 같은 시·도 유지 · 진행 중이면 기준지역 변경 확인 · 그 밖은 바로", () => {
+    const HAEUNDAE: BaseRegion = { sido: BUSAN.sido, sigungu: { code: "26350", name: "해운대구" } };
+    const GANGWON: BaseRegion = { sido: { code: "51", name: "강원특별자치도" } };
+    const idle = { aimOn: false, running: 0, waiting: 0 };
+    expect(planRegionChange(BUSAN, null, { ...idle, aimOn: true })).toBe("confirm-national");
+    expect(planRegionChange(BUSAN, HAEUNDAE, { ...idle, aimOn: true })).toBe("apply-same");
+    expect(planRegionChange(BUSAN, GANGWON, { ...idle, aimOn: true })).toBe("apply-new");
+    expect(planRegionChange(BUSAN, GANGWON, { ...idle, running: 1 })).toBe("confirm-region");
+    expect(planRegionChange(BUSAN, GANGWON, { ...idle, waiting: 2 })).toBe("confirm-region");
+    expect(planRegionChange(BUSAN, null, { ...idle, running: 1 })).toBe("confirm-region");
+    expect(planRegionChange(BUSAN, HAEUNDAE, { ...idle, running: 3 })).toBe("apply-same");
+    expect(planRegionChange(BUSAN, null, idle)).toBe("apply-new");
   });
 
-  it("기준지역 변경 확인 창 글(개발서버 Modal 글자 그대로) — 제목 · 본문(없으면 없음) · 단추", () => {
-    const NEW = "기준지역을 바꾸면 새 대화로 시작합니다. 지금 대화는 대화 이력에 남습니다.";
-    const AIM = "기준지역을 바꾸면 AI 모드가 종료됩니다. 다시 실행하여 주십시오.";
-    expect(regionChangeDialog({ same: false, aimOn: false, running: 0, waiting: 0 })).toEqual({ title: NEW, desc: undefined, ok: "새 대화로 시작" });
-    expect(regionChangeDialog({ same: false, aimOn: false, running: 1, waiting: 2 })).toEqual({ title: NEW, desc: "답변 생성 중인 질문 1개는 중단되고, 대기 중인 질문 2개는 보내지 않습니다.", ok: "새 대화로 시작" });
-    expect(regionChangeDialog({ same: false, aimOn: true, running: 1, waiting: 0 })).toEqual({ title: AIM, desc: "새 대화로 시작합니다. 지금 대화는 대화 이력에 남습니다. 답변 생성 중인 질문 1개는 중단됩니다.", ok: "새 대화로 시작" });
-    expect(regionChangeDialog({ same: true, aimOn: true, running: 3, waiting: 1 })).toEqual({ title: AIM, desc: undefined, ok: "기준지역 변경" });
+  it("기준지역 변경 확인 창 글(개발서버 SearchSessionProvider Modal 글자 그대로) — 제목 · 본문(없으면 없음) · 단추", () => {
+    expect(regionChangeDialog({ kind: "region", running: 0, waiting: 0 })).toEqual({ title: "기준지역을 바꾸시겠습니까?", desc: undefined, ok: "기준지역 변경" });
+    expect(regionChangeDialog({ kind: "region", running: 1, waiting: 2 })).toEqual({ title: "기준지역을 바꾸시겠습니까?", desc: "답변 생성 중인 질문 1개는 중단되고, 대기 중인 질문 2개는 보내지 않습니다.", ok: "기준지역 변경" });
+    expect(regionChangeDialog({ kind: "national", running: 0, waiting: 0 })).toEqual({
+      title: "기준지역을 전국으로 바꾸시겠습니까?", desc: "전국으로 바꾸면 AI 모드가 종료됩니다. AI 모드는 시·도 이하 기준지역에서만 쓸 수 있습니다.", ok: "전국으로 변경",
+    });
+    expect(regionChangeDialog({ kind: "national", running: 1, waiting: 0 }).desc).toBe("전국으로 바꾸면 AI 모드가 종료됩니다. AI 모드는 시·도 이하 기준지역에서만 쓸 수 있습니다. 답변 생성 중인 질문 1개는 중단됩니다.");
+  });
+
+  it("시·도를 바꿔 새 대화를 시작했을 때의 토스트 — 받침에 따라 「로」·「으로」(개발서버 regionNewConversationNotice)", () => {
+    expect(regionNewConversationNotice("부산광역시")).toBe("기준지역이 부산광역시로 바뀌어 새 대화를 시작했습니다.");
+    expect(regionNewConversationNotice("전국")).toBe("기준지역이 전국으로 바뀌어 새 대화를 시작했습니다.");
+    expect(regionNewConversationNotice("강원특별자치도")).toBe("기준지역이 강원특별자치도로 바뀌어 새 대화를 시작했습니다.");
+    expect(regionNewConversationNotice("서울")).toBe("기준지역이 서울로 바뀌어 새 대화를 시작했습니다.");
+    expect(regionNewConversationNotice("Seoul")).toBe("기준지역이 Seoul(으)로 바뀌어 새 대화를 시작했습니다.");
   });
 
   it("예전 대화의 기준지역 되살리기 — 코드 2·5·8자리 + 시·도부터 이은 이름, 「」 = 전국, 코드 없음 = 바꾸지 않음", () => {
@@ -276,7 +290,7 @@ describe("기준지역 — 답변 중에도 바꾼다(FUN-UFR-101002 · 전 R60 
     expect(srv.cancels).toEqual([]); // 같은 시·도 안은 질문을 멈추지 않는다
   });
 
-  it("시·도가 바뀌면 확인 창(개발서버 Modal) — 제목 새 대화 안내 · 본문 중지 안내 · [새 대화로 시작]이면 도는 질문을 멈추고 바꾼 뒤 새 대화로", async () => {
+  it("시·도가 바뀌는데 진행 중인 질문이 있으면 「기준지역을 바꾸시겠습니까?」 — 본문 중지 안내 · [기준지역 변경]이면 도는 질문을 멈추고 바꾼 뒤 새 대화 + 토스트", async () => {
     srv.jobs = [job("u1", "USER", "RUNNING"), job("b1", "BRIEFING", "RUNNING"), job("b2", "BRIEFING", "QUEUED"), job("d1", "USER", "DONE")];
     await mount();
     const G = { id: "g1" };
@@ -285,11 +299,11 @@ describe("기준지역 — 답변 중에도 바꾼다(FUN-UFR-101002 · 전 R60 
     window.addEventListener("sa:new-conv", newConv);
     await waitFor(() => expect([...combo("기준지역 시·도").options].some((o) => o.textContent === "서울특별시")).toBe(true));
     fireEvent.change(combo("기준지역 시·도"), { target: { value: "11" } });
-    const dlg = screen.getByRole("dialog", { name: "기준지역을 바꾸면 새 대화로 시작합니다. 지금 대화는 대화 이력에 남습니다." });
+    const dlg = screen.getByRole("dialog", { name: "기준지역을 바꾸시겠습니까?" });
     expect(dlg.querySelector(".acm-desc")?.textContent).toBe("답변 생성 중인 질문 2개는 중단되고, 대기 중인 질문 1개는 보내지 않습니다.");
-    expect([...dlg.querySelectorAll(".acm-ft button")].map((b) => b.textContent)).toEqual(["취소", "새 대화로 시작"]);
+    expect([...dlg.querySelectorAll(".acm-ft button")].map((b) => b.textContent)).toEqual(["취소", "기준지역 변경"]);
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "새 대화로 시작" }));
+      fireEvent.click(screen.getByRole("button", { name: "기준지역 변경" }));
     });
     window.removeEventListener("sa:new-conv", newConv);
     expect(S.cond.base).toEqual(SEOUL);
@@ -297,48 +311,71 @@ describe("기준지역 — 답변 중에도 바꾼다(FUN-UFR-101002 · 전 R60 
     await waitFor(() => expect(srv.cancels.sort()).toEqual(["b1", "b2", "u1"]));
     expect(openConvBus.isLeft("c1")).toBe(true);
     expect(openConvBus.get().turns).toEqual([]);
+    expect(S.toastMsg).toBe("기준지역이 서울특별시로 바뀌어 새 대화를 시작했습니다.");
   });
 
-  it("잃을 것이 없으면(지금 대화에 질문 없음 · AI 모드 꺼짐) 시·도가 바뀌어도 묻지 않고 바꾼다(개발서버 requestRegionChange)", async () => {
+  it("진행 중인 질문이 없으면 시·도가 바뀌어도 묻지 않고 바꾼다 — 하던 대화가 있었으면 토스트, 없으면 토스트 없음(개발서버 changeProvince)", async () => {
     await mount();
     const newConv = vi.fn();
     window.addEventListener("sa:new-conv", newConv);
     await waitFor(() => expect([...combo("기준지역 시·도").options].some((o) => o.textContent === "서울특별시")).toBe(true));
     fireEvent.change(combo("기준지역 시·도"), { target: { value: "11" } });
-    window.removeEventListener("sa:new-conv", newConv);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(S.cond.base).toEqual(SEOUL);
     expect(newConv).toHaveBeenCalledTimes(1);
     expect(nav.pushed).toEqual([]);
+    expect(S.toastMsg).toBeNull();
+    // 끝난 질문만 있는 대화 — 묻지 않고 바꾸고 토스트
+    srv.jobs = [];
+    openConvBus.set({ convId: "c2", turns: [{ jobId: "d9" }] });
+    fireEvent.change(combo("기준지역 시·도"), { target: { value: "26" } });
+    window.removeEventListener("sa:new-conv", newConv);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(S.cond.base?.sido.code).toBe("26");
+    expect(newConv).toHaveBeenCalledTimes(2);
+    expect(S.toastMsg).toBe("기준지역이 부산광역시로 바뀌어 새 대화를 시작했습니다.");
   });
 
-  it("질문이 없어도 AI 모드가 켜져 있으면 묻는다 — 제목 AI 모드 종료 · 본문 새 대화 한 마디", async () => {
+  it("AI 모드가 켜져 있어도 다른 시·도는 묻지 않고 바꾸고, AI 모드는 켜 둔다(새 기준지역으로 바로 점검 — SCR-UNE-202001 ①-⑦)", async () => {
     await mount();
     act(() => S.setAimOn(true));
     await waitFor(() => expect([...combo("기준지역 시·도").options].some((o) => o.textContent === "서울특별시")).toBe(true));
     fireEvent.change(combo("기준지역 시·도"), { target: { value: "11" } });
-    const dlg = screen.getByRole("dialog", { name: "기준지역을 바꾸면 AI 모드가 종료됩니다. 다시 실행하여 주십시오." });
-    expect(dlg.querySelector(".acm-desc")?.textContent).toBe("새 대화로 시작합니다. 지금 대화는 대화 이력에 남습니다.");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(S.cond.base).toEqual(SEOUL);
+    expect(S.aimOn).toBe(true);
+  });
+
+  it("AI 모드 실행 중 전국으로 바꾸면 「기준지역을 전국으로 바꾸시겠습니까?」 — [취소]면 그대로, [전국으로 변경]이면 AI 모드를 끄고 바꾼다", async () => {
+    await mount();
+    act(() => S.setAimOn(true));
+    await waitFor(() => expect([...combo("기준지역 시·도").options].some((o) => o.textContent === "서울특별시")).toBe(true));
+    fireEvent.change(combo("기준지역 시·도"), { target: { value: "" } });
+    let dlg = screen.getByRole("dialog", { name: "기준지역을 전국으로 바꾸시겠습니까?" });
+    expect(dlg.querySelector(".acm-desc")?.textContent).toBe("전국으로 바꾸면 AI 모드가 종료됩니다. AI 모드는 시·도 이하 기준지역에서만 쓸 수 있습니다.");
+    expect([...dlg.querySelectorAll(".acm-ft button")].map((b) => b.textContent)).toEqual(["취소", "전국으로 변경"]);
     fireEvent.click(screen.getByRole("button", { name: "취소" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(S.cond.base?.sido.code).toBe("26");
     expect(S.aimOn).toBe(true);
+    fireEvent.change(combo("기준지역 시·도"), { target: { value: "" } });
+    dlg = screen.getByRole("dialog", { name: "기준지역을 전국으로 바꾸시겠습니까?" });
+    fireEvent.click(screen.getByRole("button", { name: "전국으로 변경" }));
+    expect(S.cond.base).toBeNull();
+    expect(S.aimOn).toBe(false);
   });
 
-  it("AI 모드를 켠 채 같은 시·도 안에서 바꾸면 AI 모드 종료 한 줄만 — [기준지역 변경], 대화는 유지(새 대화 없음)", async () => {
+  it("AI 모드를 켠 채 같은 시·도 안에서 바꾸면 묻지 않고 바꾸고 대화·AI 모드 유지(새 대화 없음)", async () => {
     await mount();
     act(() => S.setAimOn(true));
     const newConv = vi.fn();
     window.addEventListener("sa:new-conv", newConv);
     await waitFor(() => expect([...combo("기준지역 시·군·구").options].some((o) => o.textContent === "동래구")).toBe(true));
     fireEvent.change(combo("기준지역 시·군·구"), { target: { value: "26260" } });
-    const dlg = screen.getByRole("dialog", { name: "기준지역을 바꾸면 AI 모드가 종료됩니다. 다시 실행하여 주십시오." });
-    expect(dlg.querySelector(".acm-desc")).toBeNull(); // 본문 없음 — 같은 시·도 안은 대화를 옮기지 않는다
-    expect(dlg.textContent).not.toContain("새 대화로 시작");
-    fireEvent.click(screen.getByRole("button", { name: "기준지역 변경" }));
     window.removeEventListener("sa:new-conv", newConv);
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(S.cond.base?.sigungu?.name).toBe("동래구");
-    expect(S.aimOn).toBe(false);
+    expect(S.aimOn).toBe(true);
     expect(newConv).not.toHaveBeenCalled();
   });
 });

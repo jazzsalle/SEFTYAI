@@ -4,11 +4,10 @@ import type { Account } from "../config";
 import type { Advisory, WeatherResponse } from "../contract/agent";
 import { baseToT3q, type BaseWire } from "../baseRegion";
 import { scenarioCuts } from "../scenario";
-import { activeAdvisories, warningsPayload } from "../wxref";
-import { wxTargetOfT3q } from "../wxMatch";
+import { warningsPayload } from "../wxref";
 import {
   AIM_GUIDE_MAX, AIM_INTERVAL_MIN, AIM_NAMES, AIM_PROMPT_ID, AIM_Q, AIM_RETENTION_DAYS, AIM_GROUPS,
-  aimGroupOf, aimSlotStart, aimSupported, code10,
+  aimAdvisoriesFor, aimGroupOf, aimGuideRows, aimSlotStart, aimSupported, aimWarningOf, code10,
   type AimGuide, type AimResponse, type AimView, type AimWarning,
 } from "../aiMode";
 import { db, ensureSchema } from "./db";
@@ -85,13 +84,6 @@ export function aimSignature(advs: Pick<Advisory, "id">[]): string {
   return createHash("sha256").update(advs.map((a) => a.id).sort().join("\n")).digest("hex");
 }
 
-/** 기준 시각에 보낼 특보 — 해제는 보내지 않는다(WarningChange). 변경은 그대로, 새로 뜬 것은 신규 */
-const changeOf = (a: Advisory) => (a.isNew ? "신규" : a.status === "변경" ? "변경" : null);
-const warningOf = (a: Advisory): AimWarning => ({
-  // 구역 이름·발효 시각은 특보코드 칸(개발서버 WarningItem.AreaName·EffectiveDe), 없으면 구역 글·대표 시각
-  warningKey: a.id, kind: a.type, level: a.level, areaName: a.areaName ?? a.area, effectiveDe: a.effectiveAt ?? a.issuedAt ?? null, changeType: changeOf(a), ...(a.scenario ? { scenario: true } : {}),
-});
-
 const iso = (d: Date) => {
   // +09:00 을 붙인 한국 시각 — 개발서버 Iso
   const k = new Date(d.getTime() + 9 * 3_600_000).toISOString().slice(0, 19);
@@ -110,7 +102,7 @@ async function startCheck(row: { admin_code: string; region_name: string; accoun
   base: BaseWire, weather: WeatherResponse, advs: Advisory[]): Promise<CheckRow | null> {
   const id = randomUUID();
   const cid = checkId();
-  const warnings = advs.map(warningOf);
+  const warnings = advs.map(aimWarningOf);
   const [made] = await q(
     `insert into sa_aim_checks (id, check_id, admin_code, region_name, account_id, slot, trigger, sig, status, warnings, collect_status)
      values ($1,$2,$3,$4,$5,$6,$7,$8,'RUNNING',$9::jsonb,$10) on conflict do nothing returning *`,
@@ -159,12 +151,16 @@ async function advanceCheck(c: CheckRow, now = Date.now()): Promise<CheckRow> {
   }
   const good = got.filter((x) => ok(x.job));
   const warnings = c.warnings ?? [];
-  const guides: AimGuide[] = good
-    .filter((x) => x.warningKey && typeof answerOf(x.job) === "string" && String(answerOf(x.job)).trim())
-    .map((x, n) => {
-      const w = warnings.find((v) => v.warningKey === x.warningKey);
-      return { sortNo: n, warningKey: x.warningKey!, kind: w?.kind ?? "", level: w?.level ?? "", areaName: w?.areaName ?? "", message: String(answerOf(x.job)).trim().slice(0, AIM_GUIDE_MAX) };
-    });
+  // 질의가 성공한 특보는 답이 비어도 줄을 남긴다(안내 글 「」) — 창이 「안내 없음」과 「받지 못함」을 가른다(개발서버 AiModeGuideRows — f8956b7)
+  const guides: AimGuide[] = aimGuideRows(
+    good
+      .filter((x) => x.warningKey)
+      .map((x) => {
+        const w = warnings.find((v) => v.warningKey === x.warningKey);
+        return { warning: { warningKey: x.warningKey!, kind: w?.kind ?? "", level: w?.level ?? "", areaName: w?.areaName ?? "" }, answer: answerOf(x.job) };
+      }),
+    AIM_GUIDE_MAX,
+  );
   const noWarn = good.map((x) => noWarnOf(x.job)).find((v) => typeof v === "string" && v) as string | undefined;
   const [u] = await q(
     `update sa_aim_checks set status = $2, guides = $3::jsonb, no_warning_message = $4, checked_at = now() where id = $1 and status = 'RUNNING' returning *`,
@@ -173,13 +169,22 @@ async function advanceCheck(c: CheckRow, now = Date.now()): Promise<CheckRow> {
   return u ?? (await q("select * from sa_aim_checks where id = $1", [c.id]))[0] ?? c;
 }
 
+/**
+ * 다음 점검 시각 — 화면은 이 시각 + 3초에 다시 묻는다(개발서버 7f64a48 nextCheckDelayMs).
+ * 배경 회차는 그 회차 시작 + 10분(다음 회차가 서는 때 — 읽힐 때 회차를 세우므로 그때 읽으면 바로 선다), 사람별 점검은 답을 받은 때 + 10분(isDue 와 같은 셈)
+ */
+function nextCheckOf(c: CheckRow): string | null {
+  const from = c.slot ? Date.parse(c.slot) : c.checked_at ? Date.parse(c.checked_at) : Number.NaN;
+  return Number.isNaN(from) ? null : new Date(from + AIM_INTERVAL_MIN * 60_000).toISOString();
+}
+
 const viewOf = (c: CheckRow | undefined | null): AimView | null =>
   c
     ? {
         checkId: c.check_id, adminCode: c.admin_code, regionName: c.region_name, triggerType: c.trigger, status: c.status === "DONE" ? "DONE" : "FAILED",
         noWarningMessage: c.no_warning_message, guides: c.guides ?? [], warnings: c.warnings ?? [], collectStatus: c.collect_status,
         checkedDe: c.checked_at, lastCheckDe: c.checked_at,
-        nextCheckDe: c.checked_at ? new Date(Date.parse(c.checked_at) + AIM_INTERVAL_MIN * 60_000).toISOString() : null,
+        nextCheckDe: nextCheckOf(c),
       }
     : null;
 
@@ -193,11 +198,8 @@ async function running(code: string, account: string | null) {
   return (await q(`select * from sa_aim_checks where admin_code = $1 and ${accCond(account)} and status = 'RUNNING' limit 1`, accArgs(code, account)))[0];
 }
 
-/** 지역에 걸린 특보 — 해제 제외, 특보 구역이 기준지역을 덮는 것만(화면 특보 줄과 같은 lib/wxMatch) */
-function advsFor(weather: WeatherResponse, base: BaseWire): Advisory[] {
-  const target = wxTargetOfT3q(baseToT3q(base));
-  return target === undefined ? [] : activeAdvisories(weather, target);
-}
+/** 지역에 걸린 특보 — 해제 제외, 특보 구역이 기준지역을 덮는 것만(화면 특보 줄과 같은 lib/wxMatch). 화면 1분 확인과 같은 셈(lib/aiMode aimAdvisoriesFor) */
+const advsFor = (weather: WeatherResponse, base: BaseWire): Advisory[] => aimAdvisoriesFor(weather, base);
 
 /**
  * 왜 묻는가 — 처음 · 특보 바뀜 · 주기. 특보 서명은 이 표시에만 쓴다(개발서버 8756667 — 같은 질문 답 재사용 금지 · 정의서 UFR-001-001-05 10분마다 점검).
@@ -224,12 +226,22 @@ async function tickManaged(base: BaseWire, code: string, now = Date.now()) {
   await startCheck({ admin_code: code, region_name: AIM_NAMES[code] ?? base.name, account_id: null, slot, trigger, sig }, base, weather, advs);
 }
 
+/**
+ * 보관 기간(30일)이 지난 점검 기록을 지운다(FUN-UFR-909005 · UFR-008-001-07). 크론이 없어 읽힐 때 한 시간에 한 번 — 예전 그대로.
+ * 지역별 마지막 완료 점검 1건은 남긴다(개발서버 AiModeRepository.DeleteChecksBeforeAsync — ai_region.last_check_sn 이 가리키는 행은 지우지 않음, c0a56c1).
+ * 우리는 사람별 점검도 따로 두므로 지역·사람(배경은 지역 공용)마다 마지막 완료 1건씩
+ */
+export const AIM_PURGE_SQL = `delete from sa_aim_checks c where c.requested_at < now() - make_interval(days => $1) and c.status <> 'RUNNING'
+  and c.id not in (select distinct on (admin_code, coalesce(account_id, '')) id from sa_aim_checks where status = 'DONE'
+    order by admin_code, coalesce(account_id, ''), checked_at desc nulls last, requested_at desc)`;
 let purgedAt = 0;
-async function purge() {
-  if (Date.now() - purgedAt < 3_600_000) return;
+export async function aimPurge(force = false): Promise<number> {
+  if (!force && Date.now() - purgedAt < 3_600_000) return 0;
   purgedAt = Date.now();
-  await q(`delete from sa_aim_checks where requested_at < now() - interval '${AIM_RETENTION_DAYS} days' and status <> 'RUNNING'`).catch(() => {});
+  if (AIM_RETENTION_DAYS <= 0) return 0;
+  return (await q<{ id: string }>(`${AIM_PURGE_SQL} returning c.id`, [AIM_RETENTION_DAYS])).length;
 }
+const purge = () => aimPurge().catch(() => 0);
 
 /**
  * 화면이 읽을 때(GET /api/ai-mode) — 배경 지역이면 회차를 판단·진행하고 지역 공용 최근 점검을, 아니면 그 사람의 최근 점검을 준다(상류를 새로 부르지 않음).

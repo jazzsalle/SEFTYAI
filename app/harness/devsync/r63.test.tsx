@@ -207,7 +207,7 @@ describe("④ AI 모드 켬/끔 기록", () => {
     return null;
   }
 
-  it("켤 때·끌 때 한 번씩(같은 상태는 다시 알리지 않음) · 기준지역을 바꿔 꺼지는 것도 바뀌기 전 지역으로 「끔」", async () => {
+  it("켤 때·끌 때 한 번씩(같은 상태는 다시 알리지 않음) · 켠 채 점검 지역이 옮겨 가면 「앞 지역 끔 · 새 지역 켬」 · 전국으로 꺼지는 것도 켤 때 알린 지역으로 「끔」(개발서버 f8956b7)", async () => {
     const sw: unknown[] = [];
     const posted: { stream?: boolean; source?: string }[] = [];
     vi.stubGlobal("fetch", async (path: string, init?: { method?: string; body?: string }) => {
@@ -241,12 +241,26 @@ describe("④ AI 모드 켬/끔 기록", () => {
     act(() => {
       S.setBase(SEOUL);
     });
-    await waitFor(() => expect(sw).toHaveLength(4));
-    expect(sw.slice(2)).toEqual([{ on: true, region: "26" }, { on: false, region: "26" }]);
-    act(() => S.setAimOn(false)); // 이미 「끔」으로 알렸다
-    act(() => S.setAimOn(true));
     await waitFor(() => expect(sw).toHaveLength(5));
-    expect(sw[4]).toEqual({ on: true, region: "11" });
+    expect(sw.slice(2)).toEqual([{ on: true, region: "26" }, { on: false, region: "26" }, { on: true, region: "11" }]);
+    expect(S.aimOn).toBe(true);
+    // 점검 대상이 아닌 시·군·구로 — 점검 지역(서울특별시)이 그대로라 다시 알리지 않는다
+    act(() => {
+      S.setBase({ sido: SEOUL.sido, sigungu: { code: "11680", name: "강남구" } });
+    });
+    act(() => {
+      S.setBase(null);
+    });
+    await waitFor(() => expect(sw).toHaveLength(6));
+    expect(sw[5]).toEqual({ on: false, region: "11" });
+    expect(S.aimOn).toBe(false);
+    act(() => S.setAimOn(false)); // 이미 「끔」으로 알렸다
+    act(() => {
+      S.setBase(SEOUL);
+    });
+    act(() => S.setAimOn(true));
+    await waitFor(() => expect(sw).toHaveLength(7));
+    expect(sw[6]).toEqual({ on: true, region: "11" });
 
     // 스트리밍은 대화 질의만 — AI 모드 점검·시연 고정 질문은 기존 ASYNC(개발서버 b818af0)
     await act(async () => {

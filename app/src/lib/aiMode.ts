@@ -9,7 +9,10 @@
  * - 특보가 바뀌었는지와 관계없이 10분마다 묻는다(개발서버 8756667·5d4d40a — FUN-UFR-202001). 특보 서명(발효 특보 번호 정렬 해시)은 묻는 이유(FIRST·WARNING_CHANGED·SCHEDULED) 표시에만 쓴다.
  * - 발효 특보가 있으면 특보마다 따로 묻고(동시 4), 받은 답 = 그 특보 카드의 「AI 안내」. 특보가 없으면 한 번.
  */
-import type { BaseWire } from "./baseRegion";
+import type { Advisory, WeatherResponse } from "./contract/agent";
+import { baseToT3q, baseWire, type BaseRegion, type BaseWire } from "./baseRegion";
+import { activeAdvisories } from "./wxref";
+import { wxTargetOfT3q } from "./wxMatch";
 
 /** AI 모드 공통 질의(10-29 합의) — 개발서버 AiMode:Question 과 글자까지 같다 */
 export const AIM_Q =
@@ -48,6 +51,49 @@ export function aimSupported(base: BaseWire | null | undefined): boolean {
   if (!base) return false;
   if (base.level === "SIDO") return true;
   return base.level === "SIGUNGU" && AIM_SIGUNGU.has(base.code);
+}
+
+/**
+ * AI 모드가 점검할 지역 차례 — 기준지역 그 자체, 그다음 그 시·도(개발서버 aiModeCandidates — f8956b7, FUN-UFR-101002·201001·201002).
+ * 전국(없음)은 빈 목록 — 전국에서는 AI 모드를 쓸 수 없다
+ */
+export function aimCandidates(base: BaseRegion | null | undefined): BaseWire[] {
+  const self = baseWire(base);
+  if (!base || !self) return [];
+  return self.level === "SIDO" ? [self] : [self, { code: base.sido.code, name: base.sido.name, level: "SIDO" }];
+}
+
+/**
+ * 실제로 점검하는 지역 — 기준지역이 점검 대상에 없으면 그 시·도(시·군·구·읍·면·동에서도 AI 모드는 켜진 채 그 시·도로 점검,
+ * 화면설계서 v1.6 SCR-UNE-202001 ①-⑦). 전국이면 null
+ */
+export function aimTargetOf(base: BaseRegion | null | undefined): BaseWire | null {
+  return aimCandidates(base).find(aimSupported) ?? null;
+}
+
+/* ── 점검 요청 시각(개발서버 aiModeTarget nextCheckDelayMs — 7f64a48, FUN-UFR-202001) ── */
+
+/** 서버의 다음 점검 시각에서 이만큼 지난 뒤 묻는다 — 서버·화면 시계 차이와 판단 경계를 덮는다 */
+export const AIM_AFTER_DUE_MS = 3000;
+/** 서버 점검이 아직 끝나지 않아 같은 점검이 돌아왔을 때 다시 묻는 간격과 횟수(최대 3분) */
+export const AIM_RETRY_MS = 15_000;
+export const AIM_MAX_RETRIES = 12;
+/** 너무 잦은 호출을 막는 최소 간격 */
+export const AIM_MIN_DELAY_MS = 5000;
+
+/**
+ * 다음 요청까지 기다릴 시간 — 받은 점검의 다음 점검 시각이 지나자마자(+3초) 묻는다. 그 시각에 물었는데 같은 점검이 돌아오면
+ * 15초마다 다시(최대 3분), 다음 점검 시각을 모르면(결과 없음·통신 실패) 예전 간격(배경 지역 2분 · 그 밖 10분)
+ */
+export function aimNextDelayMs(o: { managed: boolean; nextCheckDe: string | null | undefined; same: boolean; retries: number; now: number }): number {
+  const fallback = o.managed ? AIM_READ_EVERY_MS : AIM_INTERVAL_MIN * 60_000;
+  const due = o.nextCheckDe ? new Date(o.nextCheckDe).getTime() : Number.NaN;
+  if (o.same && o.retries < AIM_MAX_RETRIES && !Number.isNaN(due) && due <= o.now) return AIM_RETRY_MS;
+  if (Number.isNaN(due)) return fallback;
+  const wait = due - o.now + AIM_AFTER_DUE_MS;
+  // 다음 점검 시각이 지났는데도 같은 점검만 돌아오면(서버가 멈춤) 더 조르지 않고 예전 간격으로
+  if (wait < AIM_MIN_DELAY_MS && o.same) return fallback;
+  return Math.max(AIM_MIN_DELAY_MS, wait);
 }
 
 /** 배경 점검 그룹 번호 — 없으면 -1(켜 둔 화면이 직접 점검) */
@@ -114,8 +160,43 @@ export interface AimResponse {
 }
 
 /** 경보 먼저, 같으면 최근 발효 순 — 특보 띠와 같은 차례 */
-export function sortAimWarnings(items: AimWarning[]): AimWarning[] {
+export function sortAimWarnings<T extends Pick<AimWarning, "level" | "effectiveDe">>(items: readonly T[]): T[] {
   return [...items].sort((a, b) => Number(b.level === "경보") - Number(a.level === "경보") || (b.effectiveDe ?? "").localeCompare(a.effectiveDe ?? ""));
+}
+
+/** 기준 시각에 보낼 특보 — 해제는 보내지 않는다(WarningChange). 변경은 그대로, 새로 뜬 것은 신규 */
+const changeOf = (a: Advisory) => (a.isNew ? "신규" : a.status === "변경" ? "변경" : null);
+/** 특보 한 건 → 점검의 특보 한 건(점검과 1분 확인이 같은 꼴로 견주게 — 개발서버 toAiModeWarning) */
+export const aimWarningOf = (a: Advisory): AimWarning => ({
+  // 구역 이름·발효 시각은 특보코드 칸(개발서버 WarningItem.AreaName·EffectiveDe), 없으면 구역 글·대표 시각
+  warningKey: a.id, kind: a.type, level: a.level, areaName: a.areaName ?? a.area, effectiveDe: a.effectiveAt ?? a.issuedAt ?? null, changeType: changeOf(a), ...(a.scenario ? { scenario: true } : {}),
+});
+
+/** 점검 지역에 걸린 특보 — 해제 제외, 특보 구역이 그 지역을 덮는 것만(화면 특보 줄과 같은 lib/wxMatch). 서버 점검과 화면 1분 확인이 같은 셈을 쓴다 */
+export function aimAdvisoriesFor(weather: WeatherResponse | null | undefined, base: BaseWire): Advisory[] {
+  const target = wxTargetOfT3q(baseToT3q(base));
+  return target === undefined ? [] : activeAdvisories(weather, target);
+}
+
+/**
+ * 특보별 질의의 답 → 특보별 안내 줄(개발서버 AiModeGuideRows — f8956b7). 질의가 성공한 특보는 답이 비어도 줄을 남긴다(안내 글 빈 문자열) —
+ * 창은 줄이 있고 글이 비면 「이 특보에 대한 AI 안내가 없습니다.」, 줄이 없으면(그 특보 질의 실패) 「AI 안내를 아직 받지 못했습니다.」로 가른다
+ */
+export function aimGuideRows(answered: { warning: Pick<AimWarning, "warningKey" | "kind" | "level" | "areaName">; answer: unknown }[], max = AIM_GUIDE_MAX): AimGuide[] {
+  return answered.map((x, n) => ({
+    sortNo: n, warningKey: x.warning.warningKey, kind: x.warning.kind, level: x.warning.level, areaName: x.warning.areaName,
+    message: (typeof x.answer === "string" ? x.answer.trim() : "").slice(0, max),
+  }));
+}
+
+/** AI 모드가 표출하는 브리핑 질의 타일 수 — 화면설계서 SCR-UNE-202001 10-④(개발서버 AiModeTileMax) */
+export const AIM_TILE_MAX = 4;
+/** 타일로 보일 브리핑 항목 — 사용자가 체크한 항목을 실행순서대로 상위 4건(개발서버 aiModeTiles) */
+export const aimTiles = <T,>(checked: readonly T[]): T[] => checked.slice(0, AIM_TILE_MAX);
+
+/** 특보 카드의 사유 배지 — 점검의 change_type 으로(시연 점검처럼 견줄 직전 점검이 없을 때 — 개발서버 changeBadge) */
+export function aimChangeBadge(changeType: string | null | undefined): "새 특보" | "특보 변경" | "특보 해제" | null {
+  return changeType === "신규" ? "새 특보" : changeType === "변경" ? "특보 변경" : changeType === "해제" ? "특보 해제" : null;
 }
 
 /** 「마지막 점검 HH:MM · 다음 점검 HH:MM」 — 개발서버 checkLine */

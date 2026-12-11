@@ -14,7 +14,7 @@ import { aimTone } from "@/lib/wxref";
 import { HELP_SECTIONS } from "@/lib/help";
 
 const session = vi.hoisted(() => ({ s: {} as Record<string, unknown> }));
-vi.mock("@/lib/session", () => ({ useSession: () => session.s, uid: (p: string) => `${p}x` }));
+vi.mock("@/lib/session", () => ({ useSession: () => session.s, uid: (p: string) => `${p}x`, isLocalWxFail: () => false }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => {}, replace: () => {} }), usePathname: () => "/explore" }));
 vi.mock("@/lib/briefing", async (orig) => ({ ...(await orig<typeof import("@/lib/briefing")>()), useBriefItems: () => [], useBriefingSet: () => ({ items: [], checked: [], loaded: true }) }));
 
@@ -99,7 +99,7 @@ describe("AI 모드 창 — 「시연 시나리오」 표지 · 끊김 표시(R4
       warnings, collectStatus: "SUCCESS", checkedDe: now, lastCheckDe: now, nextCheckDe: now },
   });
   it("시나리오 특보 카드 — 개발서버처럼 「시연 시나리오」 표지·「기상청 실시간 특보 끊음」 없이, AI 안내 = 그 특보 답", async () => {
-    session.s = { weather: cutOf("busan"), account: { id: "busan" }, cond: { base: BUSAN }, setAimOn: () => {} };
+    session.s = { weather: cutOf("busan"), account: { id: "busan" }, cond: { base: BUSAN }, aimOn: true, setAimOn: () => {} };
     aimApi.resp = view([{ warningKey: "SCN-BS-PRE-1", kind: "호우", level: "예비특보", areaName: "부산", effectiveDe: ON.startedAt, changeType: null, scenario: true }]);
     const { container } = render(<AiModeModal open onClose={() => {}} />);
     await act(async () => {});
@@ -109,14 +109,18 @@ describe("AI 모드 창 — 「시연 시나리오」 표지 · 끊김 표시(R4
     expect(container.querySelector(".aimx-guide")!.textContent).toBe("하천변 산책로 통제를 확인하십시오.");
   });
 
-  it("기상청 특보만이면(끊지 않은 계정) 표지·끊김 없음", async () => {
-    session.s = { weather: live([KMA]), account: { id: "busan" }, cond: { base: BUSAN }, setAimOn: () => {} };
+  it("기상청 특보만이면(끊지 않은 계정) 표지·끊김 없음 · 그 특보 질의를 받지 못했으면 「AI 안내를 아직 받지 못했습니다.」(개발서버 f8956b7)", async () => {
+    session.s = { weather: live([KMA]), account: { id: "busan" }, cond: { base: BUSAN }, aimOn: true, setAimOn: () => {} };
     aimApi.resp = view([{ warningKey: KMA.id, kind: "강풍", level: "주의보", areaName: "부산", effectiveDe: now, changeType: null }]);
     const { container } = render(<AiModeModal open onClose={() => {}} />);
     await act(async () => {});
     expect(container.querySelector(".scn-tag")).toBeNull();
     expect(container.textContent).not.toContain("끊음");
-    expect(container.querySelector(".aimx-guide")!.textContent).toBe("이 특보에 대한 별도 안내가 없습니다.");
+    expect(container.querySelector(".aimx-guide")!.textContent).toBe("AI 안내를 아직 받지 못했습니다. 10분마다 다시 확인합니다.");
+    expect(container.querySelector(".aimx-guide")!.classList.contains("is-pending")).toBe(true);
+    // 안내 줄이 없으면 AI 안내 이름표·참고 고지 줄도 없다
+    expect(container.querySelector(".aimx-label")).toBeNull();
+    expect(container.querySelector(".aimx-note")).toBeNull();
   });
 
   it("머리줄 AI 모드 단추 색 — 끊긴 계정에 덮는 특보가 없으면 녹색이 아니라 회색, 덮는 시나리오 특보가 있으면 단계 색", () => {

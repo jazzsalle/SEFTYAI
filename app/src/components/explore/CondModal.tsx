@@ -4,11 +4,11 @@ import { useEffect, useId, useState } from "react";
 import ExploreModal from "./ExploreModal";
 import { HOUR_OPTIONS, defaultPeriod, formatDate, formatTime, parseDateTime, parsePeriod } from "./period";
 import { useSession, type Cond } from "@/lib/session";
-import { COND_DISASTER_TYPES, COND_GROUPS, COND_ITEMS, COND_WARNING_KINDS, COND_WARNING_LEVELS } from "@/lib/library";
+import { COND_DAMAGE_ITEMS, COND_DISASTER_TYPES, COND_GROUPS, COND_ITEMS, COND_WARNING_KINDS, COND_WARNING_LEVELS, isDamageItem } from "@/lib/library";
 import type { DisasterType } from "@/lib/contract/agent";
 import { toKstIso } from "@/lib/format";
 
-type Group = (typeof COND_ITEMS)[number]["group"];
+type Group = (typeof COND_ITEMS)[number]["group"] | (typeof COND_DAMAGE_ITEMS)[number]["group"];
 /** 모달 안에서 고쳐 쓰는 수치 줄 — 체크와 사람이 치는 글자 그대로(개발서버 MeasureInput) */
 interface Measure {
   item: string;
@@ -22,29 +22,34 @@ interface Measure {
 /** 체크했고 숫자가 들어 있는 줄만 조건으로 친다(개발서버 isFilled) */
 export const isFilled = (m: Pick<Measure, "checked" | "value">) => m.checked && m.value.trim().length > 0 && !Number.isNaN(Number(m.value));
 
-/** 세션 조건 → 수치 줄 9개(개발서버 MeasureFields 차례) */
+/** 세션 조건 → 수치 줄 9개 + 피해 현황 2개(개발서버 MeasureFields · DamageFields 차례) */
 export function toMeasures(c: Pick<Cond, "conditions">): Measure[] {
-  return COND_ITEMS.map((f) => {
+  return [...COND_ITEMS, ...COND_DAMAGE_ITEMS].map((f) => {
     const v = c.conditions?.find((x) => x.item === f.item);
     return { item: f.item, label: f.label, unit: f.unit, group: f.group, checked: !!v, value: v ? String(v.value) : "" };
   });
 }
 
-/** 수치 줄 → 질의 조건(query_context.detail.conditions 로 나감 — 서버가 source_type MANUAL 을 붙인다). 채운 줄만 */
+/** 수치 줄 → 질의 조건(query_context.detail.conditions 로 나감 — 서버가 source_type MANUAL 을 붙인다). 채운 줄만. 피해 현황은 기준시각을 붙이지 않는다(개발서버 a65bfea) */
 export function fromMeasures(ms: Measure[], observedAt?: string): NonNullable<Cond["conditions"]> {
-  return ms.filter(isFilled).map((m) => ({ item: m.item, label: m.label, value: Number(m.value), unit: m.unit, ...(observedAt ? { observedAt } : {}) }));
+  return ms
+    .filter(isFilled)
+    .map((m) => ({ item: m.item, label: m.label, value: Number(m.value), unit: m.unit, ...(observedAt && m.group !== "DAMAGE" ? { observedAt } : {}) }));
 }
 
 /**
  * 기준지역이 전국이 되면 기상·수문 조건을 비운다(개발서버 withRegion — 설계 201002 「전국」 ③ · 201003 ⑥).
- * 「1시간 강우 50mm」는 어디서 50mm 인지가 붙어야 뜻이 생긴다 — 전국이면 가리킬 자리가 없는 숫자를 Agent 가 관측값으로 받아 쓴다
+ * 「1시간 강우 50mm」는 어디서 50mm 인지가 붙어야 뜻이 생긴다 — 전국이면 가리킬 자리가 없는 숫자를 Agent 가 관측값으로 받아 쓴다.
+ * 피해 현황은 기상·수문 조건이 아니라 전국에서도 남는다(개발서버 clearMeasures(…, true) — a65bfea)
  */
 export function useClearMeasuresOnNation() {
   const s = useSession();
   const nation = !s.cond.base;
-  const has = !!s.cond.conditions?.length;
+  const has = !!s.cond.conditions?.some((x) => !isDamageItem(x.item));
   useEffect(() => {
-    if (nation && has) s.setCond({ conditions: undefined });
+    if (!nation || !has) return;
+    const kept = (s.cond.conditions ?? []).filter((x) => isDamageItem(x.item));
+    s.setCond({ conditions: kept.length ? kept : undefined });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nation, has]);
 }
@@ -109,9 +114,9 @@ export default function CondModal({ onClose }: { onClose: () => void }) {
       if (from > to) return setError("발생기간의 시작이 끝보다 뒤입니다.");
     }
     const kw = keywords.split(",").map((x) => x.trim()).filter(Boolean);
-    // 칸을 꺼 두었으니 비어 있겠지만, 나가는 자리에서 한 번 더 턴다
+    // 칸을 꺼 두었으니 비어 있겠지만, 나가는 자리에서 한 번 더 턴다 — 피해 현황은 전국이어도 남긴다
     // 기상·수문 값은 [적용]을 누른 시각을 기준시각으로 찍는다(observed_at — 개발서버 67617f2 · FUN-UFR-102001)
-    const conditions = nationwide ? [] : fromMeasures(measures, toKstIso(new Date()));
+    const conditions = fromMeasures(nationwide ? measures.filter((m) => m.group === "DAMAGE") : measures, toKstIso(new Date()));
     // 지역은 그대로 두고 조건 칸은 모두 이 값으로 바꾼다(비운 칸은 undefined 로 — 이전 값이 남지 않게).
     // 기준시각은 개발서버 조건에 없는 칸이라 함께 비운다(예전 판이 남긴 값이 몰래 실리지 않게)
     s.setCond({
@@ -123,30 +128,35 @@ export default function CondModal({ onClose }: { onClose: () => void }) {
     onClose();
   };
 
-  const group = (g: Group) => (
-    <>
-      <p className={`cond-sub${nationwide ? " is-off" : ""}`}>{COND_GROUPS[g]}</p>
-      {measures.filter((m) => m.group === g).map((m) => (
-        <div className={`cond-measure${nationwide ? " is-off" : ""}`} key={m.item}>
-          <label className="cond-measure-check" htmlFor={`${id}-${m.item}`}>
-            <input type="checkbox" id={`${id}-${m.item}`} checked={m.checked} disabled={nationwide} onChange={() => patchMeasure(m.item, { checked: !m.checked })} />
-            {m.label}
-          </label>
-          <input
-            className="input cond-measure-value"
-            value={m.value}
-            inputMode="decimal"
-            placeholder={nationwide ? "" : "값 입력"}
-            disabled={nationwide}
-            aria-label={`${m.label} 값 (${m.unit})`}
-            // 숫자를 적으면 쓰겠다는 뜻이다 — 체크를 따로 누르게 하지 않는다
-            onChange={(e) => patchMeasure(m.item, { value: e.target.value, checked: e.target.value.length > 0 })}
-          />
-          <span className="cond-measure-unit">{m.unit}</span>
-        </div>
-      ))}
-    </>
-  );
+  // 전국이면 기상·수문 칸은 그대로 두고 손만 못 대게 한다. 피해 현황은 전국이어도 입력한다(개발서버 MeasureGroup disabled={false})
+  const group = (g: Group) => {
+    const off = nationwide && g !== "DAMAGE";
+    return (
+      <>
+        {/* 피해 현황은 위의 제목이 이미 그 이름이다 */}
+        {g !== "DAMAGE" && <p className={`cond-sub${off ? " is-off" : ""}`}>{COND_GROUPS[g]}</p>}
+        {measures.filter((m) => m.group === g).map((m) => (
+          <div className={`cond-measure${off ? " is-off" : ""}`} key={m.item}>
+            <label className="cond-measure-check" htmlFor={`${id}-${m.item}`}>
+              <input type="checkbox" id={`${id}-${m.item}`} checked={m.checked} disabled={off} onChange={() => patchMeasure(m.item, { checked: !m.checked })} />
+              {m.label}
+            </label>
+            <input
+              className="input cond-measure-value"
+              value={m.value}
+              inputMode="decimal"
+              placeholder={off ? "" : "값 입력"}
+              disabled={off}
+              aria-label={`${m.label} 값 (${m.unit})`}
+              // 숫자를 적으면 쓰겠다는 뜻이다 — 체크를 따로 누르게 하지 않는다
+              onChange={(e) => patchMeasure(m.item, { value: e.target.value, checked: e.target.value.length > 0 })}
+            />
+            <span className="cond-measure-unit">{m.unit}</span>
+          </div>
+        ))}
+      </>
+    );
+  };
 
   return (
     <ExploreModal
@@ -226,6 +236,10 @@ export default function CondModal({ onClose }: { onClose: () => void }) {
           <div className="cond-measures">{group("RAIN")}</div>
           <div className="cond-measures">{group("HYDRO")}{group("WEATHER")}</div>
         </div>
+
+        {/* 피해 현황 — 기상·수문이 아니라 전국이어도 입력할 수 있다(201003 ⑦ · 개발서버 a65bfea). 체크한 항목만 조건에 들어간다 */}
+        <h3 className="cond-group">피해 현황 (선택 입력)</h3>
+        <div className="cond-measures">{group("DAMAGE")}</div>
       </div>
     </ExploreModal>
   );

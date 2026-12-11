@@ -7,6 +7,7 @@ import type { Account } from "./config";
 import { isActive, locksBase, sourceLocksBase, type JobFull, type JobSource, type JobSummary, type T3qRef } from "./jobTypes";
 import { baseKey, basePilot, baseWire, defaultBase, type BaseRegion } from "./baseRegion";
 import { presetCondition, wireCondition, type CondPreset } from "./library";
+import { aimTargetOf } from "./aiMode";
 import { defaultPeriod } from "../components/explore/period";
 
 /** 체크 비우기 옵션 — 지난 상황 보관(D40)은 개발서버와 같게 뺐다(2026-11-19). 비우기는 늘 보관 없이 비운다.
@@ -128,7 +129,7 @@ interface SessionState {
   cond: Cond;
   /** 기준지역 밖의 조건(재난유형·기준시각·상황 상세정보) */
   setCond: (c: Partial<Omit<Cond, "base" | "region">>) => void;
-  /** 기준지역 바꾸기 — 답변 중에도 바꾼다(R62 — 늘 true). 바꾸면 특보 참조를 떼고, AI 모드를 켜 두었으면 끈다(R47) */
+  /** 기준지역 바꾸기 — 답변 중에도 바꾼다(R62 — 늘 true). 바꾸면 특보 참조를 뗀다. AI 모드는 전국으로 바꿀 때만 끄고, 그 밖에는 켠 채 새 지역으로 점검한다(개발서버 f8956b7) */
   setBase: (b: BaseRegion | null) => boolean;
   /**
    * 이 계정의 질의·응답이 진행 중(보내는 중이거나 작업이 대기·제출·답변 생성 중). 기준지역 잠금에는 이제 쓰지 않는다(R62).
@@ -151,7 +152,7 @@ interface SessionState {
   resetChecks: (prefix?: string, meta?: CheckArchiveMeta) => Promise<number>;
   toast: (m: string) => void;
   toastMsg: string | null;
-  /** AI 모드 켜짐 — 계정별로 저장(R47). 기준지역을 바꾸면 꺼진다 */
+  /** AI 모드 켜짐 — 이 화면의 것(적어 두지 않음 — R52). 전국으로 바꾸면 꺼진다 */
   aimOn: boolean;
   setAimOn: (v: boolean) => void;
   wxRef: Advisory | null;
@@ -181,6 +182,10 @@ export interface LiveAnswer {
 const Ctx = createContext<SessionState | null>(null);
 /** 화면 쪽 특보 조회 실패(fetch 실패·2xx 아님·계정 다름)로 만든 응답 — 서버가 답한 조회 실패와 가른다(참조 특보 떼기) */
 const LOCAL_WX_FAIL = new WeakSet<WeatherResponse>();
+/** 서버에 닿지 못해 화면이 만든 조회 실패인가 — AI 모드 1분 확인은 이때 들고 있던 확인을 버린다(개발서버 useAiMode catch → setLive(null)) */
+export const isLocalWxFail = (w: WeatherResponse | null | undefined) => !!w && LOCAL_WX_FAIL.has(w);
+/** AI 모드 켬/끔 기록의 지역 — 실제로 점검하는 지역(기준지역이 점검 대상에 없으면 그 시·도 — 개발서버 aiTarget). 전국이면 빈 글자 */
+const aimRegionOf = (b: BaseRegion | null | undefined) => aimTargetOf(b)?.code ?? baseKey(b);
 /** 로그인·세션 복원 때의 조건 — 기준지역은 계정 기본(지자체 = 자기 지역, 그 밖 = 전국), 발생기간은 최근 한 달(개발서버 defaultConditions), 나머지는 비움 */
 const condFor = (acc: Account): Cond => {
   const base = defaultBase(acc);
@@ -234,8 +239,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   accountRef.current = account;
   const aimOnRef = useRef(aimOn);
   aimOnRef.current = aimOn;
-  /** 서버 기록(FUN-UFR-907002)에 마지막으로 알린 AI 모드 켬/끔 — 같은 상태를 다시 알리지 않는다(개발서버 useAiMode loggedOnRef) */
+  /** 서버 기록(FUN-UFR-907002)에 마지막으로 알린 AI 모드 켬/끔과 그 지역 — 같은 상태를 다시 알리지 않는다(개발서버 useAiMode loggedOnRef · loggedRegionRef) */
   const aimLoggedRef = useRef(false);
+  const aimLoggedRegionRef = useRef("");
   const condRef = useRef(cond);
   condRef.current = cond;
 
@@ -251,10 +257,12 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const setAimOn = useCallback((v: boolean) => {
     aimOnRef.current = v;
     setAimOnS(v);
-    // 켬/끔 기록(FUN-UFR-907002, 개발서버 useAiMode) — 같은 상태는 다시 알리지 않는다
+    // 켬/끔 기록(FUN-UFR-907002, 개발서버 useAiMode) — 같은 상태는 다시 알리지 않는다. 지역 = 점검하는 지역(켤 때 정한 것으로 끈다)
     if (aimLoggedRef.current !== v) {
       aimLoggedRef.current = v;
-      logAimSwitch(v, baseKey(condRef.current.base));
+      const region = v ? aimRegionOf(condRef.current.base) : aimLoggedRegionRef.current;
+      aimLoggedRegionRef.current = v ? region : "";
+      logAimSwitch(v, region);
     }
     if (v) setWxRef(null);
   }, []);
@@ -286,6 +294,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     setCondS(condFor(r.account));
     setAimOnS(false);
     aimLoggedRef.current = false;
+    aimLoggedRegionRef.current = "";
     return r.account;
   }, []);
 
@@ -296,6 +305,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     setAimOnS(false);
     // 로그아웃은 화면을 떠나는 것 — 개발서버처럼 「끔」으로 기록하지 않는다
     aimLoggedRef.current = false;
+    aimLoggedRegionRef.current = "";
     setWeather(null);
     setWxRef(null);
     setJobs({});
@@ -421,17 +431,29 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const setCond = useCallback((c: Partial<Omit<Cond, "base" | "region">>) => setCondS((p) => ({ ...p, ...c })), []);
   const setBase = useCallback((b: BaseRegion | null) => {
     // 답변 중에도 바꿀 수 있다(개발서버 352a97c FUN-UFR-101002 — R62, 전 R32·R44 잠금 없앰). 이미 보낸 질문은 보낼 때의 기준지역으로 그대로 처리된다
-    // 기준지역이 바뀌어 AI 모드가 저절로 꺼지는 것도 「끔」 — 바뀌기 전 지역으로 기록(FUN-UFR-907002, 개발서버 useAiMode)
-    if (aimLoggedRef.current) {
-      aimLoggedRef.current = false;
-      logAimSwitch(false, baseKey(condRef.current.base));
-    }
     setCondS((p) => ({ ...p, base: b, region: basePilot(b) }));
     setWxRef(null);
-    // R47 — 기준지역을 바꾸면 AI 모드를 끝낸다(새 지역으로 따라가지 않음 — 다시 켜서 쓴다). 서버 점검은 사람 화면과 무관하게 끝까지 돌고 기록만 남는다(개발서버와 같음 — R52)
-    if (aimOnRef.current) {
-      aimOnRef.current = false;
-      setAimOnS(false);
+    // 기준지역을 바꿔도 AI 모드는 켜 둔 채 새 지역으로 바로 점검한다 — 전국만 끈다(개발서버 f8956b7 · 화면설계서 v1.6 SCR-UNE-202001 ①-⑦, FUN-UFR-201002).
+    // 앞 지역 점검 결과는 화면(useAiMode)이 버린다. 서버 점검은 사람 화면과 무관하게 끝까지 돌고 기록만 남는다(R52)
+    if (!b) {
+      // 전국으로 바꿔 저절로 꺼지는 것도 「끔」 — 켤 때 알린 지역으로 기록(FUN-UFR-907002, 개발서버 useAiMode)
+      if (aimLoggedRef.current) {
+        aimLoggedRef.current = false;
+        logAimSwitch(false, aimLoggedRegionRef.current);
+        aimLoggedRegionRef.current = "";
+      }
+      if (aimOnRef.current) {
+        aimOnRef.current = false;
+        setAimOnS(false);
+      }
+    } else if (aimLoggedRef.current) {
+      // 켠 채 점검 지역이 옮겨 갔으면 기록에도 「앞 지역 끔 · 새 지역 켬」(개발서버 useAiMode aiTarget 효과)
+      const next = aimRegionOf(b);
+      if (next !== aimLoggedRegionRef.current) {
+        logAimSwitch(false, aimLoggedRegionRef.current);
+        logAimSwitch(true, next);
+        aimLoggedRegionRef.current = next;
+      }
     }
     return true;
   }, []);

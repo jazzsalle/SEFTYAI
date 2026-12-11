@@ -37,7 +37,12 @@ export class KvConflict extends Error {
   }
 }
 
-/** 저장 (value === null → 지움) · baseRev 를 주면 판 확인 (0 = 아직 없어야 함) */
+/**
+ * 저장 (value === null → 지움) · baseRev 를 주면 판 확인 — 그 판일 때만 고친다(개발서버 ManualService.SaveEdits 회차 비교 — c0a56c1).
+ *  · baseRev > 0 — 서버가 그 판이어야 한다. 그 사이 누가 지웠으면(행 없음) 이것도 겹침(latest null) — 지운 것을 말없이 되살리지 않는다
+ *  · baseRev 0 — 아직 없어야 한다
+ *  · 없음 — 판을 보지 않고 덮어쓴다(브리핑 세트 등)
+ */
 export async function kvPut(scope: string, key: string, value: unknown, by: Account, baseRev?: number): Promise<KvItem | null> {
   await ensureSchema();
   const sql = db();
@@ -47,14 +52,27 @@ export async function kvPut(scope: string, key: string, value: unknown, by: Acco
     await sql.query("delete from sa_kv where scope = $1 and key = $2", [scope, key]);
     return null;
   }
-  const rows = (await sql.query(
-    `insert into sa_kv (scope, key, value, rev, updated_at, updated_by) values ($1, $2, $3::jsonb, 1, now(), $4)
-     on conflict (scope, key) do update set value = excluded.value, rev = sa_kv.rev + 1, updated_at = now(), updated_by = excluded.updated_by
-       where $5::int is null or sa_kv.rev = $5::int
-     returning rev, updated_at`,
-    [scope, key, json, by.name, baseRev ?? null],
-  )) as Row[];
-  if (!rows.length || (baseRev === 0 && (rows[0].rev as number) !== 1)) {
+  const rows = (
+    baseRev === undefined
+      ? await sql.query(
+          `insert into sa_kv (scope, key, value, rev, updated_at, updated_by) values ($1, $2, $3::jsonb, 1, now(), $4)
+           on conflict (scope, key) do update set value = excluded.value, rev = sa_kv.rev + 1, updated_at = now(), updated_by = excluded.updated_by
+           returning rev, updated_at`,
+          [scope, key, json, by.name],
+        )
+      : baseRev > 0
+        ? await sql.query(
+            `update sa_kv set value = $3::jsonb, rev = rev + 1, updated_at = now(), updated_by = $4
+             where scope = $1 and key = $2 and rev = $5::int returning rev, updated_at`,
+            [scope, key, json, by.name, baseRev],
+          )
+        : await sql.query(
+            `insert into sa_kv (scope, key, value, rev, updated_at, updated_by) values ($1, $2, $3::jsonb, 1, now(), $4)
+             on conflict (scope, key) do nothing returning rev, updated_at`,
+            [scope, key, json, by.name],
+          )
+  ) as Row[];
+  if (!rows.length) {
     const latest = (await kvGet(scope))[key] ?? null;
     throw new KvConflict(latest);
   }
