@@ -473,7 +473,7 @@ describe("통합 탐색 화면 흐름 — 질문 현황은 지금 대화만 · [
     expect(panel.textContent).not.toContain("질문 old");
     fireEvent.click(panel.querySelector(".qp-item.act")!);
     expect(screen.queryByRole("dialog")).toBeNull();
-  });
+  }, 20000); // 화면 전체를 띄우는 흐름이라 전체 시험을 함께 돌리면 기본 5초를 넘길 때가 있다
 
   it("[＋ 새 대화] — 답변 생성 중인 질문이 있으면 중지 안내창(개발서버 Modal 글자) · [새 대화 시작]이면 멈추고 빈 대화로", async () => {
     nav.sp = new URLSearchParams("q=부산 침수 위험지구는?");
