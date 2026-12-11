@@ -146,21 +146,32 @@ function prefixLength(code: string): number {
   return 10;
 }
 
-function regionMark(ref: GroupRef, cond: EffectiveCondition): string | null {
+/** 객체 지역이 조건 지역 밖이면 객체의 법정동 코드. 모르거나(null) 객체가 조건보다 넓은 단위면 판단하지 않는다(null) */
+function regionOutside(ref: GroupRef, cond: EffectiveCondition): string | null {
   if (!cond.regionCode) return null;
   const refCode = codeOf(ref.region?.admin_code);
   if (!refCode) return null;
   const condLen = prefixLength(cond.regionCode);
   if (prefixLength(refCode) < condLen) return null;
   if (refCode.startsWith(cond.regionCode.slice(0, condLen))) return null;
+  return refCode;
+}
+
+function regionMark(ref: GroupRef, cond: EffectiveCondition): string | null {
+  if (!regionOutside(ref, cond)) return null;
   return (typeof ref.region?.name === "string" && ref.region.name.trim()) || null;
 }
 
-function typeMark(ref: GroupRef, cond: EffectiveCondition): string | null {
+/** 유사사례(EVENT)의 재난유형이 조건과 하나도 겹치지 않으면 그 객체의 재난유형. 모르거나 조건이 전체면 null */
+function typeOutside(ref: GroupRef, cond: EffectiveCondition): string[] | null {
   if (ref.entity_type !== "EVENT" || cond.types.length === 0) return null;
   const own = strings(ref.disaster_types);
   if (own.length === 0) return null;
-  return own.some((t) => cond.types.includes(t)) ? null : own.join("·");
+  return own.some((t) => cond.types.includes(t)) ? null : own;
+}
+
+function typeMark(ref: GroupRef, cond: EffectiveCondition): string | null {
+  return typeOutside(ref, cond)?.join("·") ?? null;
 }
 
 /** 구분 표시 문구 — 없으면 빈 배열(문구는 개발서버 그대로 — 디자이너 확정 전 임시) */
@@ -172,6 +183,47 @@ export function mismatchMarks(ref: GroupRef, cond: EffectiveCondition | null | u
   const type = typeMark(ref, cond);
   if (type) marks.push(`다른 유형 · ${type}`);
   return marks;
+}
+
+/**
+ * 서버 연계로그에 적을 어긋남(개발서버 ResponseConsistency.Check — a11d572, FUN-UFR-302003). 화면 구분 표시(mismatchMarks)와 같은 규칙을 쓴다.
+ * 객체 ID·객체 종류·조건 값(지역이면 법정동 코드, 재난유형이면 쉼표로 이은 유형)·객체 값만 — 답 글·객체 이름 같은 원문은 담지 않는다.
+ * sent = 보낸 query_context, raw = T3Q 응답 봉투(또는 result). 같은 객체·같은 종류는 한 번만
+ */
+export interface ResponseIssue {
+  code: "REGION_MISMATCH" | "DISASTER_TYPE_MISMATCH";
+  objectId: string;
+  objectType: string | null;
+  expected: string | null;
+  actual: string | null;
+}
+
+export function responseIssues(sent: Record<string, unknown> | null | undefined, raw: unknown): ResponseIssue[] {
+  if (!isObject(raw)) return [];
+  const result = isObject(raw.result) ? raw.result : raw;
+  if (!Array.isArray(result.refs)) return [];
+  const used = isObject(result.context_used) ? result.context_used : {};
+  const cond = effectiveCondition(used.interpreted_conditions, sent ?? null);
+  const out: ResponseIssue[] = [];
+  const seen = new Set<string>();
+  for (const r of result.refs) {
+    if (!isObject(r)) continue;
+    const id = typeof r.entity_id === "string" && r.entity_id.trim() ? r.entity_id : null;
+    if (!id) continue;
+    const ref = r as unknown as GroupRef;
+    const type = typeof r.entity_type === "string" && r.entity_type.trim() ? r.entity_type : null;
+    const region = regionOutside(ref, cond);
+    if (region && !seen.has(`R|${id}`)) {
+      seen.add(`R|${id}`);
+      out.push({ code: "REGION_MISMATCH", objectId: id, objectType: type, expected: cond.regionCode, actual: region });
+    }
+    const own = typeOutside(ref, cond);
+    if (own && !seen.has(`T|${id}`)) {
+      seen.add(`T|${id}`);
+      out.push({ code: "DISASTER_TYPE_MISMATCH", objectId: id, objectType: type, expected: cond.types.join(","), actual: own.join(",") });
+    }
+  }
+  return out;
 }
 
 // ── 유사사례 한눈 요약 판단(FUN-UFR-401001) ──

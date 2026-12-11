@@ -103,6 +103,16 @@ const SCHEMA = [
   `alter table sa_agent_jobs add column if not exists retries int not null default 0`,
   // C9·D5 — 답을 받은 때 발효 중이던 기상청 특보(해제 제외, [{id,type,level,regionId}]). null = 모름(조회 실패·예전 작업)
   `alter table sa_agent_jobs add column if not exists wx_seen jsonb`,
+  // FUN-UFR-301009 — [중단]으로 T3Q 에 취소를 보낸 때(개발서버 CancelRequested). 보내기 전에 켜고, 거절·늦은 취소(ALREADY_COMPLETED)면 지운다.
+  // 끝날 때 이 값이 있고 답이 빈 SUCCESS 면 중단(CANCELLED)으로 닫는다(lib/cancelJudge)
+  `alter table sa_agent_jobs add column if not exists cancel_requested_at timestamptz`,
+  // FUN-UFR-301008 — 동시 한도(계정 4·전체 8)에 막혀 줄에서 기다리기 시작한 때. 비어 있는 QUEUED 는 곧 보낼 작업(스트림을 여는 사이)이라 「대기 중입니다.」를 보이지 않는다
+  `alter table sa_agent_jobs add column if not exists slot_wait_at timestamptz`,
+  // FUN-UFR-302003 — 응답 객체의 지역·재난유형이 보낸 조건과 어긋난 것(개발서버 ai_t3q_response_issue · a11d572). 객체 ID·조건 값·객체 값만, 원문은 남기지 않는다
+  `create table if not exists sa_t3q_issues (
+     id bigserial primary key, job_id text not null, request_id text, conversation_id text, conv_id text, turn_no int, account_id text not null,
+     issue_code text not null, object_id text not null, object_type text, expected text, actual text, created_at timestamptz not null default now())`,
+  `create index if not exists sa_t3q_issues_at on sa_t3q_issues (created_at desc)`,
   `create table if not exists sa_feedback (
      job_id text primary key, account_id text not null, response_id text, rating text not null, comment text,
      t3q_result jsonb, rated_at timestamptz not null default now())`,

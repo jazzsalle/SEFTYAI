@@ -2,6 +2,7 @@ import type { Advisory, WeatherResponse } from "./contract/agent";
 import { isSeaArea, wxCovers, type WxTarget } from "./wxMatch";
 import { SCN_LABEL, SCN_SOURCE } from "./scenario";
 import type { WxBulletin, WxBulletinHead, WxInfo } from "./wxBulletin";
+import type { AimWarning } from "./aiMode";
 
 /** [특보로 질문] 빠른질의 (목업 QQ-01~03) — 참조 특보와 함께 전송, presetKey 로 의도 고정 */
 export const WX_QQ = [
@@ -76,6 +77,24 @@ export interface WarnExtra { bulletins?: RefBulletin[]; weatherInfo?: RefInfo[] 
  */
 export function aimWarningsPayload(weather: WeatherResponse | null | undefined, advs: Advisory[]) {
   return advs.length ? warningsPayload(weather, advs) : null;
+}
+
+/**
+ * AI 모드가 참조하는 특보(점검이 근거로 삼은 발효 특보 전부 — 개발서버 aiModeReferenced · allWarningsRef, f8956b7)를 질의의 특보 칸으로.
+ * AI 모드 창에서 실행할 때와, 「기상특보 적용중」 태그가 있는 동안 직접 입력한 질문에 싣는다(FUN-UFR-301001 · 305002).
+ * 세션이 받은 특보 목록에 같은 열쇠(특보 id = warningKey)가 있으면 그 특보 값으로, 없으면 점검이 준 값으로 싣는다. 특보가 없으면 null — 칸을 보내지 않는다
+ */
+export function aimRefPayload(weather: WeatherResponse | null | undefined, warnings: readonly Pick<AimWarning, "warningKey" | "kind" | "level" | "areaName" | "effectiveDe" | "changeType" | "scenario">[]) {
+  if (!warnings.length) return null;
+  const byId = new Map((weather?.advisories ?? []).map((a) => [a.id, a]));
+  const advs: Advisory[] = warnings.map(
+    (w) =>
+      byId.get(w.warningKey) ?? {
+        id: w.warningKey, type: w.kind, level: w.level === "경보" || w.level === "주의보" ? w.level : "예비특보", area: w.areaName, areaName: w.areaName,
+        issuedAt: w.effectiveDe ?? "", effectiveAt: w.effectiveDe, status: "발효", changeType: w.changeType, ...(w.scenario ? { scenario: true } : {}),
+      },
+  );
+  return warningsPayload(weather, advs);
 }
 
 /** 통보문 본문을 기상청이 적은 대로 칸 이름만 앞에 붙여 잇는다 — 빈 칸은 건너뛰고 자르거나 요약하지 않는다(개발서버 bulletinText) */

@@ -5,7 +5,7 @@
  * 서버의 changeType 은 「그 특보에 대해 마지막으로 본 전이」라 「이번 점검에서 바뀐 것」과 다르고 해제는 아예 보내지 않는다.
  * 그래서 화면이 직전 점검(또는 1분 확인)과 이번 것의 특보를 견준다. 특보는 「종류 + 대상지역」 자리로 같다고 본다 —
  * 단계가 바뀌면(주의보 → 경보) 특보 키가 새로 생기기 때문이다.
- * 참조 구분선(referenceBreakText)·「기상특보 적용중」 태그는 다른 작업이라 옮기지 않았다.
+ * 참조 구분선(referenceBreakText)·「기상특보 적용중」 태그(AiTagText · aiTagTooltip · aiTagClearedText · keepsAiTag)도 여기(개발서버와 같은 파일 — f8956b7).
  */
 import { sortAimWarnings, type AimView, type AimWarning } from "./aiMode";
 
@@ -138,4 +138,67 @@ export function judgeCheck(seen: SeenWarnings | null, live: LiveWarnings | null,
     if (shouldAutoOpen(diff, view.warnings.length)) alert = diff;
   }
   return { seen: { code, checkId: view.checkId, warnings: view.warnings }, alert };
+}
+
+/** 「HH:MM」. 값이 없거나 읽을 수 없으면 「--:--」 */
+export function hhmm(value: string | Date | null | undefined): string {
+  if (!value) return "--:--";
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return "--:--";
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/**
+ * AI 모드에서 같은 대화에 이어 실행할 때 참조 특보가 바뀌었으면 대화에 남기는 구분선 글
+ * (화면설계서 v1.6 SCR-UNE-202001 ⑨⑩ 예외 · SCR-UNE-203001 「조건 변경」 예외, 기능분해도 V1.86 FUN-UFR-206001 — 개발서버 referenceBreakText).
+ * 바뀐 것이 없으면 null. 여러 종류가 함께 바뀌었으면 「{첫 변경} 외 {N}건」 — 첫 변경은 새 발효 → 단계 변경 → 해제 차례로 고른다
+ */
+export function referenceBreakText(prev: readonly AimWarning[], next: readonly AimWarning[], at: Date): string | null {
+  const d = diffWarnings(prev, next);
+  if (isQuiet(d)) return null;
+  const time = hhmm(at);
+  if (prev.length === 0) return `참조대상이 설정되었습니다 · ${warningsLabel(next)} · ${time}`;
+  if (next.length === 0) return `참조대상이 해제되었습니다 · ${warningsLabel(prev)} · ${time}`;
+  const kinds = [d.added.length > 0, d.changed.length > 0, d.lifted.length > 0].filter(Boolean).length;
+  if (kinds > 1) {
+    const first = d.added.length > 0 ? `${warningName(sortAimWarnings(d.added)[0])} 발효` : `${warningName(d.changed[0].from)} → ${warningName(d.changed[0].to)}`;
+    const total = d.added.length + d.changed.length + d.lifted.length;
+    return `참조대상이 변경되었습니다 · ${first} 외 ${total - 1}건 · ${time}`;
+  }
+  if (d.added.length > 0) return `참조대상이 변경되었습니다 · ${warningsLabel(d.added)} 발효 · ${time}`;
+  if (d.changed.length > 0) {
+    const c = d.changed[0];
+    const more = d.changed.length > 1 ? ` 외 ${d.changed.length - 1}건` : "";
+    return `참조대상이 변경되었습니다 · ${warningName(c.from)} → ${warningName(c.to)}${more} · ${time}`;
+  }
+  return `참조대상이 변경되었습니다 · ${warningsLabel(d.lifted)} 해제 · ${time}`;
+}
+
+/*
+ * AI 모드 참조대상 태그 「기상특보 적용중」 — 기능분해도 V1.86 FUN-UFR-305002 · 203002, 화면설계서 v1.6 SCR-UNE-203001 「참조대상 설정」 ② ⑥~⑨·예외.
+ * AI 모드 창에서 실행할 때만 그때 발효 중인 특보 전부를 태그 1개로 보인다. 태그가 있는 동안에는 직접 입력한 질문에도 그 특보를 싣는다
+ * (AI 모드 창에서 마지막으로 실행한 때의 특보). × 로 한꺼번에 해제한다.
+ */
+
+/** 태그 글 */
+export const AiTagText = "기상특보 적용중";
+
+/** 마우스·초점 시 툴팁 — 「적용 중인 특보 {N}건」, 줄마다 「{특보명} · {발효시각} 발효」(경보 먼저 → 최근 발효) */
+export function aiTagTooltip(warnings: readonly AimWarning[]): string {
+  return [`적용 중인 특보 ${warnings.length}건`, ...sortAimWarnings(warnings).map((w) => `${warningName(w)} · ${hhmm(w.effectiveDe)} 발효`)].join("\n");
+}
+
+/** 태그 × 로 해제했을 때 대화에 남기는 구분선 글 */
+export function aiTagClearedText(warnings: readonly AimWarning[], at: Date): string {
+  return `참조대상이 해제되었습니다 · ${warningsLabel(warnings)} · ${hhmm(at)}`;
+}
+
+/**
+ * 점검 결과가 바뀐 뒤에도 태그를 둘지 — AI 모드 태그일 때 특보가 모두 해제되면 숨긴다(SCR-UNE-203001 ② 예외).
+ * 특보 조회에 실패한 점검은 해제가 아니므로 태그를 그대로 둔다
+ */
+export function keepsAiTag(latest: { collectStatus: string | null; warnings: AimWarning[] } | null): boolean {
+  if (latest === null || latest.collectStatus === "FAILED") return true;
+  return latest.warnings.length > 0;
 }

@@ -25,7 +25,7 @@ const SHOW_SOPBAR = false;
 import { openHelp } from "./HelpCenter";
 import AiModeModal from "./explore/AiModeModal";
 import { AUTODEMO_START_EVENT, autoDemoBus, useAutoDemoBus } from "@/lib/autoDemoBus";
-import { useAskLock } from "@/lib/askLock";
+import { useAskActivity } from "@/lib/askLock";
 import FontSize from "./FontSize";
 import { takeNotice } from "./account/PasswordModal";
 import SkipLink from "./SkipLink";
@@ -219,8 +219,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const [aimDenied, setAimDenied] = useState(false);
   /** 자동 시연(R54) — 가상 특보로 받아 둔 AI 모드 점검·창 열림 */
   const demo = useAutoDemoBus();
-  // 질문 칸이 막혀 있으면(개별 넷·브리핑 중) 자동 시연도 시작하지 않는다(개발서버 SearchPage — R57)
-  const askLocked = useAskLock().locked;
+  // 브리핑 세트가 도는 동안은 자동 시연을 시작하지 않는다(개발서버 SearchPage disabled={autoDemo.phase !== 'idle' || briefingRunning} — 질문 칸 잠금은 없앴다, 7405094)
+  const briefingRunning = useAskActivity().briefingRunning;
   // 사용자 메뉴 — 바깥 누름·Escape 로 닫는다(Escape 면 손잡이로 초점, 개발서버 UserMenu)
   const userRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -287,7 +287,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           {explore && (
             <>
               <DemoModePill />
-              <button type="button" className="demo-mode-btn gnb-demo" disabled={demo.running || askLocked} onClick={() => window.dispatchEvent(new CustomEvent(AUTODEMO_START_EVENT))}>
+              <button type="button" className="demo-mode-btn gnb-demo" disabled={demo.running || briefingRunning} onClick={() => window.dispatchEvent(new CustomEvent(AUTODEMO_START_EVENT))}>
                 자동 시연
               </button>
             </>

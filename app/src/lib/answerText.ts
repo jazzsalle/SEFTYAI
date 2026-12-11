@@ -158,7 +158,8 @@ export const REOPENED_FAILED = "답변을 받지 못한 질문입니다.";
 export function failureText(state: string, reopened = false): string {
   if (reopened) return REOPENED_FAILED;
   if (state === "TIMEOUT") return "질의가 제한 시간을 넘겼습니다. 조건을 좁혀 다시 시도하세요.";
-  if (state === "CANCELLED") return "질의를 취소했습니다.";
+  // [중단]한 질문(개발서버 answerQueue StoppedTurnText — FUN-UFR-301009)
+  if (state === "CANCELLED") return "답변 생성을 중단했습니다.";
   return ANSWER_FAILED;
 }
 

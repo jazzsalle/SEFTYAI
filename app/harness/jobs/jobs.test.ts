@@ -103,14 +103,24 @@ describe("질의 작업 엔진", () => {
     expect(r.t3q_request_id).not.toBe("lost-request-id");
   });
 
-  it("작업 한도 8분(R57 — 개발서버 AgentJobs MaxDurationMinutes) — 질문한 때부터 세고, 넘기면 시간 초과 · 기록은 개발서버 글자 그대로", async () => {
+  it("작업 한도 8분(R57 — 개발서버 AgentJobs MaxDurationMinutes) — 상류에 보낸 때부터 세고(줄에서 기다린 시간은 넣지 않는다 — 7405094), 넘기면 시간 초과 · 기록은 개발서버 글자 그대로", async () => {
     expect(J.HARD_TIMEOUT_MS).toBe(8 * 60_000);
     expect(J.TIMEOUT_ERROR).toBe("8분 안에 끝나지 않았습니다.");
     const j = await J.submitJob(inje, { question: "8분 시험", source: "USER", noCache: true });
-    await sql.query("update sa_agent_jobs set state = 'QUEUED', t3q_request_id = null, submitted_at = null, created_at = now() - interval '7 minutes 50 seconds' where id = $1", [j.id]);
-    await J.getJob(inje, j.id);
-    expect((await row(j.id)).state).not.toBe("TIMEOUT"); // 8분 안 — 보낸다
+    // 줄에서 8분 넘게 기다렸어도 아직 보내지 않았으면 시간 초과가 아니다 — 보낸다(개발서버 7405094: 8분은 시작한 때부터)
     await sql.query("update sa_agent_jobs set state = 'QUEUED', t3q_request_id = null, submitted_at = null, created_at = now() - interval '8 minutes 10 seconds' where id = $1", [j.id]);
+    await J.getJob(inje, j.id);
+    const queued = await row(j.id);
+    expect(queued.state).not.toBe("TIMEOUT");
+    expect(queued.t3q_request_id).toBeTruthy(); // 보냈다
+    // 보낸 지 7분 50초 — 상류가 아직 진행 중(재생: 처음 두 번은 202)이면 기다린다
+    const sent = (ago: string) =>
+      sql.query(`update sa_agent_jobs set state = 'RUNNING', t3q_request_id = $2, submitted_at = now() - interval '${ago}', created_at = now() - interval '20 minutes', last_polled_at = null, finished_at = null, error_code = null where id = $1`, [j.id, queued.t3q_request_id]);
+    await sent("7 minutes 50 seconds");
+    await J.getJob(inje, j.id);
+    expect((await row(j.id)).state).toBe("RUNNING");
+    // 보낸 지 8분 10초 — 시간 초과
+    await sent("8 minutes 10 seconds");
     await J.getJob(inje, j.id);
     const r = await row(j.id);
     expect(r.state).toBe("TIMEOUT");

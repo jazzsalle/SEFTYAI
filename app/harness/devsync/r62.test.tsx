@@ -64,7 +64,7 @@ describe("규칙 함수(lib/dialogue — 개발서버 search/lib/dialogue.ts 글
     expect(recentDone(done.slice(0, 5), 2)).toHaveLength(5);
   });
 
-  it("대화의 진행 상황(개발서버 activity) — 개별 질문은 대기 없이 모두 답변 생성 중, 차례가 오지 않은 브리핑 항목(보내는 중·QUEUED)만 대기 · 끝난 것·접수 실패는 세지 않는다", () => {
+  it("대화의 진행 상황(개발서버 activity) — 개별 질문은 대기열에서 기다릴 때만 대기, 차례가 오지 않은 브리핑 항목(보내는 중·QUEUED)은 대기 · 끝난 것·접수 실패·중단은 세지 않는다", () => {
     const st: Record<string, string> = { a: "RUNNING", b: "SUBMITTED", c: "QUEUED", d: "DONE", e: "CANCELLED", f: "RUNNING", g: "QUEUED" };
     const G = { id: "b1" };
     const act = activityOf(
@@ -76,6 +76,9 @@ describe("규칙 함수(lib/dialogue — 개발서버 search/lib/dialogue.ts 글
     );
     // 개별: a·b·c(QUEUED)·보내는 중 = 답변 생성 중 4 · 브리핑: f = 답변 생성 중, g(QUEUED)·보내는 중 = 대기 2
     expect(act).toEqual({ running: 5, waiting: 2, jobIds: ["a", "b", "c", "f", "g"] });
+    // 통합 대기열(개발서버 7405094) — 개별 질문도 대기열에서 차례를 기다리면(서버가 「대기 중입니다.」로 둔 QUEUED) 대기, [중단]을 받아들인 작업은 세지 않는다
+    const more = { waitingOf: (id: string) => id === "c", stoppedOf: (id: string) => id === "a" };
+    expect(activityOf([{ jobId: "a" }, { jobId: "b" }, { jobId: "c" }, { jobId: "f", group: G }], (id) => st[id], more)).toEqual({ running: 2, waiting: 1, jobIds: ["b", "c", "f"] });
   });
 
   it("기준지역 변경 판정(개발서버 planRegionChange — f8956b7, tests/regionChange 이식) — 전국 변경 확인 · 같은 시·도 유지 · 진행 중이면 기준지역 변경 확인 · 그 밖은 바로", () => {
@@ -421,8 +424,8 @@ describe("질문 현황(FUN-UFR-301010 — 개발서버 AskList · useAskList)",
     expect(qs).not.toContain("질문 d23"); // 오래된 것부터 목록에서만 뺀다
     expect(qs[qs.length - 1]).toBe("질문 x1"); // 먼저 끝난 것이 위 — 막 그만둔 것이 맨 아래
     expect(done[done.length - 1].querySelector(".qp-m")?.textContent).toBe("브리핑 · 중단");
-    // 대화 질문을 그만둔 것은 개발서버처럼 실패로 센다
-    expect(done[done.length - 2].querySelector(".qp-m")?.textContent).toBe("이어서 묻기 · 실패");
+    // 대화 질문을 중단한 것도 실패가 아니라 「중단」으로 따로 적는다(개발서버 useAskList — 7405094 「사람이 중단한 질문은 실패가 아니다」)
+    expect(done[done.length - 2].querySelector(".qp-m")?.textContent).toBe("이어서 묻기 · 중단");
     expect(done[0].querySelector(".qp-m")?.textContent).toBe("이어서 묻기 · 1초");
     expect([...panel.querySelectorAll(".qp-chip")].map((c) => c.textContent)).toEqual(["전체 20", "진행 중 2", "완료 16", "실패·중단 2"]);
   });

@@ -69,7 +69,8 @@ describe("대상 링크 맞춤(sameThing·isRefId·mappable)", () => {
 describe("실패 안내 문구(failureText)", () => {
   it("개발서버와 같은 문장", () => {
     expect(failureText("TIMEOUT")).toBe("질의가 제한 시간을 넘겼습니다. 조건을 좁혀 다시 시도하세요.");
-    expect(failureText("CANCELLED")).toBe("질의를 취소했습니다.");
+    // 사람이 중단한 질문(개발서버 StoppedTurnText — 7405094, FUN-UFR-301009)
+    expect(failureText("CANCELLED")).toBe("답변 생성을 중단했습니다.");
     expect(failureText("LOST")).toBe("답변을 불러오지 못했습니다.");
     expect(failureText("FAILED")).toBe("답변을 불러오지 못했습니다.");
   });

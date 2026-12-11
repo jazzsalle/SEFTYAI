@@ -1,5 +1,4 @@
 "use client";
-import { useAskLock } from "@/lib/askLock";
 import "./wx.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
@@ -57,8 +56,6 @@ const splitStep = (title: string): [string, string] => {
 export default function WxDetailModal({ mine, onClose }: { mine: Advisory[]; onClose: () => void }) {
   const s = useSession();
   const { weather, cond } = s;
-  // 질문을 더 받을 수 없을 때(넷이 다 돌거나 브리핑 중 — 개발서버 AlertDetailModal askDisabled · R57)
-  const askLocked = useAskLock().locked;
   const router = useRouter();
   const path = usePathname();
   const [detail, setDetail] = useState<WxDetailResponse | null>(null);
@@ -150,7 +147,8 @@ export default function WxDetailModal({ mine, onClose }: { mine: Advisory[]; onC
         ) : (
           <ul className="wx-list">
             {mine.map((a) => {
-              const lockedAsk = askLocked || (loading && !detail);
+              // 질문 수는 막지 않는다(개발서버 통합 대기열 — 7405094). 상세를 처음 읽는 동안만(통보문을 함께 싣기 위해)
+              const lockedAsk = loading && !detail;
               return (
                 <li key={a.id} className="wx-item">
                   <span className={`wx-badge${a.level === "주의보" ? " wx-badge--watch" : ""}`}>{wxLabel(a)}</span>
@@ -177,7 +175,7 @@ export default function WxDetailModal({ mine, onClose }: { mine: Advisory[]; onC
                       type="button"
                       className="wx-apply wx-apply--ask"
                       disabled={lockedAsk}
-                      title={askLocked ? "진행 중인 질문이 끝난 뒤 보낼 수 있습니다" : `${wxLabel(a)} 기준으로 바로 묻습니다`}
+                      title={`${wxLabel(a)} 기준으로 바로 묻습니다`}
                       onClick={() => ask(a)}
                     >
                       이 특보로 질의

@@ -7,6 +7,7 @@ import { BRIEFING_RULES } from "@/lib/briefingSet";
 import { useAutoDemoBus } from "@/lib/autoDemoBus";
 import { AIM_SLIDE_MS, aimChangeBadge, aimCheckLine, aimTiles, sortAimWarnings, type AimView, type AimWarning } from "@/lib/aiMode";
 import { warningsLabel } from "@/lib/aiModeChanges";
+import { aimViewBus } from "@/lib/aimViewBus";
 import { useAiMode, type AimChanges } from "./useAiMode";
 import ExploreModal from "./ExploreModal";
 import "./AiModeModal.css";
@@ -35,6 +36,10 @@ export default function AiModeModal({ open, onClose, onAutoOpen, demo = null }: 
   const aim = useAiMode(s.aimOn);
   /** 처음 보일 카드 — 저절로 뜨면 바뀐 특보 중 첫 카드, 머리줄로 열면 첫 카드(null) */
   const [startKey, setStartKey] = useState<string | null>(null);
+
+  // 통합 탐색이 AI 모드 실행(참조 특보·정보 기준시각)과 「기상특보 적용중」 태그 숨김에 쓴다(개발서버 demoAiMode ?? aiMode.status — lib/aimViewBus)
+  const shownView = demo ?? aim.status;
+  useEffect(() => aimViewBus.set(shownView), [shownView]);
 
   const seenAlert = useRef(aim.alertSeq);
   useEffect(() => {

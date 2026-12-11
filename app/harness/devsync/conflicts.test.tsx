@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-// 예전 결정과 부딪히던 넷을 개발서버(kjw 998facb)대로(R57) — 질문 칸 잠금 · 남은 시간·[시간 연장] · (작업 8분은 harness/jobs) · 누리집 띠.
+// 예전 결정과 부딪히던 넷을 개발서버(kjw 998facb)대로(R57) — 질문 칸(통합 대기열 뒤로 잠그지 않음 — 7405094) · 남은 시간·[시간 연장] · (작업 8분은 harness/jobs) · 누리집 띠.
 // npx vitest run harness/devsync
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { askLockOf, countRunning, MAX_PARALLEL } from "@/lib/askLock";
+import { askActivityOf, countRunning } from "@/lib/askLock";
 import { formatLeft, SessionCountdown } from "@/components/account/SessionCountdown";
 import GovMasthead from "@/components/GovMasthead";
 
@@ -14,41 +14,47 @@ vi.mock("@/components/briefing/BriefingSettingsModal", () => ({ openBriefingSett
 
 afterEach(cleanup);
 
-describe("질문 칸 잠금(개발서버 SearchPage askLocked)", () => {
+describe("질문 칸은 막지 않는다(개발서버 7405094 통합 대기열 — 전의 askLocked 없앰)", () => {
   const st: Record<string, string> = { a: "RUNNING", b: "QUEUED", c: "SUBMITTED", d: "RUNNING", e: "DONE", f: "FAILED" };
   const of = (id: string) => st[id];
 
-  it("개별 질문 넷이 다 돌면 막는다 — 끝난 것·접수 실패·상태를 모르는 턴은 세지 않는다", () => {
-    expect(MAX_PARALLEL).toBe(4);
+  it("도는 질문 수를 개별·브리핑 따로 센다 — 끝난 것·접수 실패·상태를 모르는 턴·[중단]을 받아들인 작업은 세지 않는다", () => {
     const three = [{ jobId: "a" }, { jobId: "b" }, { jobId: "c" }, { jobId: "e" }, { jobId: "f" }, { jobId: "zz" }, { jobId: "", error: "접수 실패" }];
     const n3 = countRunning(three, of);
     expect(n3).toEqual({ single: 3, briefing: 0 });
-    expect(askLockOf(n3)).toEqual({ running: true, briefingRunning: false, locked: false, free: 1 });
-    const n4 = countRunning([...three, { jobId: "", pending: true }], of);
-    expect(askLockOf(n4).locked).toBe(true);
-    expect(askLockOf(n4).free).toBe(0);
-  });
-
-  it("브리핑 세트가 하나라도 돌면 개별 질문이 없어도 막는다 · 다 끝나면 풀린다", () => {
+    expect(askActivityOf(n3)).toEqual({ running: true, briefingRunning: false });
+    expect(countRunning(three, of, (id) => id === "a")).toEqual({ single: 2, briefing: 0 });
     const g = { id: "b1", no: 1, total: 4, title: "현재 상황 브리핑" };
-    const running = countRunning([{ jobId: "d", group: g }, { jobId: "e", group: g }], of);
-    expect(running).toEqual({ single: 0, briefing: 1 });
-    expect(askLockOf(running)).toMatchObject({ running: false, briefingRunning: true, locked: true });
-    expect(askLockOf(countRunning([{ jobId: "e", group: g }, { jobId: "f", group: g }], of)).locked).toBe(false);
+    const brief = countRunning([{ jobId: "d", group: g }, { jobId: "e", group: g }], of);
+    expect(brief).toEqual({ single: 0, briefing: 1 });
+    expect(askActivityOf(brief)).toEqual({ running: false, briefingRunning: true });
+    expect(askActivityOf(countRunning([{ jobId: "e", group: g }, { jobId: "f", group: g }], of))).toEqual({ running: false, briefingRunning: false });
   });
 
-  it("막히면 질문 칸·[질의]가 잠기고 단추는 「질의 중…」, 안내 글은 「질문을 입력하세요.」만 · [브리핑 세트]도 막는다", async () => {
+  it("질문 칸·[질의]·[브리핑 세트]는 잠그지 않는다 — 단추는 늘 「질의」, 안내 글은 「질문을 입력하세요.」만", async () => {
     const { default: Composer } = await import("@/components/explore/Composer");
-    const props = { onAsk: async () => {}, onBriefing: () => {}, onLibrary: () => {} };
-    const { rerender } = render(<Composer {...props} />);
+    render(<Composer onAsk={async () => {}} onBriefing={() => {}} onLibrary={() => {}} />);
     const box = screen.getByPlaceholderText("질문을 입력하세요.") as HTMLTextAreaElement;
     expect(box.disabled).toBe(false);
     expect(screen.queryByText(/다른 질문도 이어서 보낼 수 있습니다/)).toBeNull();
     expect(screen.getByRole("button", { name: "질의" })).toBeTruthy();
-    rerender(<Composer {...props} locked briefDisabled />);
-    expect((screen.getByPlaceholderText("질문을 입력하세요.") as HTMLTextAreaElement).disabled).toBe(true);
-    expect((screen.getByRole("button", { name: "질의 중…" }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole("button", { name: "브리핑 세트" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: "질의 중…" })).toBeNull();
+    expect((screen.getByRole("button", { name: "브리핑 세트" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("AI 모드 참조대상 태그 「기상특보 적용중」 — 툴팁에 적용 중인 특보, × 로 푼다(개발서버 QueryBox aiTag)", async () => {
+    const { default: Composer } = await import("@/components/explore/Composer");
+    const onDrop = vi.fn();
+    const w = { warningKey: "k1", kind: "호우", level: "경보", areaName: "부산", effectiveDe: "2026-12-11T05:00:00.000Z", changeType: null };
+    const { rerender } = render(<Composer onAsk={async () => {}} onBriefing={() => {}} onLibrary={() => {}} aiTag={[w]} onDropAiTag={onDrop} />);
+    expect(screen.getByText("참조대상")).toBeTruthy();
+    const tag = screen.getByText("기상특보 적용중", { exact: false });
+    expect(tag.getAttribute("title")?.split("\n")[0]).toBe("적용 중인 특보 1건");
+    fireEvent.click(screen.getByRole("button", { name: "기상특보 적용중 참조 해제" }));
+    expect(onDrop).toHaveBeenCalledTimes(1);
+    // 특보가 없으면 태그 줄을 내지 않는다
+    rerender(<Composer onAsk={async () => {}} onBriefing={() => {}} onLibrary={() => {}} aiTag={[]} />);
+    expect(screen.queryByText("기상특보 적용중", { exact: false })).toBeNull();
   });
 });
 

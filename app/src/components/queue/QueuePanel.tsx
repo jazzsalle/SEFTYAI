@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useSession } from "@/lib/session";
 import { askBad, askElapsed, askEntriesOf, QUEUE_EMPTY, QUEUE_FILTERS, type AskEntry, type AskTurn, type QueueFilter } from "@/lib/queueList";
 import { recentDone } from "@/lib/dialogue";
+import { WaitingText } from "@/lib/answerQueue";
 import "./queue.css";
 
 /**
@@ -73,7 +74,8 @@ export default function QueuePanel({ open, setOpen, turns, selectedId, onPick, b
       <span className="answer-spinner" aria-hidden="true" />
       <span className="qp-txt">
         <span className="qp-q">{e.question}</span>
-        <span className="qp-m">{e.origin} · {askElapsed(e.elapsedMs)}</span>
+        {/* 줄에서 기다리는 질문은 경과 대신 「대기 중입니다.」(개발서버 AskList — 7405094, FUN-UFR-301008) */}
+        <span className="qp-m">{e.origin} · {e.waiting ? WaitingText : askElapsed(e.elapsedMs)}</span>
       </span>
     </>
   );

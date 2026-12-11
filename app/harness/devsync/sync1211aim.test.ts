@@ -1,7 +1,7 @@
 // 개발서버 38f179b → origin/dev 따라잡기(12/11) — AI 모드·기상특보·재난상황 조건·대응절차 저장.
 // 개발서버 tests/aiModeChanges · aiModeTiming · aiModeView · regionChange(aiModeCandidates) · staleness · regionMark ·
 // damageConditions · warningLevels · editsSync · helpStatus 를 우리 함수에 옮겼다(글자·값 그대로, 우리 꼴만 맞춤).
-// 참조 구분선(referenceBreakText)·특보 띠 응답 옮기기(toAiModeWarning 의 띠 칸)는 다른 작업이라 옮기지 않았다.
+// 참조 구분선(referenceBreakText)·「기상특보 적용중」 태그는 harness/devsync/sync1211conv 에서 본다. 특보 띠 응답 옮기기(toAiModeWarning 의 띠 칸)는 다른 작업이라 옮기지 않았다.
 // npx vitest run harness/devsync/sync1211aim
 import { describe, expect, it } from "vitest";
 import {

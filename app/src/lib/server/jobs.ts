@@ -7,6 +7,8 @@ import { SCN_SOURCE } from "../scenario";
 import { fetchLiveAdvisories } from "./kma";
 import { traceAdd } from "./kvStore";
 import { demoFor, t3qData } from "./demoMode";
+import { CANCEL_SETTLE_MS, cancelAccepted, cancelLate, emptySuccess, replyCancelled } from "../cancelJudge";
+import { responseIssues } from "../dataGroups";
 
 /**
  * 질의 작업 (R1·R2·R8·R22) — T3Q Agent ASYNC 를 Neon 작업 표로 감싼다.
@@ -56,6 +58,10 @@ export interface Job {
   elapsed_ms: number | null;
   /** C9·D5 — 답을 받은 때(DONE 으로 끝낼 때) 발효 중이던 기상청 특보(해제 제외). null = 모름(조회 실패·지연, 열을 만들기 전 작업, 재사용 사본) */
   wx_seen: WxSeen[] | null;
+  /** [중단]으로 T3Q 에 취소를 보낸 때 — 받아들여진 취소만 남는다(FUN-UFR-301009, lib/cancelJudge). 열을 만들기 전 작업은 없음 */
+  cancel_requested_at?: string | null;
+  /** 동시 한도에 막혀 줄에서 기다리기 시작한 때(FUN-UFR-301008). 비어 있는 QUEUED = 곧 보낼 작업 */
+  slot_wait_at?: string | null;
   /** 재사용(cached_from)이면 원래 답을 받은 시각 = 원본 작업의 finished_at(D5), 재사용이 아니면 null. DB 열이 아니라 읽을 때 붙인다 */
   source_finished_at?: string | null;
   /** 재사용이면 원래 답을 받은 때의 특보(원본 작업의 wx_seen), 재사용이 아니면 null. DB 열이 아니라 읽을 때 붙인다 */
@@ -79,13 +85,19 @@ const POLL_THROTTLE_MS = 2500;
 const POLL_TIMEOUT_MS = 8000;
 const SUBMIT_TIMEOUT_MS = 12000;
 /**
- * 작업 한도 8분 — 질문한 때(created_at)부터 센다(개발서버 appsettings T3Q:AgentJobs MaxDurationMinutes 8 · AgentJobPoller job.CreatedAt — R57).
- * 대기열(QUEUED)에서 기다린 시간도 같은 시계에 든다(개발서버는 대기열 없이 바로 보냄). 넘기면 TIMEOUT, 기록은 개발서버 글자 그대로
+ * 작업 한도 8분 — 상류에 보낸 때(submitted_at)부터 센다(개발서버 appsettings T3Q:AgentJobs MaxDurationMinutes 8 — R57).
+ * 줄(QUEUED)에서 기다린 시간은 넣지 않는다 — 개발서버 통합 대기열(FUN-UFR-301008 · 7405094)은 차례가 온 때 질의를 시작하므로
+ * 기다리던 질문이 시작도 하기 전에 시간 초과로 끝나지 않는다. 넘기면 TIMEOUT, 기록은 개발서버 글자 그대로
  */
 export const HARD_TIMEOUT_MS = 8 * 60_000;
-const QUEUE_MAX_MS = HARD_TIMEOUT_MS;
+/** 줄에서 기다리는 상한 — 차례가 오지 않는 채 버려진 작업(화면을 닫는 등)을 거두는 안전판. 화면이 기다리는 질문은 여기까지 가지 않는다 */
+const QUEUE_MAX_MS = 60 * 60_000;
 export const TIMEOUT_ERROR = `${HARD_TIMEOUT_MS / 60_000}분 안에 끝나지 않았습니다.`;
 const LOST_RETRY_WINDOW_MS = 90_000;
+/**
+ * 상류가 끝을 확인해 주지 않은 채 우리가 닫은 중단(error_code USER_CANCELLED — 거절·닿지 않음·CANCEL_SETTLE_MS 초과)은 T3Q 에서 잠시 더 돌 수 있어(R8)
+ * 그동안 전체 한도에 센다. 상류가 「취소됨」으로 끝낸 작업·아직 보내지 않은 대기 질문의 중단은 세지 않는다
+ */
 const CANCEL_COOLDOWN_MS = 120_000;
 /** 개발서버 T3Q:AgentCache:TtlHours */
 const CACHE_TTL_MS = 12 * 3600_000;
@@ -238,10 +250,12 @@ export async function submitJob(acc: Account, input: SubmitInput): Promise<Job> 
     if (running) return { ...running, ...NO_SOURCE };
   }
 
+  // 이 계정에 이미 넷이 돌거나 줄에 서 있으면 처음부터 줄에서 기다린다(slot_wait_at — 화면 「대기 중입니다.」, FUN-UFR-301008)
   const [row] = await q(
-    `insert into sa_agent_jobs (id, account_id, conv_id, turn_no, source, library_id, question_user, question_sent, request, cache_key, state, preview)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'QUEUED',$11) returning *`,
-    [...base, input.preview === undefined ? null : JSON.stringify(input.preview)],
+    `insert into sa_agent_jobs (id, account_id, conv_id, turn_no, source, library_id, question_user, question_sent, request, cache_key, state, preview, slot_wait_at)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'QUEUED',$11,
+       case when (select count(*) from sa_agent_jobs where account_id = $2 and state in ('QUEUED','SUBMITTED','RUNNING')) >= $12 then now() else null end) returning *`,
+    [...base, input.preview === undefined ? null : JSON.stringify(input.preview), PER_ACCOUNT],
   );
   if (input.pinId) await ensurePins();
   if (input.pinId) await q(`insert into sa_demo_pins (item_id, pending_job_id, updated_at) values ($1, $2, now())
@@ -383,7 +397,11 @@ async function submitted(id: string, http: number, envelope: boolean, body: unkn
   })) ?? null;
 }
 
-/** 슬롯 차지(QUEUED→SUBMITTED) — 한도 안이면 차지한 행, 아니면 null */
+/**
+ * 슬롯 차지(QUEUED→SUBMITTED) — 한도 안이고 이 계정에서 먼저 줄에 선 작업이 없으면 차지한 행, 아니면 null.
+ * 보낸 순서대로(FUN-UFR-301008 「보낸 순서대로 처리」) — 같은 계정의 더 먼저 선 QUEUED 가 있으면 앞지르지 않는다.
+ * 차지하지 못하면 줄에서 기다리기 시작한 때(slot_wait_at)를 남긴다 — 화면이 「대기 중입니다.」로 보인다
+ */
 async function claimSlot(job: Job): Promise<Job | null> {
   await ensureSchema();
   const sql = db();
@@ -392,26 +410,34 @@ async function claimSlot(job: Job): Promise<Job | null> {
     sql.query(
       `update sa_agent_jobs set state = 'SUBMITTED', submitted_at = now(), last_polled_at = now() + interval '30 seconds', t3q_request_id = $2
         where id = $1 and state = 'QUEUED'
+          and not exists (select 1 from sa_agent_jobs o where o.account_id = $3 and o.state = 'QUEUED' and o.id <> $1 and o.created_at < $7)
           and (select count(*) from sa_agent_jobs where account_id = $3 and state in ('SUBMITTED','RUNNING')) < $4
           and (select count(*) from sa_agent_jobs where state in ('SUBMITTED','RUNNING'))
-            + (select count(*) from sa_agent_jobs where state = 'CANCELLED' and submitted_at is not null and finished_at > $5) < $6
+            + (select count(*) from sa_agent_jobs where state = 'CANCELLED' and error_code = 'USER_CANCELLED' and submitted_at is not null and finished_at > $5) < $6
         returning *`,
-      [job.id, newRequestId(), job.account_id, PER_ACCOUNT, new Date(Date.now() - CANCEL_COOLDOWN_MS), GLOBAL()],
+      [job.id, newRequestId(), job.account_id, PER_ACCOUNT, new Date(Date.now() - CANCEL_COOLDOWN_MS), GLOBAL(), new Date(job.created_at)],
     ),
   ])) as unknown as [unknown, Job[]];
-  return rows[0] ?? null;
+  if (rows[0]) return rows[0];
+  await q("update sa_agent_jobs set slot_wait_at = coalesce(slot_wait_at, now()) where id = $1 and state = 'QUEUED'", [job.id]);
+  return null;
 }
 
 // ── 스트리밍(T3Q v0.4 STREAM) — /api/agent/jobs/{id}/stream 이 쓴다. 끊기면 같은 request_id 를 폴링(advance)이 이어 받는다 ──
 const STREAM_GRACE_MS = 6000;
 const STREAM_HOLD = "45 seconds";
 
-/** 화면이 스트림을 열 때 — 본인의 대기 작업이면 슬롯을 차지해 돌려준다(아니면 null → 화면은 폴링) */
+/**
+ * 화면이 스트림을 열 때 — 본인의 대기 작업이면 슬롯을 차지해 돌려준다(아니면 null → 화면은 폴링).
+ * 자리가 없어 줄에서 기다리면 화면이 폴링마다 다시 연다(lib/session) — 그때마다 스트림 유예(STREAM_GRACE_MS)를 새로 세어
+ * 자리가 나도 폴링이 ASYNC 로 앞질러 보내지 않게 한다(차례가 온 질문도 글이 흘러오게 — FUN-UFR-301008·303005)
+ */
 export async function claimStream(acc: Account, id: string): Promise<Job | null> {
   const [job] = await q("select * from sa_agent_jobs where id = $1 and account_id = $2 and state = 'QUEUED'", [id, acc.id]);
   if (!job) return null;
   const claimed = await claimSlot(job);
   if (claimed) await q(`update sa_agent_jobs set last_polled_at = now() + interval '${STREAM_HOLD}' where id = $1`, [id]);
+  else await q("update sa_agent_jobs set last_polled_at = now() where id = $1 and state = 'QUEUED'", [id]);
   return claimed;
 }
 
@@ -424,10 +450,11 @@ export async function streamAlive(id: string, conv?: string | null) {
   );
 }
 
-/** event: final(01-A 응답 JSON — 정본)을 그대로 저장 */
+/** event: final(01-A 응답 JSON — 정본)을 그대로 저장. 「취소됨」(job_status CANCELLED)이면 중단으로, 받아들인 취소 뒤 답이 빈 SUCCESS 도 중단으로(finishRow) */
 export async function streamFinal(id: string, body: { status?: string; conversation_id?: string } | null) {
   const envelope = !!body && typeof body === "object" && "schema_version" in body;
-  const done = await finish(id, envelope ? "DONE" : "FAILED", { http: 200, raw: body ?? undefined, status: body?.status, conv: body?.conversation_id, error: envelope ? undefined : "STREAM_FINAL_INVALID" });
+  const state: JobState = !envelope ? "FAILED" : replyCancelled(body) ? "CANCELLED" : "DONE";
+  const done = await finish(id, state, { http: 200, raw: body ?? undefined, status: body?.status, conv: body?.conversation_id, error: envelope ? undefined : "STREAM_FINAL_INVALID" });
   if (done?.state === "DONE") await prefetchGeo(done).catch((e) => console.error("[jobs] geo", e));
   return done;
 }
@@ -469,13 +496,17 @@ export async function getJob(acc: Account, id: string): Promise<Job | null> {
   return withSource1(out);
 }
 
+/** 받아들인 취소가 CANCEL_SETTLE_MS 를 넘겼는가 — 상류가 끝을 알려 주지 않아도 중단으로 닫을 때 */
+const cancelSettled = (job: Job) => !!job.cancel_requested_at && Date.now() - new Date(job.cancel_requested_at).getTime() > CANCEL_SETTLE_MS;
+
 async function advance(job: Job): Promise<Job> {
   if (job.state === "QUEUED") {
-    // 스트림으로 받기로 한 작업은 화면이 스트림을 열 시간을 준다(그 뒤에도 안 열면 ASYNC 로 제출)
-    if ((job.request as { response_mode?: string } | null)?.response_mode === "STREAM" && Date.now() - new Date(job.created_at).getTime() < STREAM_GRACE_MS) return job;
-    // 너무 오래 기다린 대기 작업은 끝낸다(슬롯이 계속 막혀 있는 경우)
-    if (Date.now() - new Date(job.created_at).getTime() > QUEUE_MAX_MS) return (await finish(job.id, "TIMEOUT", { error: TIMEOUT_ERROR })) ?? job;
-    return (await dispatch(job)) ?? job;
+    // 스트림으로 받기로 한 작업은 화면이 스트림을 열 시간을 준다(그 뒤에도 안 열면 ASYNC 로 제출). 줄에서 기다리는 동안 화면이 다시 열 때마다(claimStream) 새로 센다
+    const since = new Date(job.last_polled_at ?? job.created_at).getTime();
+    if ((job.request as { response_mode?: string } | null)?.response_mode === "STREAM" && Date.now() - since < STREAM_GRACE_MS) return job;
+    // 버려진 대기 작업만 끝낸다(안전판 — 기다린 시간은 작업 한도 8분에 넣지 않는다)
+    if (Date.now() - new Date(job.created_at).getTime() > QUEUE_MAX_MS) return (await finish(job.id, "TIMEOUT", { error: "QUEUE_TIMEOUT" })) ?? job;
+    return (await dispatch(job)) ?? (await q("select * from sa_agent_jobs where id = $1", [job.id]))[0] ?? job;
   }
   if (job.state === "DONE") return retryGeo(job);
   if (job.state !== "RUNNING" && job.state !== "SUBMITTED") return job;
@@ -485,12 +516,18 @@ async function advance(job: Job): Promise<Job> {
       where id = $1 and state in ('SUBMITTED','RUNNING') and (last_polled_at is null or last_polled_at < $2) returning *`,
     [job.id, new Date(Date.now() - POLL_THROTTLE_MS)],
   );
-  if (!claimed) return job;
-  const overdue = Date.now() - new Date(claimed.created_at).getTime() > HARD_TIMEOUT_MS;
+  if (!claimed) {
+    // 스트림이 붙들고 있어도 받아들인 취소가 오래 끝나지 않으면 중단으로 닫는다(자리를 돌려준다)
+    if (cancelSettled(job)) return (await finish(job.id, "CANCELLED", { error: "USER_CANCELLED" })) ?? job;
+    return job;
+  }
+  // 8분은 상류에 보낸 때부터(줄에서 기다린 시간 제외)
+  const overdue = Date.now() - new Date(claimed.submitted_at ?? claimed.created_at).getTime() > HARD_TIMEOUT_MS;
   const r = await t3q<{ status?: string; conversation_id?: string; result?: { job_status?: string; refs?: unknown[] } }>("GET", `/agent/query/${claimed.t3q_request_id}`, undefined, { timeoutMs: POLL_TIMEOUT_MS });
   await q("update sa_agent_jobs set last_polled_at = now() where id = $1 and state in ('SUBMITTED','RUNNING')", [job.id]);
   // 아직 진행 중이거나 일시 장애 — 8분을 넘겼을 때만 취소·시간 초과(답이 이미 있으면 위에서 받았다 — T3Q 에 먼저 묻는다, R22)
   if (r.http === 202 || r.http === 0 || !r.envelope) {
+    if (cancelSettled(claimed)) return (await finish(job.id, "CANCELLED", { error: "USER_CANCELLED" })) ?? claimed;
     if (!overdue) return { ...claimed, last_polled_at: new Date().toISOString() };
     await t3q("POST", `/agent/query/${claimed.t3q_request_id}/cancel`, { reason: "TIMEOUT" }, { timeoutMs: POLL_TIMEOUT_MS });
     return (await finish(job.id, "TIMEOUT", { error: TIMEOUT_ERROR })) ?? claimed;
@@ -514,29 +551,59 @@ async function advance(job: Job): Promise<Job> {
   return (await q("select * from sa_agent_jobs where id = $1", [job.id]))[0] ?? done ?? claimed;
 }
 
-/** 끝내기 — 아직 진행 중인 작업만(이미 끝난 작업을 늦은 응답이 덮지 않게). 바뀐 경우에만 추적로그. 답을 받았으면(DONE) 그때 발효 중인 특보도 남긴다 */
+/**
+ * 끝내기 — 아직 진행 중인 작업만(이미 끝난 작업을 늦은 응답이 덮지 않게). 바뀐 경우에만 추적로그. 답을 받았으면(DONE) 그때 발효 중인 특보도 남긴다.
+ * 받아들인 취소(cancel_requested_at)가 있는 작업에 답이 빈 SUCCESS 가 오면 DONE 이 아니라 중단(CANCELLED)으로 닫는다(개발서버 WasCancelled — FUN-UFR-301009).
+ * 답을 받아 끝난 작업(DONE)은 응답 객체가 보낸 조건과 어긋났는지 가려 연계로그에 적는다(FUN-UFR-302003 — 받아 둔 답의 사본은 여기를 지나지 않는다)
+ */
 async function finish(id: string, state: JobState, o: { http?: number; raw?: unknown; status?: string; conv?: string; error?: string }) {
   const wx = state === "DONE" ? await wxSnapshot() : null;
-  const u = await finishRow(id, state, o, wx);
-  if (u)
+  const u = await finishRow(id, state, o, wx, state === "DONE" && emptySuccess(o.raw));
+  if (u) {
     traceAdd({
       accountId: u.account_id, api: "에이전트 질의(ASYNC)", intent: u.source, status: u.t3q_status ?? u.state, ms: u.elapsed_ms ?? 0, q: u.question_sent,
       requestId: u.t3q_request_id ?? u.id, datasets: [`job:${u.id}`, ...(((u.raw as { result?: { refs?: unknown[] } } | null)?.result?.refs?.length ?? 0) ? [`refs:${(u.raw as { result: { refs: unknown[] } }).result.refs.length}`] : [])],
     }).catch(() => {});
+    if (u.state === "DONE") await logIssues(u);
+  }
   return u;
 }
 
-async function finishRow(id: string, state: JobState, o: { http?: number; raw?: unknown; status?: string; conv?: string; error?: string }, wx: WxSeen[] | null): Promise<Job | undefined> {
+async function finishRow(id: string, state: JobState, o: { http?: number; raw?: unknown; status?: string; conv?: string; error?: string }, wx: WxSeen[] | null, emptyOk = false): Promise<Job | undefined> {
+  // $10 = 답이 빈 SUCCESS — 받아들인 취소가 있으면 중단. 경과는 상류에 보낸 때부터(줄에서 기다린 시간 제외)
   const [u] = await q(
-    `update sa_agent_jobs set state = $2, http_status = coalesce($3, http_status), raw = coalesce($4, raw), t3q_status = coalesce($5, t3q_status),
+    `update sa_agent_jobs set state = case when $10::boolean and cancel_requested_at is not null then 'CANCELLED' else $2 end,
+       http_status = coalesce($3, http_status), raw = coalesce($4, raw), t3q_status = coalesce($5, t3q_status),
        t3q_conversation_id = coalesce($6, t3q_conversation_id), error_code = $7, finished_at = now(),
-       elapsed_ms = least((extract(epoch from now() - created_at) * 1000)::int, coalesce($8::int, 2147483647)), wx_seen = $9::jsonb
+       elapsed_ms = least((extract(epoch from now() - coalesce(submitted_at, created_at)) * 1000)::int, coalesce($8::int, 2147483647)),
+       wx_seen = case when $10::boolean and cancel_requested_at is not null then null else $9::jsonb end
      where id = $1 and state in ('QUEUED','SUBMITTED','RUNNING') returning *`,
     [id, state, o.http ?? null, o.raw === undefined ? null : JSON.stringify(o.raw), o.status ?? null, o.conv ?? null, o.error ?? null,
       state === "DONE" ? ((o.raw as { meta?: { elapsed_ms?: number } } | null)?.meta?.elapsed_ms ?? null) : null,
-      wx === null ? null : JSON.stringify(wx)],
+      wx === null ? null : JSON.stringify(wx), emptyOk],
   );
   return u;
+}
+
+/**
+ * 응답 객체의 지역·재난유형 어긋남을 sa_t3q_issues 에 적는다(개발서버 DbT3qIssueLog — a11d572). 화면 구분 표시와 같은 규칙(lib/dataGroups responseIssues).
+ * 요청 ID·대화·턴·계정·코드·객체 ID·조건 값·객체 값만 — 답 원문은 남기지 않는다. 적지 못해도 답은 이미 받았다 — 실패는 삼킨다
+ */
+async function logIssues(job: Job) {
+  try {
+    const sent = (job.request as { query_context?: Record<string, unknown> | null } | null)?.query_context ?? null;
+    const issues = responseIssues(sent, job.raw);
+    if (!issues.length) return;
+    const cut = (v: string | null, n: number) => (v == null || v === "" ? null : v.slice(0, n));
+    for (const i of issues)
+      await q(
+        `insert into sa_t3q_issues (job_id, request_id, conversation_id, conv_id, turn_no, account_id, issue_code, object_id, object_type, expected, actual)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+        [job.id, cut(job.t3q_request_id, 40), cut(job.t3q_conversation_id, 40), job.conv_id, job.turn_no, job.account_id, i.code, cut(i.objectId, 60), cut(i.objectType, 30), cut(i.expected, 100), cut(i.actual, 100)],
+      );
+  } catch (e) {
+    console.error("[jobs] issue log", job.id, (e as Error).message);
+  }
 }
 
 type RefRow = { ref: string; map?: { key?: string; value?: string } };
@@ -603,13 +670,47 @@ export async function listJobs(acc: Account, o: { active?: boolean; limit?: numb
   );
 }
 
+/**
+ * [중단](FUN-UFR-301009 — 개발서버 AgentJobs.CancelAsync 208a63a·d366880·6b4f9ac).
+ *  · 줄에서 기다리던 질문(QUEUED) — 상류에 보낸 적이 없으니 바로 중단으로 닫는다(그사이 보냈으면 아래 길로)
+ *  · 보낸 질문 — 취소 표시(cancel_requested_at)를 먼저 켜고 T3Q 에 취소를 보낸 뒤 cancel_result 를 읽는다.
+ *    받아들였으면 표시를 둔 채 끝은 상류의 마지막 응답으로 정한다(job_status CANCELLED · 답이 빈 SUCCESS → 중단, 답이 있으면 그 답 — finishRow).
+ *    늦은 취소(ALREADY_COMPLETED)면 표시를 지우고 답을 그대로 받는다. 거절·닿지 않음이면 사용자가 멈춘 것이므로 우리 쪽에서 중단으로 닫는다
+ *    (개발서버는 표시만 되돌리고 화면이 중단으로 보인다 — 우리는 화면이 작업 상태를 따르므로 닫는다)
+ */
 export async function cancelJob(acc: Account, id: string) {
-  const [job] = await q("select * from sa_agent_jobs where id = $1 and (account_id = $2 or $3)", [id, acc.id, acc.role === "운영자"]);
+  const read = async () => (await q("select * from sa_agent_jobs where id = $1 and (account_id = $2 or $3)", [id, acc.id, acc.role === "운영자"]))[0] ?? null;
+  let job = await read();
   if (!job) return null;
   if (!ACTIVE.includes(job.state)) return withSource1(job);
-  if (job.t3q_request_id && job.state !== "QUEUED") await t3q("POST", `/agent/query/${job.t3q_request_id}/cancel`, { reason: "USER_CANCELLED" }, { timeoutMs: POLL_TIMEOUT_MS });
-  const out = (await finish(id, "CANCELLED", { error: "USER_CANCELLED" })) ?? (await q("select * from sa_agent_jobs where id = $1", [id]))[0];
-  return out ? withSource1(out) : null;
+  if (job.state === "QUEUED") {
+    const [u] = await q(
+      `update sa_agent_jobs set state = 'CANCELLED', error_code = 'USER_CANCELLED', finished_at = now(), elapsed_ms = 0 where id = $1 and state = 'QUEUED' returning *`,
+      [id],
+    );
+    if (u) return withSource1(u);
+    job = await read();
+    if (!job || !ACTIVE.includes(job.state)) return job ? withSource1(job) : null;
+  }
+  const [marked] = await q(
+    `update sa_agent_jobs set cancel_requested_at = coalesce(cancel_requested_at, now()) where id = $1 and state in ('SUBMITTED','RUNNING') returning *`,
+    [id],
+  );
+  if (!marked) return (job = await read()) ? withSource1(job) : null;
+  if (!marked.t3q_request_id) return withSource1((await finish(id, "CANCELLED", { error: "USER_CANCELLED" })) ?? marked);
+  const r = await t3q("POST", `/agent/query/${marked.t3q_request_id}/cancel`, { reason: "USER_CANCELLED" }, { timeoutMs: POLL_TIMEOUT_MS });
+  if (cancelLate(r.http, r.body)) {
+    // 늦은 취소 — 그 질의는 이미 답을 만들었다. 표시를 지우고 폴링·스트림이 답을 받게 둔다
+    await q("update sa_agent_jobs set cancel_requested_at = null where id = $1 and state in ('SUBMITTED','RUNNING')", [id]);
+    job = await read();
+    return job ? withSource1(job) : null;
+  }
+  if (!cancelAccepted(r.http, r.body)) return withSource1((await finish(id, "CANCELLED", { error: "USER_CANCELLED" })) ?? (await read()) ?? marked);
+  // 받아들였다 — 상류의 마지막 응답으로 끝을 정한다(한 번 바로 물어본다. 스트림이 붙들고 있으면 스트림의 final 이)
+  await q("update sa_agent_jobs set last_polled_at = null where id = $1 and state in ('SUBMITTED','RUNNING') and last_polled_at < now()", [id]);
+  const now = (await read()) ?? marked;
+  const out = ACTIVE.includes(now.state) ? await advance(now).catch(() => now) : now;
+  return withSource1(out);
 }
 
 /**
@@ -620,10 +721,11 @@ export async function retryJob(acc: Account, id: string): Promise<Job | null> {
   const [old] = await q("select * from sa_agent_jobs where id = $1 and account_id = $2", [id, acc.id]);
   if (!old) return null;
   const [row] = await q(
-    `insert into sa_agent_jobs (id, account_id, conv_id, turn_no, source, library_id, question_user, question_sent, request, cache_key, state, preview, retry_of)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'QUEUED',$11,$12) returning *`,
+    `insert into sa_agent_jobs (id, account_id, conv_id, turn_no, source, library_id, question_user, question_sent, request, cache_key, state, preview, retry_of, slot_wait_at)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'QUEUED',$11,$12,
+       case when (select count(*) from sa_agent_jobs where account_id = $2 and state in ('QUEUED','SUBMITTED','RUNNING')) >= $13 then now() else null end) returning *`,
     [randomUUID(), old.account_id, old.conv_id, old.turn_no, old.source, old.library_id, old.question_user, old.question_sent, JSON.stringify(old.request), old.cache_key,
-      old.preview == null ? null : JSON.stringify(old.preview), old.id],
+      old.preview == null ? null : JSON.stringify(old.preview), old.id, PER_ACCOUNT],
   );
   return { ...((await dispatch(row)) ?? row), ...NO_SOURCE };
 }

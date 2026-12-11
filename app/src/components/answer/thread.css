@@ -2,7 +2,8 @@
    가운데 칸 대화(개발서버 AnswerPanel — index.css answer-panel·answer-head·answer-turns·answer-ask-row 위에
    ds-search.css 가 덮어쓴 최종값, 1rem = 10px). 2026-11-19 「개발서버와 동일하게」.
    - 대화 화면(.thread--conv): 머리줄은 붙박이, 턴 목록(.thread-turns)만 구른다.
-   - 브리핑 화면(.thread--brief): 지금처럼 칸 전체가 구른다(안쪽은 BriefBoard).
+   - 브리핑 화면(.thread--brief): 일반 질문이 없을 때만(개발서버 briefingAlone). 칸 전체가 구른다(안쪽은 BriefBoard).
+     일반 질문이 있으면 브리핑 세트도 대화 턴 목록 안에 보낸 차례대로 선다(.brief-block.briefing-embedded — f25c681).
    ===================================================================== */
 
 /* 대화 카드 — 세로 flex, 머리줄 아래 16 */
@@ -30,3 +31,24 @@
 .answer-title-save, .answer-title-cancel { flex: none; padding: 6px 12px; font: inherit; font-size: calc(14px * var(--fs-scale)); line-height: 20px; border-radius: 6px; cursor: pointer; }
 .answer-title-save { font-weight: 700; color: #fff; background: #256ef4; border: 1px solid #256ef4; }
 .answer-title-cancel { color: #464c53; background: #fff; border: 1px solid #b1b8be; }
+
+/* ── 답변 생성 중 줄은 질문 띠 안, 답 글 위(개발서버 ds-conv.css answer-ask-row--running · answer-running--live — f8956b7, FUN-UFR-303005) ── */
+.answer-ask-row--running { flex-direction: column; align-items: stretch; gap: 12px; }
+.answer-running--live { box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16); }
+.answer-streaming + .answer-running { margin-top: 8px; }
+
+/* ── 새 답변 알림(개발서버 ds-conv.css new-answer-dock · new-answer-btn — 871ea5e, FUN-UFR-303007). 턴 목록 아래 가장자리에 붙는다 ── */
+.new-answer-dock { position: sticky; bottom: 0; z-index: 5; flex: none; height: 0; margin-top: -16px; pointer-events: none; }
+.new-answer-btn { position: absolute; bottom: 12px; left: 50%; display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 16px; font-family: inherit; font-size: calc(15px * var(--fs-scale)); font-weight: 700; line-height: 23px; color: #fff; background: #256ef4; border: 0; border-radius: 20px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.24); transform: translateX(-50%); cursor: pointer; pointer-events: auto; white-space: nowrap; }
+.new-answer-btn:hover { background: #0b50d0; }
+.new-answer-btn:focus-visible { outline: 2px solid #0b50d0; outline-offset: 2px; }
+
+/* ── 브리핑 세트도 대화의 턴 — 일반 질문과 한 대화창에 보낸 차례대로(개발서버 ds-conv.css briefing-embedded · answer-turn--briefing — f25c681) ── */
+.briefing-embedded { display: flex; flex-direction: column; gap: 16px; }
+.thread-turns > .brief-block { margin-bottom: 0; }
+.briefing-embedded > .qbubble { margin-bottom: 0; }
+
+/* ── AI 모드 연계 표시 · 정보 기준시각(개발서버 ds-search.css ai-link-note · ai-link-tag — 7b124a7, FUN-UFR-206002) ── */
+.ai-link-note { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0 0; font-size: calc(14px * var(--fs-scale)); line-height: 22px; color: #464c53; }
+.thread--conv > .ai-link-note { margin-top: 0; }
+.ai-link-tag { display: inline-flex; align-items: center; height: 24px; padding: 0 8px; font-weight: 700; color: #0b50d0; background: #ecf2fe; border: 1px solid #256ef4; border-radius: 4px; }

@@ -149,7 +149,7 @@ export const UI = {
   panel: ".rpanel",
   /**
    * 대화 칸의 구르는 곳 — 강조를 이 안으로 자른다(개발서버 .search-scroll · .answer-turns).
-   * 가운데 칸은 하나만 보인다(개발서버 SearchPage): 대화면 턴 목록(.thread-turns)만 구르고, 브리핑이면 칸(.thread--brief) 전체가 구른다
+   * 가운데 칸은 하나만 보인다(개발서버 SearchPage): 대화면 턴 목록(.thread-turns — 브리핑 세트도 그 안에 보낸 차례대로)만 구르고, 브리핑만 있는 대화면 칸(.thread--brief) 전체가 구른다
    */
   scroll: ".ex-main .thread-turns, .ex-main .thread--brief",
   /** 대화의 턴들(개발서버 .answer-turns > li) — 질문 한 턴이 section 하나, 브리핑 화면은 브리핑 묶음이 section 하나 */
@@ -249,7 +249,8 @@ const AimBriefGo = `${UI.aimBrief} .btn`
 const BriefDone = ".briefing-item.is-done .briefing-item-open"
 /** 「통제·대피 대상」 항목의 [크게 보기](aria-label 「3번 통제·대피 대상 크게 보기」) */
 const BriefControl = '.briefing-item-open[aria-label*="통제·대피"]'
-const BriefBlock = ".ex-main .thread--brief > section.brief-block:last-of-type"
+// 브리핑 세트는 일반 질문이 있으면 대화 턴 목록 안에, 없으면 브리핑 화면에 선다(개발서버 mixedView — f25c681)
+const BriefBlock = ".ex-main :is(.thread-turns, .thread--brief) > section.brief-block:last-of-type"
 /** 재난상황 조건 창(개발서버 ConditionModal) — [조건 변경]·[적용]·[기본 조건으로 되돌리기] */
 const CondOpen = ".composer .cmp-cond .lnk"
 const CondApply = ".cond-modal .modal-f .btn.primary"

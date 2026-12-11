@@ -5,6 +5,8 @@ import { isActive, receivedAt, type JobFull, type JobState, type JobSummary, typ
 import { libById } from "@/lib/library";
 import { BRIEF_FAILED, headlineOf, isAnswerOk, mappable } from "@/lib/answerText";
 import { fmtAgo, fmtElapsed, fmtRunning } from "@/lib/format";
+import { BriefingStoppedText, isUnfinished, jobStartedAt, jobStopped, jobWaiting, retryTargets, StoppedItemText, type BriefingPhase } from "@/lib/answerQueue";
+import { WaitingLine } from "../answer/AnswerCard";
 import { openBriefingSettings } from "@/components/briefing/BriefingSettingsModal";
 import { AnswerMarkdown } from "../answer/Markdown";
 import AnswerFeedback from "../answer/AnswerFeedback";
@@ -18,7 +20,8 @@ import "./brief.css";
  * 머리: 제목 · [수정](브리핑 설정 창) / 「기준지역 ○○ · 기준시각 … · 재난유형 ○○(없으면 전체)」 / 「재난안전 AI  {시각} 기준」 / 센 것만 적은 머리말.
  * 모두 실패하면 빨간 상자 「브리핑 결과를 불러오지 못했습니다.」 + [다시 시도](실패한 것 모두), 항목 목록은 숨긴다.
  * 항목: 번호 · 항목 이름(질문 글이 아님) · 답이 오면 [크게 보기] · 더 있으면 [더보기 ▼]/[n건 더보기 ▼]/[접기 ▲].
- *   차례를 기다림·진행 중은 점선 상자(진행 중 줄·[취소]·흐르는 글은 renderBody — AnswerCard brief), 실패는 노란 줄 + [다시 시도], 그만둠은 「그만두었습니다.」 + [다시 시도].
+ *   대기 중은 「대기 중입니다.」 + [중단], 답변 생성 중은 「답변 생성 중 · 경과」 + [중단] + 흐르는 글(renderBody — AnswerCard brief), 실패는 노란 줄 + [다시 시도],
+ *   중단은 「이 항목의 생성을 중단했습니다.」 + [다시 시도](개발서버 7405094 — FUN-UFR-301008·301009). 끝나지 않은 항목이 있는 동안 머리말 옆에 [모두 중단].
  *   답은 처음에 첫 문단 한 줄만, [더보기]로 답 글만 편다(briefing-item-detail — 답 카드 전체가 아님).
  * 크게 보기: 대화창 같은 틀 — [← 브리핑 이름] · 항목 이름 · 「브리핑」 딱지 · [새 대화] / 질문 말풍선 / 답 카드(재난안전 AI · 시작 시각 기준 · 답 글 · 대상지역 n건 · 평가).
  * 응답 상태가 SUCCESS 가 아니면(일부 제공 등) 답이 와도 실패로 본다(개발서버 useBriefing isSuccess, 2026-11-06).
@@ -47,8 +50,8 @@ export interface BriefCell {
   answered: boolean;
 }
 
-const RUN_TEXT: Partial<Record<JobState, string>> = { QUEUED: "대기 중", SUBMITTED: "보내는 중", RUNNING: "생성 중" };
-const END_TEXT: Partial<Record<JobState, string>> = { FAILED: "오류", TIMEOUT: "시간 초과", LOST: "유실", CANCELLED: "취소됨" };
+const RUN_TEXT: Partial<Record<JobState, string>> = { QUEUED: "보내는 중", SUBMITTED: "보내는 중", RUNNING: "생성 중" };
+const END_TEXT: Partial<Record<JobState, string>> = { FAILED: "오류", TIMEOUT: "시간 초과", LOST: "유실", CANCELLED: "중단" };
 /** 끝난 답의 처리 시간·「재사용」 — 끔(사용자 지시 2026-11-02 — 시연) */
 const SHOW_DONE_META = false;
 
@@ -60,7 +63,10 @@ export function briefCell(t: Turn, i: number, job: JobSummary | undefined, full:
   if (t.error) return { ...base, kind: "err", text: "접수 실패" };
   if (t.pending || !t.jobId) return { ...base, kind: "run", text: "보내는 중", time: fmtRunning(now - Date.parse(t.at)) };
   if (!job) return { ...base, kind: "wait", text: "불러오는 중" };
-  if (isActive(job.state)) return { ...base, kind: "run", text: RUN_TEXT[job.state] ?? job.state, time: fmtRunning(now - Date.parse(job.created_at)) };
+  // [중단]을 받아들여 상류의 끝을 기다리는 항목은 이미 중단 · 줄에서 차례를 기다리는 항목은 대기(시계 없음) · 경과는 상류에 보낸 때부터
+  if (isActive(job.state) && jobStopped(job)) return { ...base, kind: "off", text: END_TEXT.CANCELLED! };
+  if (jobWaiting(job)) return { ...base, kind: "wait", text: "대기 중" };
+  if (isActive(job.state)) return { ...base, kind: "run", text: RUN_TEXT[job.state] ?? job.state, time: fmtRunning(now - Date.parse(jobStartedAt(job))) };
   const raw = full?.raw ?? null;
   const ms = raw?.meta?.elapsed_ms;
   const at = job.cached_from ? receivedAt(job, full) : null;
@@ -88,12 +94,14 @@ export function topicParticle(word: string): string {
 /**
  * 머리말 한 줄(개발서버 BriefingPanel summarize) — 세트 전체를 아우르는 글은 상류가 주지 않으므로 센 것만 적는다.
  * 진행 중 = 「결과를 확인하고 있습니다.」 · 다 됨 = 「브리핑 항목 N개를 정리했습니다.」 · 실패가 있으면 「… ○○은(는) 불러오지 못했습니다.」
- * 실패 = 오류 계열(취소됨은 빼고 — 개발서버 phase failed). 모두 실패(완료 0)면 null — 머리에 「브리핑 결과를 불러오지 못했습니다.」
+ * 모두 중단해 보여 줄 결과가 하나도 없으면 「브리핑 항목의 생성을 중단했습니다.」(「0개를 정리했습니다」라고 말하지 않는다 — 개발서버 7405094)
+ * 실패 = 오류 계열(중단은 빼고 — 개발서버 phase failed). 모두 실패(완료 0)면 null — 머리에 「브리핑 결과를 불러오지 못했습니다.」
  */
 export function briefSummary(cells: Pick<BriefCell, "kind" | "label" | "no">[]): string | null {
   if (cells.some((c) => c.kind === "run" || c.kind === "wait")) return "결과를 확인하고 있습니다.";
   const done = cells.filter((c) => c.kind === "done").length;
   const failed = cells.filter((c) => c.kind === "err");
+  if (!done && !failed.length && cells.some((c) => c.kind === "off")) return BriefingStoppedText;
   if (!done && failed.length) return null;
   if (!failed.length) return `브리핑 항목 ${done}개를 정리했습니다.`;
   const names = failed.map((c) => c.label ?? `${c.no}번 항목`);
@@ -114,24 +122,26 @@ const BIG_EVT = "sa:brief-big";
  */
 export const showBriefItem = (id: string | null) => window.dispatchEvent(new CustomEvent(BIG_EVT, { detail: { id } }));
 
-/** 개발서버 항목 phase — 차례 기다림 · 진행 중 · 답 · 실패 · 그만둠 */
-type Phase = "waiting" | "running" | "done" | "failed" | "cancelled";
+/** 개발서버 항목 phase — 대기 · 진행 중 · 답 · 실패 · 중단(lib/answerQueue BriefingPhase) */
+type Phase = BriefingPhase;
 
 interface BoardProps {
   turns: Turn[];
   regionName: string;
-  /** 진행 중 항목 본문(기다리는 줄·[취소]·흐르는 글 — AnswerCard brief). 답·실패·그만둠은 이 카드가 그린다 */
+  /** 진행 중 항목 본문(「답변 생성 중」 줄·[중단]·흐르는 글 — AnswerCard brief). 대기·답·실패·중단은 이 카드가 그린다 */
   renderBody: (t: Turn, large?: boolean) => ReactNode;
-  /** 그 항목만 다시 보내기(접수 실패·오류·시간 초과·유실·취소됨). 없으면 [다시 시도]를 두지 않는다 */
+  /** 그 항목만 다시 보내기(접수 실패·오류·시간 초과·유실·중단). 없으면 [다시 시도]를 두지 않는다 */
   onRetry?: (t: Turn) => void;
   /** 크게 보기의 [새 대화](개발서버 BriefingAnswer onReset). 없으면 단추를 두지 않는다 */
   onNew?: () => void;
   /** 재난유형 — 보낸 요청에 없을 때 쓴다(없으면 「전체」) */
   disasterType?: string | null;
+  /**
+   * 대화창 안에 일반 질문과 함께 그릴 때 — 머리줄의 [수정]을 빼고 결과만 낸다(개발서버 BriefingPanel embedded — f25c681,
+   * FUN-UFR-205003 · 301008: 브리핑과 일반 질문을 한 대화창에 함께 표시). 대화 머리줄·[새 대화]는 대화창의 것을 쓴다
+   */
+  embedded?: boolean;
 }
-
-/** 다시 보낼 수 있는 상태 — 오류 계열·취소됨 */
-const retryable = (k: Kind) => k === "err" || k === "off";
 
 /** 보낸 요청의 재난유형(query_context.disaster_types 첫째) */
 function sentType(full: JobFull | undefined): string | null {
@@ -140,7 +150,7 @@ function sentType(full: JobFull | undefined): string | null {
   return Array.isArray(list) && typeof list[0] === "string" && list[0] ? list[0] : null;
 }
 
-export default function BriefBoard({ turns, regionName, renderBody, onRetry, onNew, disasterType }: BoardProps) {
+export default function BriefBoard({ turns, regionName, renderBody, onRetry, onNew, disasterType, embedded = false }: BoardProps) {
   const s = useSession();
   const x = useContext(ExploreContext);
   // 「크게 보기」로 연 항목(턴 ID) — 그 항목이 묶음에서 빠지면 저절로 풀린다
@@ -177,16 +187,30 @@ export default function BriefBoard({ turns, regionName, renderBody, onRetry, onN
     if (c.kind === "done") return "done";
     if (c.kind === "err") return "failed";
     if (c.kind === "off") return "cancelled";
-    return t.jobId && s.jobs[t.jobId]?.state === "QUEUED" ? "waiting" : "running";
+    const job = t.jobId ? s.jobs[t.jobId] : undefined;
+    return job && jobWaiting(job) ? "waiting" : "running";
+  };
+  /** 그 항목 하나를 멈춘다 — 줄에서 기다리던 항목은 줄에서 빼고, 돌던 항목은 상류에 취소를 보낸다 */
+  const cancelOne = (t: Turn) => {
+    if (t.jobId) s.cancel(t.jobId).catch(() => s.toast("중단하지 못했습니다."));
   };
   const nameOf = (t: Turn) => cellOf(t.id)?.label ?? t.q;
   const noOf = (t: Turn, i: number) => cellOf(t.id)?.no ?? i + 1;
 
-  // 모든 항목이 실패(진행 중 없음·답 없음) — 개발서버 BriefingPanel allFailed(취소됨은 실패가 아니다)
+  // 모든 항목이 실패(진행 중 없음·답 없음) — 개발서버 BriefingPanel allFailed(중단은 실패가 아니다)
   const allFailed = cells.length > 0 && !cells.some((c) => c.kind === "run" || c.kind === "wait") && !cells.some((c) => c.kind === "done") && cells.some((c) => c.kind === "err");
+  const phases = turns.map(phaseOf);
+  const unfinished = phases.some(isUnfinished);
+  // [다시 시도](모두) — 실패한 항목만. 사람이 멈춘 항목은 되살리지 않는다(개발서버 retryTargets — 7405094)
   const retryAll = () => {
     if (!onRetry) return;
-    for (const t of turns) if (retryable(cellOf(t.id)?.kind ?? "wait")) onRetry(t);
+    for (const i of retryTargets(phases)) onRetry(turns[i]);
+  };
+  // [모두 중단] — 끝나지 않은(대기·답변 생성 중) 항목 모두(화면설계서 202003 「로딩」 ①)
+  const cancelAll = () => {
+    turns.forEach((t, i) => {
+      if (isUnfinished(phases[i])) cancelOne(t);
+    });
   };
   const open = (id: string | null) => {
     const back = bigId;
@@ -258,10 +282,12 @@ export default function BriefBoard({ turns, regionName, renderBody, onRetry, onN
               <p className="answer-ask">{big.q}</p>
             </div>
             {ph === "cancelled" || ph === "failed" ? (
-              <div className="answer-error" role={ph === "failed" ? "alert" : "status"}>
-                <p className="answer-error-text">{ph === "cancelled" ? "그만두었습니다." : (big.error ?? BRIEF_FAILED)}</p>
+              <div className="answer-error" role="alert">
+                <p className="answer-error-text">{ph === "cancelled" ? StoppedItemText : (big.error ?? BRIEF_FAILED)}</p>
                 {onRetry && <button type="button" className="answer-retry" onClick={() => onRetry(big)}>다시 시도</button>}
               </div>
+            ) : ph === "waiting" ? (
+              <WaitingLine brief onCancel={() => cancelOne(big)} />
             ) : ph !== "done" || text === null ? (
               renderBody(big, true)
             ) : text ? (
@@ -294,7 +320,7 @@ export default function BriefBoard({ turns, regionName, renderBody, onRetry, onN
       <header className="briefing-panel-head">
         <div className="briefing-panel-row">
           <h2 className="briefing-panel-title">{title}</h2>
-          <button type="button" className="briefing-bar-edit" onClick={openBriefingSettings}>수정</button>
+          {!embedded && <button type="button" className="briefing-bar-edit" onClick={openBriefingSettings}>수정</button>}
         </div>
         <p className="briefing-panel-meta">
           <span>기준지역 <strong>{g0?.region ?? regionName}</strong></span>
@@ -319,7 +345,11 @@ export default function BriefBoard({ turns, regionName, renderBody, onRetry, onN
           {onRetry && <button type="button" className="briefing-retry" onClick={retryAll}>다시 시도</button>}
         </>
       ) : (
-        <p className="briefing-panel-summary">{summary}</p>
+        <p className="briefing-panel-summary">
+          {summary}
+          {/* 끝나지 않은 항목이 하나라도 있는 동안만(화면설계서 202003 「로딩」 ① 모두 중단 — 개발서버 7405094) */}
+          {unfinished && <button type="button" className="briefing-cancel" onClick={cancelAll}>모두 중단</button>}
+        </p>
       )}
 
       {!allFailed && (
@@ -349,13 +379,15 @@ export default function BriefBoard({ turns, regionName, renderBody, onRetry, onN
                   )}
                 </div>
 
-                {ph === "waiting" && <p className="briefing-item-wait">{"차례를 기다리고 있습니다."}</p>}
+                {/* 줄에서 차례를 기다리는 항목(화면설계서 202003 「로딩」 ②) — [중단]으로 줄에서 뺄 수 있다 */}
+                {ph === "waiting" && <WaitingLine brief onCancel={() => cancelOne(t)} />}
 
                 {ph === "running" && renderBody(t)}
 
                 {ph === "cancelled" && (
                   <>
-                    <p className="briefing-item-wait">{"그만두었습니다."}</p>
+                    {/* 항목 중단 알럿(화면설계서 202003 「항목 일부 실패」 ③) — 받은 글은 지우고 이 문구만 남긴다 */}
+                    <p className="briefing-item-wait" role="alert">{StoppedItemText}</p>
                     {onRetry && (
                       <button type="button" className="briefing-retry" aria-label={`${no}번 ${name} 다시 시도`} onClick={() => onRetry(t)}>
                         <RetryIcon />

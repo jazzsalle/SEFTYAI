@@ -2,7 +2,7 @@
 import "./updateNotice.css";
 import { useEffect, useState } from "react";
 import { isUpdatePending, onPendingChange, registerBusyGuard, reloadNow, startUpdateWatcher } from "@/lib/appUpdate";
-import { askLockBus } from "@/lib/askLock";
+import { askActivityBus } from "@/lib/askLock";
 import { autoDemoBus } from "@/lib/autoDemoBus";
 
 /**
@@ -14,10 +14,10 @@ export default function UpdateNotice() {
   useEffect(() => {
     startUpdateWatcher();
     setPending(isUpdatePending());
-    // 질문 답을 기다리거나 브리핑이 도는 동안은 미룬다(개발서버 useUpdateGuard(agent.running || briefingRunning) — 질문 칸 잠금과 같은 셈, lib/askLock)
+    // 질문 답을 기다리거나 브리핑이 도는 동안은 미룬다(개발서버 useUpdateGuard(agent.running || briefingRunning) — lib/askLock)
     // 자동 시연이 도는 동안도 미룬다(우리 기능 — 시연 중 화면이 새로 그려지지 않게)
     const offBusy = registerBusyGuard(() => {
-      const l = askLockBus.get();
+      const l = askActivityBus.get();
       return l.running || l.briefingRunning || autoDemoBus.get().running;
     });
     const off = onPendingChange(setPending);
