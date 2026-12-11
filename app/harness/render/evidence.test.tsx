@@ -152,11 +152,11 @@ describe("답 아래 「근거」 표 · 「그림」 카드(DocRefs — 개발�
     fireEvent.click(screen.getByRole("button", { name: /접기/ }));
     expect(list()).toBe(3);
   });
-  it("그림을 개인정보 때문에 주지 않았으면(403 FIGURE_WITHHELD) 「불러오지 못함」과 따로 알린다", async () => {
+  it("그림을 개인정보 때문에 주지 않았으면(403 FIGURE_WITHHELD) 「불러오지 못함」과 따로 알린다(화면설계서 v1.5 슬라이드 90 · 개발서버 e39fabe)", async () => {
     vi.stubGlobal("fetch", vi.fn(async (u: string) => (String(u).includes("/figures/") ? reply({ error: "x", code: "FIGURE_WITHHELD" }, 403) : reply({}))));
     const { container } = render(<DocRefs refs={REFS} text="" jobId="J1" onOpen={() => {}} />);
     fireEvent.error(container.querySelector(".edp-fig img")!);
-    expect(await screen.findByText("개인정보 보호로 이 그림은 볼 수 없습니다.")).toBeTruthy();
+    expect(await screen.findByText("개인정보 보호를 위해 보여 드리지 않습니다.")).toBeTruthy();
   });
   it("문서 이름이 비어 온 줄(「p.7」 뿐)은 쪽 본문의 문서명을 받는다", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => reply({ envelope: { result: { document: { title: "2018 저감종합계획" } } } })));
@@ -204,7 +204,22 @@ describe("우측 패널 「근거 문서」(EvidencePane — 개발서버 208001
     fireEvent.click(screen.getByRole("tab", { name: "쪽 전체" }));
     expect(container.querySelectorAll(".edp-body .pii-mask").length).toBe(2);
     expect(container.querySelector(".edp-body")?.textContent).not.toContain("2 - 30");
-    expect(screen.getByRole("button", { name: "쪽 내용 복사" }).textContent).toContain("복사");
+    expect(screen.getByRole("button", { name: "쪽 본문 복사" }).textContent).toContain("복사");
+  });
+  it("쪽 전체 — 글줄로 많이 풀린 쪽은 제목형 원본 쪽 안내(알럿 안 단추 없음), 복사 결과는 화면낭독 문구로(개발서버 765336f)", async () => {
+    const markdown = ["지구명", "범천2지구", "침수심", "0.9m", "면적", "1.2ha", "원인", "내수배제"].join("\n");
+    vi.stubGlobal("fetch", async () => reply({ envelope: { result: { page: 32, markdown, masked: 0 }, warnings: [] } }));
+    const writeText = vi.fn(async () => undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const { container } = render(<EvidencePane jobId="J1" row={rows[0]} rows={rows} onPick={() => {}} />);
+    await screen.findByRole("tab", { name: "쪽 전체" });
+    const note = container.querySelector(".edp-loose")!;
+    expect([...note.querySelectorAll("p")].map((p) => p.textContent)).toEqual([MSG.looseTitle, MSG.looseBody]);
+    expect(note.querySelector(".edp-loose-title")?.textContent).toBe("원문 표나 그림 글자가 글줄로 풀려 왔습니다.");
+    expect(note.querySelector("button")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "쪽 본문 복사" }));
+    await waitFor(() => expect(container.querySelector(".edp-copybar [role=status]")?.textContent).toBe("쪽 본문을 복사했습니다."));
+    expect(writeText).toHaveBeenCalled();
   });
   it("근거가 여럿이면 ‹ i / n › — 다음을 누르면 그 근거로", async () => {
     vi.stubGlobal("fetch", async () => reply({ envelope: { result: page1, warnings: [] } }));
@@ -226,10 +241,27 @@ describe("우측 패널 「근거 문서」(EvidencePane — 개발서버 208001
     expect(container.querySelector(".edp-figure-kind")?.textContent).toBe("지도");
     // 인용 부분을 못 찾았으면(PASSAGE_NOT_FOUND) 탭이 없다
     expect(screen.queryByRole("tab", { name: "인용 부분" })).toBeNull();
+    // [크게 보기]는 받기 전에는 없고, 받은 뒤 밑줄 링크(새 창 · 아이콘 없음) — 쪽 보기와 왼쪽 한 묶음(개발서버 765336f)
+    expect(screen.queryByRole("link", { name: "그림 크게 보기(새 창)" })).toBeNull();
     fireEvent.load(img);
-    expect(screen.getByRole("button", { name: "그림 크게 보기(새 창)" })).toBeTruthy();
+    const large = screen.getByRole("link", { name: "그림 크게 보기(새 창)" });
+    expect([large.getAttribute("href"), large.getAttribute("target"), large.textContent, large.querySelector("svg")]).toEqual(["/api/agent/jobs/J1/doc-refs/d2/figures/f1", "_blank", "크게 보기", null]);
+    expect(screen.queryByRole("button", { name: /크게 보기/ })).toBeNull();
+    expect(large.parentElement?.className).toBe("edp-figure-btns");
+    expect(within(large.parentElement!).getByText("이 그림이 실린 쪽 보기(p.114)")).toBeTruthy();
     fireEvent.click(screen.getByText("이 그림이 실린 쪽 보기(p.114)"));
     expect(container.querySelector<HTMLImageElement>(".edp-image img")?.getAttribute("src")).toBe("/api/agent/jobs/J1/doc-refs/d2/image");
+  });
+  it("그림 쪽 번호가 비면 근거 쪽 번호로 — [이 그림이 실린 쪽 보기]는 늘 보인다(개발반영요청 11-24 1-3번)", async () => {
+    vi.stubGlobal("fetch", async () => reply({ envelope: { result: { page: 31, markdown: "글", page_image: "/v1/x/image", masked: 0 }, warnings: [] } }));
+    const noPage = docRows([{ doc: "d3", title: "위치도 p.30", page: 30, figures: [{ figure: "f1", title: "위치도", kind: null, page: null }] }], "");
+    const { unmount } = render(<EvidencePane jobId="J1" row={noPage[0]} rows={noPage} view="figure:f1" onPick={() => {}} />);
+    expect(await screen.findByText("이 그림이 실린 쪽 보기(p.30)")).toBeTruthy();
+    unmount();
+    // 근거 쪽 번호도 없으면 패널이 연 쪽 번호, 그것도 없으면 번호 없이
+    const bare = docRows([{ doc: "d4", title: "위치도", page: null, figures: [{ figure: "f1", title: "위치도" }] }], "");
+    render(<EvidencePane jobId="J1" row={bare[0]} rows={bare} view="figure:f1" onPick={() => {}} />);
+    expect(await screen.findByText("이 그림이 실린 쪽 보기(p.31)")).toBeTruthy();
   });
   it("그림·쪽 이미지를 개인정보 때문에 주지 않았으면 따로 알린다(403 *_WITHHELD), 그 밖의 실패는 「불러오지 못함」", async () => {
     vi.stubGlobal("fetch", async (u: string) => {

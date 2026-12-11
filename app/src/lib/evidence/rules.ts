@@ -76,7 +76,7 @@ export function isLonePair(rows: DescRow[]): rows is [Extract<DescRow, { kind: "
 export const SHORT_LINE = 30;
 /** 이만큼 이어지면 한 덩어리로 묶는다 */
 export const MIN_RUN = 3;
-/** 이만큼 넘게 풀린 덩어리가 있으면 쪽 위에 「원본 쪽 보기」 안내 */
+/** 이만큼 넘게 풀린 덩어리가 있으면 쪽 위에 원본 쪽 안내 */
 export const NOTICE_RUN = 6;
 
 export type LooseItem = { kind: "block"; block: Block } | { kind: "lines"; title: Span[] | null; lines: Span[][] };
@@ -334,3 +334,29 @@ export function isNonPublic(doc: { access_rights?: string | null; disclosure?: s
 /** T3Q 가 개인정보 때문에 이미지를 주지 않았다고 알리는 코드(쪽 이미지 PAGE_IMAGE_WITHHELD · 그림 FIGURE_WITHHELD) — 개발서버 imageWithheld(작업 중) */
 export const WITHHELD_CODES = ["PAGE_IMAGE_WITHHELD", "FIGURE_WITHHELD"] as const;
 export const isWithheldCode = (c: unknown): boolean => typeof c === "string" && (WITHHELD_CODES as readonly string[]).includes(c);
+
+// ── 그림(FUN-UFR-801006 · 801007) — 개발서버 evidenceDocs figurePage(765336f) · figureImage(e39fabe) ──
+
+/** 그림 자리 안내 문구 — 화면설계서 v1.5 슬라이드 90(개발서버 FigureMsg 그대로) */
+export const FIGURE_MSG = {
+  withheld: "개인정보 보호를 위해 보여 드리지 않습니다.",
+  failed: "그림을 불러오지 못했습니다.",
+} as const;
+
+/** 그림 자리에 낼 안내 문구 — 개인정보로 가림(FIGURE_WITHHELD) · 그 밖의 실패 */
+export function figureFailureText(state: "withheld" | "error"): string {
+  return state === "withheld" ? FIGURE_MSG.withheld : FIGURE_MSG.failed;
+}
+
+/**
+ * 그림이 실린 쪽 번호 — 그림 쪽 번호(figures[].page)가 있으면 그것, 없으면 지금 근거의 쪽 번호(doc_refs page),
+ * 그것도 없으면 패널이 연 쪽 번호(개발반영요청 11-24 1-3번 — 그림 쪽 번호가 빈 그림이 89장 중 36장).
+ * 값은 만들지 않고 T3Q 가 준 쪽 번호 가운데 고르기만 한다
+ */
+export function figurePage(...candidates: readonly unknown[]): string | null {
+  for (const v of candidates) {
+    if (typeof v === "number" && Number.isFinite(v)) return String(v);
+    if (typeof v === "string" && v.trim() !== "") return v.trim();
+  }
+  return null;
+}

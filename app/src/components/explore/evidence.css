@@ -101,7 +101,10 @@
 
 /* 쪽 전체 탭 — 안내(있을 때) → 오른쪽 복사 단추 → 쪽 글 */
 .edp-whole { display: grid; gap: 8px; min-width: 0; }
-.edp-loose { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+/* 원본 쪽 안내 — 제목형 알럿(굵은 제목 줄 · 본문 줄, 안에 단추 없음 — 개발서버 765336f · 1c3a606 알럿 안 문단 여백 0) */
+.edp-loose { display: grid; gap: 4px; }
+.edp-loose p { margin: 0; }
+.edp-loose-title { font-weight: 700; }
 .edp-copybar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .edp-textbtn { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 0 4px; border: 0; background: none; color: #1e2124; font: inherit; font-size: calc(14px * var(--fs-scale)); cursor: pointer; }
 .edp-textbtn:hover { color: #256ef4; text-decoration: underline; text-underline-offset: 3px; }
@@ -118,6 +121,14 @@
 .edp-figure-frame .edp-note { padding: 16px; text-align: center; }
 .edp-figure-kind { position: absolute; top: 12px; left: 12px; padding: 0 8px; border-radius: 4px; background: #464c53; color: #fff; font-size: calc(12px * var(--fs-scale)); font-weight: 700; line-height: 1.8; }
 .edp-figure-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+/* 그림 버튼 영역 — [크게 보기] + [이 그림이 실린 쪽 보기] 한 묶음 왼쪽 · 사이 8 · 넘기기는 오른쪽(개발서버 .edp-figure-btns · 개발반영요청 11-24 1-2번) */
+.edp-figure-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-inline-end: auto; }
+/* [크게 보기] — 밑줄 링크, 아이콘 없음(KRDS 링크 기본: 파랑 50 · 누를 때 60·70 · 다녀온 뒤 보라). 글 크기는 옆 단추와 같게 */
+.edp-link { display: inline-flex; align-items: center; min-height: 32px; padding: 0 2px; color: #256ef4; font-size: calc(14px * var(--fs-scale)); line-height: 1.5; text-decoration: underline; text-underline-position: from-font; }
+.edp-link:visited { color: #5917b8; }
+.edp-link:hover { color: #0b50d0; }
+.edp-link:active { color: #083891; }
+.edp-link:focus-visible { outline: 2px solid #256ef4; outline-offset: 2px; }
 
 /* ── 답 아래 「근거」 표 · 「그림」 카드 줄(FUN-UFR-801007) ── */
 .edp-refs { display: grid; gap: 12px; margin-top: 16px; }

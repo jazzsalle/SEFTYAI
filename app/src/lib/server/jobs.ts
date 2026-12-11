@@ -95,8 +95,9 @@ const WX_WAIT_MS = 3000;
 const ADMIT_LOCK = 424201;
 
 const T3Q_SOURCE: Record<JobSource, string> = {
-  // LIBRARY = 예전 질문 모음 행(다시 질의할 때만) — 지금 질문 모음은 QUICK(개발서버 askLibrary)
-  USER: "USER", BRIEFING: "BRIEFING", QUICK: "QUICK", SUGGEST: "SUGGEST", LIBRARY: "SUGGEST", FOLLOW_UP: "FOLLOW_UP", AI_MODE: "AI_MODE",
+  // LIBRARY = 예전 질문 모음 행(다시 질의할 때만) — 지금 질문 모음은 QUICK(개발서버 askLibrary).
+  // SUGGEST = 추천 질문 — 우리 기록에는 「추천 질문」으로 남기고 T3Q 에는 개발서버처럼 QUICK(defdc8a askLibrary)
+  USER: "USER", BRIEFING: "BRIEFING", QUICK: "QUICK", SUGGEST: "QUICK", LIBRARY: "SUGGEST", FOLLOW_UP: "FOLLOW_UP", AI_MODE: "AI_MODE",
 };
 const T3Q_ROLE: Record<Account["role"], string> = { 지자체: "LOCAL_GOV_OFFICER", 중앙정부: "CENTRAL_GOV_OFFICER", 운영자: "SYSTEM_OPERATOR" };
 
@@ -212,7 +213,8 @@ export async function submitJob(acc: Account, input: SubmitInput): Promise<Job> 
   // 브리핑의 받아 둔 답(질문 모음 「시연」·「한눈 요약 질의」와 글이 같은 항목) — 개발서버 useBriefing 처럼 시연 모드 대상 계정일 때만, 받아 둔 답이 없으면 실시간(고정하지 않음)
   if (input.pinId && (input.source === "BRIEFING" || input.pinDemo)) {
     const pinned = demo ? await pinnedJob(input.pinId) : null;
-    if (pinned) return copyJob(base, input, pinned);
+    // 질문 글까지 같을 때만 — 글이 다르면 그 답은 이 질문의 답이 아니다(질문 글을 고친 뒤 받아 둔 옛 답 · 개발서버 storedPin pickStoredPin 6d3c72d)
+    if (pinned && pinned.question_user.trim() === input.question.trim()) return copyJob(base, input, pinned);
     input = { ...input, pinId: null, pinDemo: false };
   }
   // 질문 모음 「시연」·「한눈 요약 질의」 받아 둔 답 — 받아 둔 답이 있으면 그대로(사본 행). 없으면 아래에서 새로 받고 받는 작업을 고정 대기로 둔다(개발서버 질문 모음과 같음 — 시연 모드와 무관)

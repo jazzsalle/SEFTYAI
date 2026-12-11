@@ -5,7 +5,8 @@ import { manualPanel, useManualPanel } from "@/lib/manualPanel";
 import { useSession, uid, type Conversation, type SubmitArgs, type Turn } from "@/lib/session";
 import { useSop } from "@/lib/sopState";
 import { useBriefingSet } from "@/lib/briefing";
-import { briefRequest, DAY_ITEMS, DEMO_SHOW, type DemoItem } from "@/lib/library";
+import { briefRequest, type DemoItem } from "@/lib/library";
+import { BRIEFING_PIN_POOL, pickBriefingPin } from "@/lib/storedPin";
 import { activityOf, BARE_COND, condReset, hasInputCond, baseFromSaved, baseProvince, convProvince, defaultTitleOf, LEAVE_OK, LEAVE_TITLE, leaveMessage, openConvBus, REGION_BREAK_EVENT, regionBreakText, restoreCond, type RegionBreak } from "@/lib/dialogue";
 import { Dialog } from "@/components/account/Dialog";
 import "@/components/explore/dialogue.css";
@@ -514,18 +515,19 @@ function Explore() {
       { refAdv: { type: a.type, level: a.level, area: a.area, issuedAt: a.issuedAt, ...(a.scenario ? { scenario: true } : {}) } },
     ).catch(toastErr);
   };
-  /** 질문 모음 「추천 질문」 하나 — T3Q-03 이 기준지역에 맞춰 준 글 그대로(출처 SUGGEST). 재난상황 조건은 싣지 않는다(한눈 요약 질의와 같음) */
+  /** 질문 모음 「추천 질문」 하나 — T3Q-03 이 기준지역에 맞춰 준 글 그대로. 우리 기록 출처는 SUGGEST(「추천 질문」), T3Q 에는 개발서버 askLibrary(defdc8a)처럼 QUICK 으로 보낸다(jobs.ts T3Q_SOURCE). 재난상황 조건은 싣지 않는다(한눈 요약 질의와 같음) */
   const askSuggest = (text: string) => ask({ question: text, source: "SUGGEST", warnings: null }, undefined, false, true).catch(toastErr);
   /** 브리핑 항목 하나 질의 (시작 화면 타일 · 질의 줄 메뉴 · AI 모드 타일) — q 는 질의문 원형. 개발서버처럼 질의문 그대로(출처 BRIEFING). aim = AI 모드 창에서 보냄(특보를 싣는다) */
   const askBrief = (q: string, aim = false) =>
     ask({ question: q.replaceAll("{지역}", regionName), source: "BRIEFING", warnings: aim ? aimWarnings() : null, ...showPin(q, 0) }, undefined, true).catch(toastErr);
   /**
    * 브리핑 항목 글이 질문 모음 「시연」 질문과 같으면 그 항목의 고정 답을 쓴다 — 받아 둔 답을 몇 초 뒤 차례로 보인다(사용자 지시 2026-11-02).
-   * 「한눈 요약 질의」 항목도 찾는다(개발서버 useBriefing storedAnswer — 질문 글로 받아 둔 답을 찾음). 받아 둔 답은 시연 모드일 때만 쓰고, 아니면 실시간(서버 판단 — R52)
+   * 「한눈 요약 질의」·영천·인제 브리핑 자리도 찾는다(개발서버 useBriefing storedAnswer). 질문 글과 지역(기준지역 코드)이 모두 같을 때만 — 인제·영천 브리핑에 부산 답이 놓이지 않게(개발서버 6d3c72d pickBriefingPin).
+   * 받아 둔 답은 시연 모드 대상 계정일 때만 쓰고, 아니면 실시간(서버 판단 — R52)
    */
   const showPin = (q: string, i: number) => {
-    const d = DEMO_SHOW.find((x) => x.text === q.trim()) ?? DAY_ITEMS.find((x) => x.text === q.trim());
-    return d ? { pinId: d.id, revealMs: 3000 + i * 1500 } : {};
+    const p = pickBriefingPin(BRIEFING_PIN_POOL, q, baseK);
+    return p ? { pinId: p.pin_id, revealMs: 3000 + i * 1500 } : {};
   };
   /**
    * 질문 모음 「한눈 요약 질의」 한 건 — 질문 글만 조건 없이(개발서버 askDay · UFR-006-001-11 I열). 전에는 항목의 가정 조건(프리셋)을 얹고 받아 둔 답이 있으면 그것을 세웠다.

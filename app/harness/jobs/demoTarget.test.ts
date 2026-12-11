@@ -107,7 +107,7 @@ describe("시연 모드 대상 계정(R52-1) — 운영자만 켜고, 고른 계
     expect((await J.submitJob(ACC.busan2, { question: "대상 계정 시험 2", source: "USER", queryContext: QC })).cached_from).toBeNull();
   });
 
-  it("브리핑의 받아 둔 답 — 대상 계정만", async () => {
+  it("브리핑의 받아 둔 답 — 대상 계정만, 질문 글까지 같을 때만(개발서버 6d3c72d storedPin)", async () => {
     const pinned = await answered(ACC.busan2, "대상 계정 브리핑");
     await J.demoPins(); // 표 만들기
     await sql.query(
@@ -115,10 +115,32 @@ describe("시연 모드 대상 계정(R52-1) — 운영자만 켜고, 고른 계
       [pinned],
     );
     await D.demoSet(ACC.unes, true);
-    const other = await J.submitJob(ACC.busan, { question: "대상 계정 브리핑 1", source: "BRIEFING", queryContext: QC, pinId: "SH-R52-1" });
+    const other = await J.submitJob(ACC.busan, { question: "대상 계정 브리핑", source: "BRIEFING", queryContext: QC, pinId: "SH-R52-1" });
     expect(other.cached_from).toBeNull();
-    const target = await J.submitJob(ACC.busan2, { question: "대상 계정 브리핑 2", source: "BRIEFING", queryContext: QC, pinId: "SH-R52-1" });
+    const target = await J.submitJob(ACC.busan2, { question: " 대상 계정 브리핑 ", source: "BRIEFING", queryContext: QC, pinId: "SH-R52-1" });
     expect(target.cached_from).toBe(pinned);
+    // 글이 다르면(질문 글을 고친 뒤 받아 둔 옛 답) 브리핑·한눈 요약 질의 모두 실시간
+    const changed = await J.submitJob(ACC.busan2, { question: "대상 계정 브리핑 2", source: "BRIEFING", queryContext: QC, pinId: "SH-R52-1" });
+    expect(changed.cached_from).toBeNull();
+    const day = await J.submitJob(ACC.busan2, { question: "대상 계정 브리핑 3", source: "QUICK", queryContext: QC, pinId: "SH-R52-1", pinDemo: true });
+    expect(day.cached_from).toBeNull();
+    const daySame = await J.submitJob(ACC.busan2, { question: "대상 계정 브리핑", source: "QUICK", queryContext: QC, pinId: "SH-R52-1", pinDemo: true });
+    expect(daySame.cached_from).toBe(pinned);
+  });
+
+  it("머리줄 시연 모드(/api/demo-mode) — 켠 사람과 busan2 만 mine, 꺼져 있으면 모두 false(개발서버 6d3c72d)", async () => {
+    const r = await import("@/app/api/demo-mode/route");
+    const read = async (id: string) => {
+      who.acc = ACC[id];
+      return (await (await r.GET(new Request("http://t/api/demo-mode"))).json()) as { on: boolean; mine: boolean };
+    };
+    expect(await read("busan2")).toMatchObject({ on: false, mine: false });
+    who.acc = ACC.inje;
+    const on = (await (await r.POST(new Request("http://t/api/demo-mode?op=on", { method: "POST" }))).json()) as { on: boolean; mine: boolean };
+    expect(on).toMatchObject({ on: true, mine: true });
+    expect(await read("busan2")).toMatchObject({ on: true, mine: true });
+    expect(await read("inje")).toMatchObject({ on: true, mine: true });
+    expect(await read("busan")).toMatchObject({ on: true, mine: false });
   });
 
   it("Data API 응답 — 대상 계정끼리만 저장·재사용, 대상 아닌 계정은 읽지도 쓰지도 않는다", async () => {

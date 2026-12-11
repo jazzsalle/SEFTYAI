@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { docTitleOnly, type DocRow } from "@/lib/docRefs";
-import { hasLooseRun, isNonPublic } from "@/lib/evidence/rules";
+import { FIGURE_MSG, figureFailureText, figurePage, hasLooseRun, isNonPublic } from "@/lib/evidence/rules";
 import { cleanT3qText } from "@/lib/t3qText";
 import { copyPlain } from "@/lib/clipboard";
 import PassageText, { looseBlocks } from "./PassageText";
@@ -45,10 +45,16 @@ export const MSG = {
   noPath: "이 근거의 쪽 본문은 제공되지 않습니다.",
   noImage: "이 문서의 원본 쪽 이미지를 불러올 수 없습니다.",
   piiImage: "개인정보 보호를 위해 이 쪽의 원본 이미지는 보여 드리지 않습니다. 글은 개인정보를 가려서 보여 드립니다.",
-  figureFailed: "그림을 불러오지 못했습니다.",
-  piiFigure: "개인정보 보호로 이 그림은 볼 수 없습니다.",
+  figureFailed: FIGURE_MSG.failed,
+  /** 개인정보로 가린 그림 — 화면설계서 v1.5 슬라이드 90(개발서버 e39fabe) */
+  piiFigure: FIGURE_MSG.withheld,
   emptyBody: "해당 정보가 제공되지 않습니다.",
-  loose: "원문 표나 그림 글자가 글줄로 풀려 왔습니다. 원본 쪽에서 원래 모양을 확인하세요.",
+  /** 원본 쪽 안내 — 제목형 알럿(제목 · 본문). 개발서버 765336f(Figma 쪽 전체 「원본 쪽 안내」 · 개발반영요청 11-24 2번) */
+  looseTitle: "원문 표나 그림 글자가 글줄로 풀려 왔습니다.",
+  looseBody: "원본 쪽에서 원래 모양을 확인하세요.",
+  /** 쪽 본문 복사 결과 — 화면낭독으로만(개발서버 765336f) */
+  copied: "쪽 본문을 복사했습니다.",
+  copyFailed: "쪽 본문이 복사되지 않았습니다. 잠시 후 다시 시도하세요.",
   pageNotSpecified: "답변이 쪽을 정하지 않아 강조 낱말이 처음 나오는 쪽을 보입니다.",
 } as const;
 
@@ -195,9 +201,9 @@ function PageView({ row, st, base, figure }: { row: DocRow; st: Load; base: stri
   const firstFig = Math.max(0, figs.findIndex((f) => f.figure === figure));
   const items: { id: View; label: string; content: ReactNode }[] = [
     ...(hasPassage ? [{ id: "passage" as const, label: "인용 부분", content: <Body body={page.passage} words={words} mode="passage" masked={masked} /> }] : []),
-    { id: "page", label: "쪽 전체", content: <PageWhole markdown={page.markdown} words={words} masked={masked} onShowImage={() => setTab("image")} /> },
+    { id: "page", label: "쪽 전체", content: <PageWhole markdown={page.markdown} words={words} masked={masked} /> },
     { id: "image", label: "원본 쪽", content: <PageImage page={page} src={`${base}/image`} /> },
-    ...(hasFigure ? [{ id: "figure" as const, label: "그림", content: <FigureView row={row} base={base} start={firstFig} onShowPage={() => setTab("image")} /> }] : []),
+    ...(hasFigure ? [{ id: "figure" as const, label: "그림", content: <FigureView row={row} base={base} start={firstFig} refPage={figurePage(row.page, page.page)} onShowPage={() => setTab("image")} /> }] : []),
   ];
   const now = items.find((i) => i.id === tab) ?? items[0];
 
@@ -219,10 +225,10 @@ function PageView({ row, st, base, figure }: { row: DocRow; st: Load; base: stri
 }
 
 /**
- * 쪽 전체 탭 — (풀린 쪽 안내) → 오른쪽 [복사] 텍스트 단추 하나 → 쪽 글(개발서버 디자이너 결정 11-23).
+ * 쪽 전체 탭 — (원본 쪽 안내) → 오른쪽 [복사] 텍스트 단추 하나 → 쪽 글(개발서버 디자이너 결정 11-23).
  * 복사는 답변 복사(FUN-UFR-303006)와 같게 일반 텍스트 하나(화면 글 그대로, 가림은 「가림」). 결과는 화면낭독으로만 알린다.
  */
-function PageWhole({ markdown, words, masked, onShowImage }: { markdown: string | null | undefined; words: string[]; masked: boolean; onShowImage: () => void }) {
+function PageWhole({ markdown, words, masked }: { markdown: string | null | undefined; words: string[]; masked: boolean }) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const has = !!text(markdown);
   const loose = useMemo(() => (has ? hasLooseRun(looseBlocks(markdown ?? "", masked)) : false), [has, markdown, masked]);
@@ -236,22 +242,21 @@ function PageWhole({ markdown, words, masked, onShowImage }: { markdown: string 
     const el = bodyRef.current;
     if (!el) return;
     const ok = await copyPlain(plainText(el));
-    setDone(ok ? "복사했습니다" : "복사하지 못했습니다");
+    setDone(ok ? MSG.copied : MSG.copyFailed);
   };
   return (
     <div className="edp-whole">
+      {/* 원본 쪽 안내 — 제목형 알럿(제목 · 본문). 알럿 안에는 단추를 두지 않는다 — 원본 쪽은 바로 위 근거 보기 탭으로 간다(개발서버 765336f) */}
       {loose && (
         <div className="notice info edp-loose">
-          <span>{MSG.loose}</span>
-          <button type="button" className="edp-textbtn" onClick={onShowImage}>
-            원본 쪽 보기 <Arrow dir="right" />
-          </button>
+          <p className="edp-loose-title">{MSG.looseTitle}</p>
+          <p>{MSG.looseBody}</p>
         </div>
       )}
       {has && (
-        <div className="edp-copybar" role="toolbar" aria-label="쪽 내용 복사">
+        <div className="edp-copybar" role="toolbar" aria-label="쪽 본문 복사">
           <span className="sr-only" role="status">{done ?? ""}</span>
-          <button type="button" className="edp-textbtn" aria-label="쪽 내용 복사" onClick={() => void copy()}>
+          <button type="button" className="edp-textbtn" aria-label="쪽 본문 복사" onClick={() => void copy()}>
             <CopyIcon /> 복사
           </button>
         </div>
@@ -295,9 +300,16 @@ function PageImage({ page, src }: { page: PageResult; src: string }) {
 /**
  * 그림 탭(FUN-UFR-801007) — T3Q 가 준 그림만. 한 장씩 크게, 여러 장이면 ‹ i / N ›.
  * 종류 표지는 값이 있을 때만 그림 왼쪽 위 · 그림 제목은 화면에 내지 않고 대체 텍스트로만(Figma) ·
- * 아래 줄 [크게 보기](새 창에 원래 크기) · [이 그림이 실린 쪽 보기(p.N)] → 원본 쪽 탭.
+ * 아래 줄 왼쪽 「그림 버튼 영역」 [크게 보기](밑줄 링크 · 새 창) + [이 그림이 실린 쪽 보기(p.N)](→ 원본 쪽 탭) · 오른쪽 넘기기(개발서버 765336f).
  */
-function FigureView({ row, base, start, onShowPage }: { row: DocRow; base: string; start: number; onShowPage: () => void }) {
+function FigureView({ row, base, start, refPage, onShowPage }: {
+  row: DocRow;
+  base: string;
+  start: number;
+  /** 지금 근거의 쪽 번호 — 그림 쪽 번호가 빌 때 쓴다(개발반영요청 11-24 1-3번) */
+  refPage: string | null;
+  onShowPage: () => void;
+}) {
   const figs = row.figures;
   const [at, setAt] = useState(start);
   const fig = figs[at] ?? figs[0];
@@ -305,7 +317,8 @@ function FigureView({ row, base, start, onShowPage }: { row: DocRow; base: strin
   const img = useServerImage(src);
   const title = text(fig.title);
   const kind = text(fig.kind);
-  const page = text(fig.page);
+  // 그림 쪽 번호가 비면 지금 근거의 쪽 번호 — 단추는 늘 보인다(개발반영요청 11-24 1-3번)
+  const page = figurePage(text(fig.page), refPage);
   const frameRef = useRef<HTMLDivElement>(null);
   const footRef = useRef<HTMLDivElement>(null);
   const height = useFillHeight(frameRef, footRef);
@@ -315,10 +328,8 @@ function FigureView({ row, base, start, onShowPage }: { row: DocRow; base: strin
   return (
     <div className="edp-figure">
       <div className="edp-figure-frame" ref={frameRef} style={height ? { height } : undefined}>
-        {img.state === "withheld" ? (
-          <p className="edp-note">{MSG.piiFigure}</p>
-        ) : img.state === "error" ? (
-          <p className="edp-note">{MSG.figureFailed}</p>
+        {img.state === "withheld" || img.state === "error" ? (
+          <p className="edp-note">{figureFailureText(img.state)}</p>
         ) : (
           // eslint-disable-next-line @next/next/no-img-element
           <img key={src} className="edp-img edp-img--zoomable" src={src} alt={[kind, title].filter(Boolean).join(" · ") || "근거 그림"} onLoad={img.onLoad} onError={img.onError} onClick={openLarge} />
@@ -326,16 +337,18 @@ function FigureView({ row, base, start, onShowPage }: { row: DocRow; base: strin
         {kind && <span className="edp-figure-kind">{kind}</span>}
       </div>
       <div className="edp-figure-foot" ref={footRef}>
-        {img.state === "ok" && (
-          <button type="button" className="edp-textbtn" aria-label="그림 크게 보기(새 창)" onClick={openLarge}>
-            <SearchIcon /> 크게 보기
-          </button>
-        )}
-        {page && (
+        {/* 그림 버튼 영역 — 왼쪽 한 묶음. [크게 보기]는 새 창을 여니 밑줄 링크 · 아이콘 없음(개발서버 KRDS Link · 개발반영요청 11-24 1-1·1-2번).
+            그림 주소는 우리 서버가 대신 받는 경로라 href 로 바로 건다 */}
+        <div className="edp-figure-btns">
+          {img.state === "ok" && (
+            <a className="edp-link" href={src} target="_blank" rel="noopener" aria-label="그림 크게 보기(새 창)">
+              크게 보기
+            </a>
+          )}
           <button type="button" className="edp-textbtn" onClick={onShowPage}>
-            이 그림이 실린 쪽 보기(p.{page}) <Arrow dir="right" />
+            {page ? `이 그림이 실린 쪽 보기(p.${page})` : "이 그림이 실린 쪽 보기"} <Arrow dir="right" />
           </button>
-        )}
+        </div>
         {figs.length > 1 && <Pager label="그림" at={at} total={figs.length} onGo={setAt} />}
       </div>
     </div>
@@ -388,15 +401,6 @@ function CopyIcon() {
   return (
     <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
       <path d="M5.5 5.5h7v8h-7zM3.5 10.5v-8h7" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function SearchIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-      <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
-      <path d="m10.5 10.5 3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
     </svg>
   );
 }

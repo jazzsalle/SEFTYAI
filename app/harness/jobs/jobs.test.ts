@@ -271,12 +271,15 @@ describe("답 재사용(R52) — 시연 모드를 켠 동안만 · 켠 뒤 받�
       "insert into sa_demo_pins (item_id, job_id) values ('SH-R52', $1) on conflict (item_id) do update set job_id = excluded.job_id, pending_job_id = null",
       [pinned.id],
     );
-    const off = await J.submitJob(busan, { question: "브리핑 고정 시험 1", source: "BRIEFING", queryContext: QC.busan, pinId: "SH-R52" });
+    const off = await J.submitJob(busan, { question: "브리핑 고정 시험", source: "BRIEFING", queryContext: QC.busan, pinId: "SH-R52" });
     expect(off.cached_from).toBeNull();
     expect((await sql.query("select pending_job_id from sa_demo_pins where item_id = 'SH-R52'"))[0].pending_job_id).toBeNull();
     await D.demoSet(admin, true, Date.now(), TARGET);
-    const on = await J.submitJob(busan, { question: "브리핑 고정 시험 2", source: "BRIEFING", queryContext: QC.busan, pinId: "SH-R52" });
+    const on = await J.submitJob(busan, { question: "브리핑 고정 시험", source: "BRIEFING", queryContext: QC.busan, pinId: "SH-R52" });
     expect(on.cached_from).toBe(pinned.id);
+    // 브리핑은 질문 글까지 같을 때만 받아 둔 답(개발서버 6d3c72d storedPin) — 글이 다르면 실시간
+    const other = await J.submitJob(busan, { question: "브리핑 고정 시험 2", source: "BRIEFING", queryContext: QC.busan, pinId: "SH-R52" });
+    expect(other.cached_from).toBeNull();
     await D.demoSet(admin, false);
     const lib = await J.submitJob(busan, { question: "브리핑 고정 시험 3", source: "QUICK", queryContext: QC.busan, pinId: "SH-R52" });
     expect(lib.cached_from).toBe(pinned.id);

@@ -152,7 +152,7 @@ describe("질문 모음 출처 QUICK(개발서버 askLibrary · askDay · DemoPi
     const route = fs.readFileSync("src/app/api/agent/jobs/route.ts", "utf8");
     expect(route).toMatch(/const SOURCES: JobSource\[\] = \["USER", "BRIEFING", "QUICK", "SUGGEST", "FOLLOW_UP", "AI_MODE"\];/);
     const jobs = fs.readFileSync("src/lib/server/jobs.ts", "utf8");
-    expect(jobs).toMatch(/QUICK: "QUICK", SUGGEST: "SUGGEST", LIBRARY: "SUGGEST"/);
+    expect(jobs).toMatch(/QUICK: "QUICK", SUGGEST: "QUICK", LIBRARY: "SUGGEST"/);
   });
 });
 

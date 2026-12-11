@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { docLabel, docRows, docTableRows, type DocFigure, type DocRow, type DocTableRow } from "@/lib/docRefs";
 import { cleanT3qText } from "@/lib/t3qText";
+import { figureFailureText } from "@/lib/evidence/rules";
 import { useServerImage } from "../explore/useServerImage";
 import "../explore/evidence.css";
 
@@ -186,10 +187,9 @@ function FigureCard({ src, row, figure, onOpen }: { src: string; row: DocRow; fi
   return (
     <button type="button" className="edp-fig" onClick={onOpen} aria-label={`${figure.title ?? "근거 그림"}${page ? ` p.${page}` : ""} 근거문서에서 보기`}>
       <span className="edp-fig-media">
-        {img.state === "withheld" ? (
-          <span className="edp-fig-none">개인정보 보호로 이 그림은 볼 수 없습니다.</span>
-        ) : img.state === "error" ? (
-          <span className="edp-fig-none">그림을 불러오지 못했습니다.</span>
+        {/* 개인정보로 가린 그림은 「개인정보 보호를 위해 보여 드리지 않습니다.」(화면설계서 v1.5 슬라이드 90 · 개발서버 e39fabe) */}
+        {img.state === "withheld" || img.state === "error" ? (
+          <span className="edp-fig-none">{figureFailureText(img.state)}</span>
         ) : (
           // eslint-disable-next-line @next/next/no-img-element
           <img className="edp-fig-img" src={src} alt="" loading="lazy" onLoad={img.onLoad} onError={img.onError} />

@@ -5,33 +5,20 @@ import { api } from "@/lib/api";
 import { demoAsk, dayItemsFor, type DayItem, type DemoItem } from "@/lib/library";
 import { baseDayRegion, baseKey } from "@/lib/baseRegion";
 import { useSession } from "@/lib/session";
+import { groupSuggested, suggestedOutcome, type SuggestedEnvelope, type SuggestedOutcome, type SuggestedQuestion } from "@/lib/suggestedQuestions";
 
 /**
- * 질문 모음 (화면 오른쪽 서랍) — 개발서버 QuestionLibrary 의 「한눈 요약 질의」(②)에 우리가 ③을 더했다.
- * ① 지역 질문 갈피는 사용자 지시(2026-11-24)로 뺐다 — 개발서버와 다른 점(docs/devserver-sync/ours-better.md). 질문 글(lib/library LIBRARY)은 시작 화면·브리핑이 그대로 쓴다
+ * 질문 모음 (화면 오른쪽 서랍) — 개발서버 QuestionLibrary 그대로 두 갈피(「추천 질문」 · 「한눈 요약 질의」), 처음 여는 갈피는 추천 질문.
+ * ① 추천 질문 — 「지역 질문」 자리를 T3Q-03 추천 질문으로(개발서버 defdc8a · 4c45685, 사용자 지시 2026-11-24). 기준지역 코드와 분류당 10건으로 받아(/api/t3q/suggested),
+ *    T3Q 가 준 분류·차례·글 그대로 묶는다(lib/suggestedQuestions). 누르면 그 글만 묻는다(출처 QUICK — 개발서버 askLibrary). 지역 질문 글(lib/library LIBRARY)은 시작 화면·브리핑이 그대로 쓴다
+ *    불러오는 중 · 받지 못함(다시 불러오기) · 미제공 · 맞는 질문 없음을 따로 알린다
  * ② 한눈 요약 질의 — lib/library DAY_ITEMS. 누르면 질문 글만 묻는다(가정 조건 없음 — UFR-006-001-11 I열). 받아 둔 답은 시연 모드(대상 계정)일 때만 쓴다(사용자 결정 2026-11-24). 받아 두기·다시 받기·지우기는 그대로(자동 시연·브리핑 시연이 쓴다)
- * ③ 추천 질문 — T3Q-03(/api/t3q/suggested). 기준지역 코드를 넘겨 T3Q 가 시·도 이름으로 맞춘 질문을 받은 그대로, 받은 묶음 차례로(v0.4.9 · 11/20). 누르면 그 글만 묻는다(출처 SUGGEST).
- *    화면 설계: 디자인 캔버스 ④ 「지역 맞춤 추천 질문·후속질문」
- * 재난상황 조건은 싣지 않는다(explore askLib·askDemo — 기준지역만). 서랍은 뒤 화면을 덮지 않아 바깥 누르기로 닫지 않고 Esc·✕ 로 닫는다.
- * 열 때마다 「한눈 요약 질의」 갈피로 연다. 받아 둔 답(sa_demo_pins)은 계정과 상관없이 하나
+ * 재난상황 조건은 싣지 않는다(explore askSuggest·askDemo — 기준지역만). 서랍은 뒤 화면을 덮지 않아 바깥 누르기로 닫지 않고 Esc·✕ 로 닫는다.
+ * 받아 둔 답(sa_demo_pins)은 계정과 상관없이 하나
  */
 type Tab = "day" | "sug";
-/** T3Q-03 추천 질문 한 건 — 글·묶음 이름만 쓴다 */
-export type SuggestItem = { question_id: string; group_label: string; text: string };
-type SugState = { key: string; items: SuggestItem[] | null; error: string | null };
-
-/** 받은 차례 그대로 묶음 이름별로 모은다(글이 빈 것은 뺀다) */
-export function suggestGroups(items: SuggestItem[]): { label: string; items: SuggestItem[] }[] {
-  const out: { label: string; items: SuggestItem[] }[] = [];
-  for (const q of items) {
-    if (!q || typeof q.text !== "string" || !q.text.trim()) continue;
-    const label = typeof q.group_label === "string" ? q.group_label : "";
-    const g = out.find((x) => x.label === label);
-    if (g) g.items.push(q);
-    else out.push({ label, items: [q] });
-  }
-  return out;
-}
+/** 추천 질문 상태 — 받은 기준지역 열쇠별. error = 받지 못함(다시 불러오기) */
+type SugState = { key: string; state: SuggestedOutcome | "error"; items: SuggestedQuestion[] };
 type Pin = { at: string | null; jobId: string | null; pending: { id: string; state: string } | null };
 const RUNNING = ["QUEUED", "SUBMITTED", "RUNNING"];
 /** 받아 둔 답 목록을 다시 읽는 간격 — 한 건이 40초~2분이라 끝나는 때를 알 길이 이것뿐 */
@@ -101,21 +88,28 @@ export default function LibraryDrawer({ regionName, busy = false, onClose, onAsk
     return () => clearInterval(t);
   }, [tab, load]);
 
-  // 추천 질문 — 갈피를 열었을 때, 기준지역이 바뀌었을 때만 받는다. 지역 코드는 화면 값 그대로(시·도로 맞추는 것은 T3Q)
+  // 추천 질문 — 갈피를 열었을 때, 기준지역이 바뀌었을 때, [다시 불러오기]를 눌렀을 때 받는다. 지역 코드는 화면 값 그대로(시·도로 맞추는 것은 T3Q)
+  // 받지 못하면 빈 목록이 아니라 error 로 두어 「질문이 없음」과 「받지 못함」을 따로 말한다(개발서버 useSuggestedQuestions)
   const sugKey = baseKey(s.cond.base);
-  const sugName = s.cond.base?.sido.name ?? "전국";
   const [sug, setSug] = useState<SugState | null>(null);
+  const [sugRound, setSugRound] = useState(0);
+  // 받은 것을 기준지역·부른 차례로 가린다 — 지역이 바뀌거나 다시 부르면 새 답이 올 때까지 「불러오는 중」
+  const sugAt = `${sugKey}#${sugRound}`;
   useEffect(() => {
     if (tab !== "sug") return;
     let off = false;
-    api<{ envelope?: { result?: { items?: SuggestItem[] } } }>(`/api/t3q/suggested${sugKey ? `?region=${sugKey}` : ""}`).then(
-      (r) => { if (!off) setSug({ key: sugKey, items: Array.isArray(r.envelope?.result?.items) ? r.envelope.result.items : [], error: null }); },
-      (e: unknown) => { if (!off) setSug({ key: sugKey, items: null, error: (e as Error).message }); },
+    api<{ envelope?: SuggestedEnvelope }>(`/api/t3q/suggested${sugKey ? `?region=${sugKey}` : ""}`).then(
+      (r) => {
+        if (off) return;
+        const items = r.envelope?.result?.items;
+        setSug({ key: sugAt, state: suggestedOutcome(r.envelope), items: Array.isArray(items) ? items : [] });
+      },
+      () => { if (!off) setSug({ key: sugAt, state: "error", items: [] }); },
     );
     return () => { off = true; };
-  }, [tab, sugKey]);
-  const sugNow = sug && sug.key === sugKey ? sug : null;
-  const sugList = useMemo(() => suggestGroups(sugNow?.items ?? []), [sugNow]);
+  }, [tab, sugKey, sugAt]);
+  const sugNow = sug && sug.key === sugAt ? sug : null;
+  const sugList = useMemo(() => groupSuggested(sugNow?.items ?? []), [sugNow]);
 
   /** 그 항목의 받아 둘 자리 — 목록을 못 읽었으면 null(「저장 자리 없음」). 아직 한 번도 받지 않은 항목은 빈 자리 */
   const pinOf = (id: string): Pin | null => (pins === null ? null : pins[id] ?? { at: null, jobId: null, pending: null });
@@ -174,7 +168,7 @@ export default function LibraryDrawer({ regionName, busy = false, onClose, onAsk
 
       <p className="qlib-note">
         {tab === "day" && <>{regionName} 담당자의 하루를 장면 차례로 놓은 질문입니다. 질문 글만 보내며, 입력창의 재난상황 조건은 싣지도 바꾸지도 않습니다.</>}
-        {tab === "sug" && <>{sugName} 기준으로 받은 추천 질문입니다.{sugKey ? " 지역 이름은 시·도 단위로 맞춰 옵니다." : ""} 질문을 하나 누르면 그 질문만 바로 묻습니다.</>}
+        {tab === "sug" && <>{sugKey ? `${regionName} 기준(시·도 단위) 추천 질문입니다.` : "지역을 정하지 않은 추천 질문입니다."} 질문을 하나 누르면 그 질문만 바로 묻습니다.</>}
       </p>
 
       {tab === "day" && (
@@ -235,28 +229,28 @@ export default function LibraryDrawer({ regionName, busy = false, onClose, onAsk
       {tab === "sug" && (
         <div className="qlib-scroll">
           {!sugNow ? (
-            <p className="qlib-empty">추천 질문을 불러오는 중입니다…</p>
-          ) : sugNow.error ? (
-            <p className="qlib-empty">{sugNow.error}</p>
+            <p className="qlib-empty">추천 질문을 불러오는 중입니다.</p>
+          ) : sugNow.state === "error" ? (
+            <p className="qlib-empty">
+              추천 질문을 받지 못했습니다.{" "}
+              <button type="button" className="qlib-link" onClick={() => setSugRound((n) => n + 1)}>다시 불러오기</button>
+            </p>
+          ) : sugNow.state === "unavailable" ? (
+            <p className="qlib-empty">추천 질문이 아직 제공되지 않습니다.</p>
           ) : sugList.length === 0 ? (
-            <p className="qlib-empty">이 기준지역으로 받은 추천 질문이 없습니다.</p>
+            <p className="qlib-empty">이 기준지역에 맞는 추천 질문이 없습니다.</p>
           ) : (
             sugList.map((g) => (
               <section key={g.label} className="qlib-sec" aria-label={g.label}>
                 <h3 className="qlib-stage">{g.label}</h3>
-                {g.items.map((q) => (
-                  <div key={q.question_id} className="qlib-row">
-                    <button type="button" className="qlib-q" disabled={busy} onClick={() => onAskSuggest?.(q.text.trim())}>{q.text.trim()}</button>
+                {g.items.map((q, k) => (
+                  <div key={`${q.question_id}-${k}`} className="qlib-row">
+                    <button type="button" className="qlib-q" disabled={busy} onClick={() => onAskSuggest?.(q.text)}>{q.text}</button>
                   </div>
                 ))}
               </section>
             ))
           )}
-        </div>
-      )}
-      {tab === "sug" && sugKey && sugList.length > 0 && (
-        <div className="qlib-foot">
-          <span className="qlib-count">지역에 따라 해당 자료가 없으면 「지정된 곳이 없다」는 답이 올 수 있습니다.</span>
         </div>
       )}
 
