@@ -19,9 +19,12 @@
  *   점 묶음(화면 56px, 16줌부터 해제, 고른 것·집은 것은 낱개) · 근사 위치 확대 규칙(lib/mapRef focusZoomOf) ·
  *   처음 맞춤은 무리에서 먼 것을 빼고(coreIndices), 사람이 지도를 움직인 뒤에는 새 답이 와도 다시 잡지 않음 ·
  *   누른 핀은 배율 그대로 가운데로 · 말풍선 「상세 보기」는 상세가 있을 때만 · 행정경계 실패 알림 · 지도 대체정보 목록(누르면 선택).
+ * - 개발서버 2026-12 이식: 거리·면적·반경 재기(FUN-UFR-705001 — useMapMeasure · MeasureTools, 위성 단추 위) ·
+ *   위성 이름 겹 채도 낮춤(701002 — .map-sat-names) · 기준지역 행정구역 이름(701003 — 경계 도형마다 이름 하나, lib/regionLabels 로 거름) ·
+ *   강우막대가 열린 동안 답변 표식·묶음·말풍선 숨김과 닫을 때 되돌리기(706001 — rain).
  */
 import "./map.css";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { keepView, keptView } from "@/lib/mapMemory";
 import { createPortal } from "react-dom";
 import OlMap from "ol/Map";
@@ -63,6 +66,10 @@ import { sigunguShapes } from "../summary/MapSummary";
 import MapBrowserEvent from "ol/MapBrowserEvent";
 import { MAP_CLICK_EVENT, MAP_FIND_EVENT, type MapHit, type MapQuery } from "@/lib/autoDemoMap";
 import { currentScale, onScaleChange, scaledPx } from "@/lib/fontScale";
+import { ownNameShown, visibleLabels, type LabelBox } from "@/lib/regionLabels";
+import { useMapMeasure } from "./useMapMeasure";
+import { MeasureTools } from "./MeasureTools";
+import { baseShapes } from "./adminShapes";
 
 /** 배경지도 타일·경계는 서버가 대신 받는다 — 인증키를 브라우저에 두지 않는다(개발서버 MapController tiles · app/api/map/tiles·wms) */
 const VW_TILE_URL = "/api/map/tiles";
@@ -156,6 +163,15 @@ interface Props {
   children?: ReactNode;
   /** 알림 아래·지도 칸 위에 세우는 것(개발서버 MapPane 범례 띠 자리) */
   top?: ReactNode;
+  /**
+   * 강우막대 「비가 이만큼 오면」(RainSlider onShownChange) — 열려 있으면 답변 표식·묶음·말풍선을 숨기고 답변 범위 맞춤을 멈춘다.
+   * 닫을 때 byUser(사람이 직접 닫음)면 막대를 열기 전 범위로 되돌리고, 아니면(새 답·다른 답·[지도에서 보기]) 그 답에 맞춘다(개발서버 MapPane onRain)
+   */
+  rain?: { on: boolean; byUser: boolean };
+  /** 바뀌면 잰 거리·면적·반경을 모두 지운다(새 대화·기준지역·고른 답 — lib/measure measureResetKey) */
+  measureKey?: string;
+  /** 「객체 참조」 켜고 끄기 — 재기를 켜면 끈다(둘 다 지도 누름의 뜻을 바꾼다) */
+  onPicking?: (on: boolean) => void;
 }
 
 /** 위성지도 단추 기호 (개발 서버 MapPane SatIcon) */
@@ -499,6 +515,10 @@ interface Api {
   fitAll(): void;
   /** 사람이 옮긴 자리를 놓고 다시 맞춤(답·요약 보기·고른 구가 바뀜) */
   refit(): void;
+  /** 강우막대가 열림·닫힘 — 열 때 지금 범위를 적어 두고, 사람이 닫으면 그리로 되돌린다 */
+  setRain(on: boolean, byUser: boolean): void;
+  /** 기준지역 행정구역 이름을 그 경계 도형마다 하나씩 세운다(코드 없음 = 전국 → 이름 없음) */
+  setRegionNames(code: string | undefined): void;
 }
 
 const EMPTY_NAMES: ReadonlyMap<string, string> = new Map();
@@ -531,6 +551,14 @@ export default function MapView(p: Props) {
    * 이름·[가까이 보기]로 그 대상에 당겨 둔 뒤 같은 단추만 있으면 눌러도 아무 일이 없어 보였다. 사람이 지도를 움직이거나 답이 바뀌면 풀린다
    */
   const [nearKey, setNearKey] = useState<string | null>(null);
+  /**
+   * 거리·면적·반경 재기(FUN-UFR-705001) — 지도를 만든 뒤에 붙는다. 지도 만들기 효과보다 먼저 선언해 두어,
+   * 지도 칸이 사라질 때 재기 겹을 지도를 치우기 전에 거둔다(React 는 선언 차례로 정리한다)
+   */
+  const [olMap, setOlMap] = useState<OlMap | null>(null);
+  const measure = useMapMeasure(olMap, p.measureKey ?? "");
+  const measureRef = useRef(measure);
+  measureRef.current = measure;
 
   // 초기화 (한 번)
   useEffect(() => {
@@ -547,7 +575,9 @@ export default function MapView(p: Props) {
       new XYZ({ url: `${VW_TILE_URL}/${layer}/{z}/{y}/{x}.${ext}`, crossOrigin: "anonymous", maxZoom });
     const base = new TileLayer({ source: vw("Base", "png"), zIndex: 0 });
     const sat = new TileLayer({ source: vw("Satellite", "jpeg"), zIndex: 0, visible: false });
-    const hyb = new TileLayer({ source: vw("Hybrid", "png"), zIndex: 1, visible: false });
+    // 이름 겹(Hybrid)은 도로·지명이 한 그림이라 도로만 고를 수 없다 — 겹째 채도를 낮춰 노란 도로가 가라앉게 한다(map.css .map-sat-names, FUN-UFR-701002).
+    // className 이 다르면 OpenLayers 가 따로 캔버스를 둔다 — 이 겹에만 CSS filter 가 걸린다
+    const hyb = new TileLayer({ source: vw("Hybrid", "png"), zIndex: 1, visible: false, className: "ol-layer map-sat-names" });
     let broken = false; // 배경지도 고장 — 처음 6장 연속 실패 · 실패가 성공의 2배를 넘음. 타일이 다시 오면 푼다
     let tileOk = 0;
     let tileErr = 0;
@@ -734,7 +764,7 @@ export default function MapView(p: Props) {
       const P = propsRef.current;
       const fs = P.selectedKey ? byKey.get(P.selectedKey) : undefined;
       const r = fs?.length ? recs.get(fs[0]) : undefined;
-      if (!r || !P.layers.features || closedRef.current === r.mf.key) {
+      if (!r || !P.layers.features || P.rain?.on || closedRef.current === r.mf.key) {
         pop.setPosition(undefined);
         return;
       }
@@ -757,9 +787,17 @@ export default function MapView(p: Props) {
       base.setVisible(P.basemap !== "Satellite");
       sat.setVisible(P.basemap === "Satellite");
       hyb.setVisible(P.basemap === "Satellite");
+      // 행정구역 이름 글자색을 위성지도용으로(map.css .is-satellite .map-region-name). 위성에서는 구·읍·면 이름을 숨기지 않으므로 다시 거른다
+      if (target.classList.contains("is-satellite") !== (P.basemap === "Satellite")) {
+        target.classList.toggle("is-satellite", P.basemap === "Satellite");
+        relayoutNames();
+      }
       bnd.setVisible(P.layers.boundary && !wmsFailed);
-      for (const l of [area, line, pin, label]) l.setVisible(P.layers.features);
-      if (!P.layers.features) hideTip();
+      // 강우막대가 열린 동안 답변 표식·묶음은 겹째 숨긴다 — 지우지 않으므로 고른 표시·거르기가 그대로다(개발서버)
+      const rainOn = !!P.rain?.on;
+      for (const l of [area, line, pin, label]) l.setVisible(P.layers.features && !rainOn);
+      clLayer.setVisible(!rainOn);
+      if (!P.layers.features || rainOn) hideTip();
       placePop();
     };
 
@@ -818,6 +856,10 @@ export default function MapView(p: Props) {
     let moved = !!kept; // 되살린 자리도 사람이 보던 자리 — 답이 바뀔 때까지 지킨다
     /** 마지막으로 맞춘 대상 묶음(열쇠를 이은 글자) — 같은 것이 다시 와도 다시 잡지 않는다 */
     let fitted: string | null = null;
+    /** 강우막대를 열기 직전의 범위·상태 — 사람이 막대를 닫으면 그리로 되돌린다. 같은 기준지역일 때만 */
+    let beforeRain: { center: number[] | undefined; zoom: number | undefined; moved: boolean; fitted: string | null; base: string | undefined } | null = null;
+    /** 막대가 열린 채 [지도에서 보기]·다른 답 고르기로 이미 옮겨 갔다 — 닫힐 때 다시 맞추지 않는다 */
+    let focusedInRain = false;
     const sizeOk = () => {
       const size = m.getSize();
       if (!size || size[0] < 8 || size[1] < 8) {
@@ -883,10 +925,13 @@ export default function MapView(p: Props) {
       return fitExt(ext, 16, duration);
     };
     const sigOf = (groups: Feature[][]) => groups.map((g) => recs.get(g[0])?.mf.key ?? "").join("|");
-    /** 답이 바뀌어 대상이 새로 온 때만, 그리고 사람이 지도를 움직이기 전에만 맞춘다. 요약 보기 중에는 색칠한 시군구 쪽이 범위를 잡는다 */
+    /**
+     * 답이 바뀌어 대상이 새로 온 때만, 그리고 사람이 지도를 움직이기 전에만 맞춘다. 요약 보기 중에는 색칠한 시군구 쪽이 범위를 잡는다.
+     * 강우막대 중에는 늦게 도착한 도형이 강우 지도 범위를 빼앗지 않는다(개발서버)
+     */
     const autoFit = (duration: number) => {
       const P = propsRef.current;
-      if (moved || P.summaryOn || waitUntil > Date.now()) return;
+      if (moved || P.summaryOn || P.rain?.on || waitUntil > Date.now()) return;
       const groups = jobGroups();
       const sig = sigOf(groups);
       if (!groups.length || sig === fitted) return;
@@ -894,6 +939,7 @@ export default function MapView(p: Props) {
     };
     const focus = (duration: number) => {
       const P = propsRef.current;
+      focusedInRain = !!P.rain?.on;
       let ok = false;
       let wait = false;
       const sel = P.selectedKey ? byKey.get(P.selectedKey) : undefined;
@@ -1060,14 +1106,135 @@ export default function MapView(p: Props) {
       recluster();
     };
 
+    /**
+     * 강우막대 열림·닫힘(개발서버 MapPane onRain). 열 때 — 지금 범위를 적어 두고 답변 표식을 숨긴다(지도는 막대가 기준지역으로 맞춘다).
+     * 닫을 때 — 사람이 닫았고 기준지역이 그대로면 적어 둔 범위로 되돌린다. 새 답·다른 답·요약 보기로 닫혔으면 그 답에 맞출 수 있게 푼다.
+     */
+    const setRain = (on: boolean, byUser: boolean) => {
+      // 범례 띠가 사라지고 돌아오면 지도 칸 크기가 바뀐다 — 강우 쪽이 범위를 맞추기 전에 크기를 다시 잰다
+      m.updateSize();
+      const v = m.getView();
+      if (on) {
+        focusedInRain = false;
+        beforeRain = { center: v.getCenter(), zoom: v.getZoom(), moved, fitted, base: propsRef.current.baseCode };
+        closedRef.current = null;
+        applyLayers();
+        return;
+      }
+      const before = beforeRain;
+      beforeRain = null;
+      applyLayers();
+      if (byUser && before && before.base === propsRef.current.baseCode) {
+        v.cancelAnimations();
+        if (before.center) v.setCenter(before.center);
+        if (before.zoom !== undefined) v.setZoom(before.zoom);
+        moved = before.moved;
+        fitted = before.fitted;
+      } else if (!byUser && !focusedInRain) {
+        moved = false;
+        fitted = null;
+      }
+      autoFit(0);
+      recluster();
+      placePop();
+    };
+
+    /*
+      행정구역 이름(FUN-UFR-701003 · 개발서버 MapPane 경계 이름표 + layoutRegionNames, 사용자 지시 2026-12-07).
+      기준지역 경계 도형(시·도 → 시·군·구들 · 시·군·구 → 읍·면·동들 · 읍·면·동 → 그 하나, adminShapes)마다 이름 하나를 가장 큰 덩어리 안쪽 점에 세운다.
+      ① 바탕지도가 같은 단계 이름을 찍는 배율부터는 숨긴다(lib/regionLabels ownNameShown — 동은 숨기지 않고, 위성에서는 구·읍·면도 숨기지 않는다).
+      ② 이름이 구역보다 크거나 서로 겹치면 큰 구역의 이름을 남긴다(visibleLabels). 확대·축소·위성 바꾸기·글자 크기 바꾸기 때 다시 거른다.
+      우리 행정경계는 WMS 그림이라 이름은 경계 그림과 따로 얹는다(읽기 전용 — 눌리지 않는다).
+    */
+    let names: { ov: Overlay; el: HTMLElement; ext: number[] }[] = [];
+    let namesFor: string | undefined;
+    let namesRes = 0;
+    const layoutNames = () => {
+      if (!names.length) return;
+      namesRes = m.getView().getResolution() ?? 0;
+      // 타일은 반올림한 배율로 받는다 — 바탕지도 이름도 그 배율 기준
+      const zoom = Math.round(m.getView().getZoom() ?? 0);
+      const satOn = propsRef.current.basemap === "Satellite";
+      const boxes: LabelBox[] = [];
+      const els = new Map<string, HTMLElement>();
+      names.forEach((n, i) => {
+        if (!ownNameShown(n.el.textContent ?? "", zoom, satOn)) {
+          n.el.classList.add("is-hidden");
+          return;
+        }
+        const pos = n.ov.getPosition();
+        const at = pos && m.getPixelFromCoordinate(pos);
+        const a = m.getPixelFromCoordinate([n.ext[0], n.ext[1]]);
+        const b = m.getPixelFromCoordinate([n.ext[2], n.ext[3]]);
+        if (!at || !a || !b) return;
+        const key = String(i);
+        els.set(key, n.el);
+        boxes.push({ key, x: at[0], y: at[1], w: n.el.offsetWidth, h: n.el.offsetHeight, areaW: Math.abs(b[0] - a[0]), areaH: Math.abs(a[1] - b[1]) });
+      });
+      const shown = visibleLabels(boxes);
+      els.forEach((el, key) => el.classList.toggle("is-hidden", !shown.has(key)));
+    };
+    /** 다음 그리기(이름표 자리가 잡힌 뒤)에 다시 거른다 — 처음 세울 때는 이름표가 아직 화면에 놓이지 않아 크기를 잴 수 없다 */
+    const relayoutNames = () => {
+      if (!names.length) return;
+      m.once("postrender", layoutNames);
+      m.render();
+    };
+    const clearNames = () => {
+      for (const n of names) m.removeOverlay(n.ov);
+      names = [];
+    };
+    const setRegionNames = (code: string | undefined) => {
+      if (code === namesFor) return;
+      namesFor = code;
+      clearNames();
+      if (!code) return;
+      void baseShapes(code).then((list) => {
+        if (namesFor !== code || !list) return;
+        const fmt = new GeoJSON();
+        for (const x of list) {
+          if (!x.name) continue;
+          let g: Geometry;
+          try {
+            g = fmt.readGeometry(x.geometry, { dataProjection: "EPSG:4326", featureProjection: "EPSG:3857" });
+          } catch {
+            continue;
+          }
+          const polys = g instanceof MultiPolygon ? g.getPolygons() : g instanceof Polygon ? [g] : [];
+          if (!polys.length) continue;
+          const big = polys.reduce((a, q) => (q.getArea() > a.getArea() ? q : a));
+          const c = big.getInteriorPoint().getCoordinates();
+          const el = document.createElement("span");
+          el.className = "map-region-name";
+          el.textContent = x.name;
+          const ov = new Overlay({ element: el, position: [c[0], c[1]], positioning: "center-center", stopEvent: false, className: "ol-overlay-container map-region-ov" });
+          m.addOverlay(ov);
+          names.push({ ov, el, ext: g.getExtent() });
+        }
+        relayoutNames();
+      });
+    };
+    m.on("moveend", () => {
+      if (names.length && (m.getView().getResolution() ?? 0) !== namesRes) layoutNames();
+    });
+
     // ── 마우스: 호버 툴팁 · 클릭 선택(객체 참조 중에는 집기) · 묶음 확대
     const hitRec = (pixel: number[]): Rec | undefined =>
       m.forEachFeatureAtPixel(pixel, (f) => recs.get(f), { hitTolerance: 4, layerFilter: (l) => vecSet.has(l) });
     const hitCluster = (pixel: number[]): Feature | undefined =>
       m.forEachFeatureAtPixel(pixel, (f) => f as Feature, { hitTolerance: 2, layerFilter: (l) => l === clLayer });
     m.on("pointermove", (e) => {
-      if (e.dragging || !propsRef.current.layers.features) {
+      // 재는 동안 — 핀·묶음은 눌리지 않으니 손가락 커서·툴팁도 띄우지 않는다(커서는 map.css .is-measuring 십자)
+      const measuring = !!measureRef.current.kind;
+      if (e.dragging || !propsRef.current.layers.features || measuring) {
         if (tipKey) hideTip();
+        if (measuring) {
+          target.style.cursor = "";
+          if (hoverKey) {
+            hoverKey = null;
+            restyle();
+          }
+        }
         return;
       }
       if (hitCluster(e.pixel)) {
@@ -1093,7 +1260,8 @@ export default function MapView(p: Props) {
     });
     m.on("singleclick", (e) => {
       const P = propsRef.current;
-      if (!P.layers.features) return;
+      // 재는 동안 지도 누름은 점 찍기다 — 핀 고르기·집기·묶음 확대·말풍선 닫기를 하지 않는다(개발서버 pick · .is-measuring)
+      if (!P.layers.features || measureRef.current.blocks()) return;
       const cl = hitCluster(e.pixel);
       if (cl) {
         // 묶음 — 그 점들이 다 보이게 확대(한 자리에 포개진 것이면 두 칸 당김, 최대 16)
@@ -1244,8 +1412,11 @@ export default function MapView(p: Props) {
       zoomTo,
       fitAll,
       refit,
+      setRain,
+      setRegionNames,
     };
     P0.onMap?.(m);
+    setOlMap(m);
     // 경계 받는 중 → 그 화면의 타일이 다 그려지면 받음
     m.on("rendercomplete", () => {
       if (bndState === "loading") setBndState("ok");
@@ -1257,6 +1428,8 @@ export default function MapView(p: Props) {
     const offScale = onScaleChange(() => {
       label.changed();
       clLayer.changed();
+      // 행정구역 이름표 글자도 커지고 작아진다 — 겹침을 다시 잰다
+      relayoutNames();
     });
 
     return () => {
@@ -1268,7 +1441,11 @@ export default function MapView(p: Props) {
       vp.removeEventListener("pointerleave", onLeave);
       vp.removeEventListener("wheel", onWheel);
       propsRef.current.onMap?.(null);
-      keepView(viewKey(propsRef.current), m.getView().getCenter(), m.getView().getZoom());
+      setOlMap(null);
+      namesFor = undefined;
+      clearNames();
+      // 강우막대를 켠 채 접으면 막대를 켜기 전 자리를 적는다 — 다시 펼 때 막대는 닫혀 있다(개발서버)
+      keepView(viewKey(propsRef.current), beforeRain?.center ?? m.getView().getCenter(), beforeRain?.zoom ?? m.getView().getZoom());
       m.setTarget(undefined);
       m.dispose();
       api.current = null;
@@ -1372,10 +1549,41 @@ export default function MapView(p: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.activeJobId, p.resultStatus, ready]);
 
+  // 기준지역 행정구역 이름(FUN-UFR-701003)
+  useEffect(() => {
+    api.current?.setRegionNames(p.baseCode || undefined);
+  }, [p.baseCode, ready]);
+
+  // 강우막대 열림·닫힘 — 그리기 전에(layout) 지도 칸 크기를 다시 재고 되돌린다. 처음 붙을 때(닫힘)는 아무것도 하지 않는다
+  const rainOn = !!p.rain?.on;
+  const rainSeen = useRef(false);
+  useLayoutEffect(() => {
+    if (!ready || rainSeen.current === rainOn) return;
+    rainSeen.current = rainOn;
+    api.current?.setRain(rainOn, !!p.rain?.byUser);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rainOn, ready]);
+
+  // 재기와 객체 참조는 둘 다 지도 누름의 뜻을 바꾼다 — 객체 참조를 켜면 재기를 끝낸다(잰 결과는 남김).
+  // 요약 보기를 켜면 그리던 것과 잰 결과를 모두 지운다(개발서버 11-30 결정)
+  const { stop: stopMeasure, clearAll: clearMeasures } = measure;
+  useEffect(() => {
+    if (p.picking) stopMeasure();
+  }, [p.picking, stopMeasure]);
+  useEffect(() => {
+    if (p.summaryOn) clearMeasures();
+  }, [p.summaryOn, clearMeasures]);
+  const onMeasure = (kind: Parameters<typeof measure.toggle>[0]) => {
+    if (p.picking) p.onPicking?.(false);
+    // 말풍선을 닫는다(개발서버 setPopup(null)) — 다시 핀을 누르면 열린다
+    if (p.selectedKey) setClosedKey(p.selectedKey);
+    measure.toggle(kind);
+  };
+
   const selFeature = p.selectedKey ? p.features.find((f) => f.key === p.selectedKey) : undefined;
   const satOn = p.basemap === "Satellite";
-  // 집는 중·요약 보기 중에는 말풍선을 띄우지 않는다(개발 서버)
-  const popOpen = !!selFeature && closedKey !== selFeature.key && p.layers.features && !p.picking && !p.summaryOn;
+  // 집는 중·요약 보기 중·강우막대 중에는 말풍선을 띄우지 않는다(개발 서버)
+  const popOpen = !!selFeature && closedKey !== selFeature.key && p.layers.features && !p.picking && !p.summaryOn && !rainOn;
 
   // 말풍선 대상의 상세 유무 — 없으면 「상세 보기」를 회색으로(개발 서버 사용자 지시 49)
   const [detail, setDetail] = useState<{ key: string; v: "checking" | "yes" | "no" } | null>(null);
@@ -1413,15 +1621,20 @@ export default function MapView(p: Props) {
           {/* 설계 슬라이드 57 — 로딩 표출 */}
           {((bnd === "loading" && p.layers.boundary) || p.resultStatus === "loading") && <p className="sa-map-loading" role="status">지도를 불러오는 중입니다…</p>}
           {p.children}
-          {/* 설계 6·7 확대·축소 — 맨 위는 위성 단추(한 칸 떼어 둠, 개발서버 .map-zoom .map-sat) */}
+          <p className="sr-only" role="status">
+            {measure.status}
+          </p>
+          {/* 설계 6·7 확대·축소 — 맨 위는 재기 단추들(FUN-UFR-705001), 그 아래 위성 단추(한 칸 떼어 둠, 개발서버 .map-zoom .map-sat).
+              마우스를 올리면 왼쪽에 기능 설명(data-tip, map.css) — title 은 늦게·작게 떠서 쓰지 않는다(개발서버) */}
           <div className="map-zoom">
+            <MeasureTools kind={measure.kind} disabled={!!p.summaryOn} onToggle={onMeasure} count={measure.count} onClearAll={measure.clearAll} />
             {p.onBasemap && (
               <button
                 type="button"
                 className={`map-sat${satOn ? " is-on" : ""}`}
                 aria-pressed={satOn}
                 aria-label={satOn ? "일반지도로 보기" : "위성지도로 보기"}
-                title={satOn ? "일반지도로 보기" : "위성지도로 보기"}
+                data-tip={satOn ? "일반지도로 보기" : "위성지도로 보기"}
                 onClick={() => {
                   setSatFailed(false);
                   p.onBasemap?.(satOn ? "Base" : "Satellite");
@@ -1430,8 +1643,8 @@ export default function MapView(p: Props) {
                 <SatIcon />
               </button>
             )}
-            <button type="button" aria-label="확대" onClick={() => zoomBy(1)}>+</button>
-            <button type="button" aria-label="축소" onClick={() => zoomBy(-1)}>−</button>
+            <button type="button" aria-label="확대" data-tip="지도 확대" onClick={() => zoomBy(1)}>+</button>
+            <button type="button" aria-label="축소" data-tip="지도 축소" onClick={() => zoomBy(-1)}>−</button>
           </div>
           {popEl && popOpen && selFeature && createPortal(
             <MapPopup
@@ -1475,7 +1688,10 @@ function MapAlt({ features, activeJobId, selectedKey, missing, missingItems, onS
   return (
     <div className="sa-map-sr">
       <h3>지도 대체정보</h3>
-      <p>지도에 초점이 있으면 방향키로 이동하고, 확대·축소 버튼으로 배율을 바꿉니다. 아래 목록에서 대상을 고르면 지도에서도 같은 대상이 선택됩니다.</p>
+      <p>
+        지도에 초점이 있으면 방향키로 이동하고, 확대·축소 버튼으로 배율을 바꿉니다. 아래 목록에서 대상을 고르면 지도에서도 같은 대상이 선택됩니다.
+        거리·면적·반경 재기는 지도를 눌러 지점을 찍는 기능이라 키보드로는 쓸 수 없습니다.
+      </p>
       {list.length + missing === 0 ? (
         <p>지도에 표시된 조회결과가 없습니다. 기준지역 경계만 보입니다.</p>
       ) : (

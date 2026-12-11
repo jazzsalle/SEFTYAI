@@ -48,15 +48,21 @@ describe("지도 — 위성 단추(개발서버 MapPane .map-zoom .map-sat)", ()
     expect(screen.getByRole("button", { name: "축소" }).textContent).toBe("−");
   });
 
-  it("아이콘만 있는 단추가 확대·축소 묶음 맨 위 — 일반지도에서 누르면 위성으로, 위성에서 누르면 일반으로", () => {
+  it("아이콘만 있는 단추가 재기 단추들 바로 아래 — 일반지도에서 누르면 위성으로, 위성에서 누르면 일반으로", () => {
     const set = vi.fn();
     const { rerender, container } = view("Base", set);
     const b = screen.getByRole("button", { name: SAT_OFF });
     expect(b.textContent).toBe("");
     expect(b.parentElement?.className).toBe("map-zoom");
-    expect(b.parentElement?.firstElementChild).toBe(b);
+    // 맨 위는 거리·면적·반경 재기 묶음(FUN-UFR-705001), 그 아래가 위성 단추(개발서버 MapPane)
+    expect(b.parentElement?.firstElementChild?.className).toBe("map-measure");
+    expect(b.previousElementSibling?.className).toBe("map-measure");
     expect(b.getAttribute("aria-pressed")).toBe("false");
-    expect(b.getAttribute("title")).toBe(SAT_OFF);
+    // 마우스를 올리면 뜨는 기능 설명 — title 이 아니라 data-tip(개발서버)
+    expect(b.getAttribute("data-tip")).toBe(SAT_OFF);
+    expect(b.getAttribute("title")).toBeNull();
+    expect(screen.getByRole("button", { name: "확대" }).getAttribute("data-tip")).toBe("지도 확대");
+    expect(screen.getByRole("button", { name: "축소" }).getAttribute("data-tip")).toBe("지도 축소");
     fireEvent.click(b);
     expect(set).toHaveBeenLastCalledWith("Satellite");
     rerender(<MapView region="national" features={[]} basemap="Satellite" layers={DEFAULT_LAYERS} onBasemap={set} />);
@@ -69,11 +75,22 @@ describe("지도 — 위성 단추(개발서버 MapPane .map-zoom .map-sat)", ()
     expect(container.querySelector(".ol-scale-line, .ol-attribution")).toBeNull();
   });
 
-  it("VWorld 위성(jpeg)·이름 겹(Hybrid) 타일을 쓴다", () => {
-    view("Base", vi.fn());
+  it("VWorld 위성(jpeg)·이름 겹(Hybrid) 타일을 쓴다 — 이름 겹은 따로 캔버스(.map-sat-names, 채도 낮춤)", () => {
+    const { container } = view("Base", vi.fn());
     expect(srcOf("Satellite")).toBeTruthy();
     expect(h.xyz.find((x) => x.url.includes("/Satellite/"))?.url).toMatch(/\.jpeg$/);
     expect(srcOf("Hybrid")).toBeTruthy();
+    const canvas = container.querySelector(".sa-map-canvas")!;
+    expect(canvas.classList.contains("is-satellite")).toBe(false);
+  });
+
+  it("위성지도로 바꾸면 지도 칸에 is-satellite(행정구역 이름 글자색)", () => {
+    const set = vi.fn();
+    const { rerender, container } = view("Base", set);
+    rerender(<MapView region="national" features={[]} basemap="Satellite" layers={DEFAULT_LAYERS} onBasemap={set} />);
+    expect(container.querySelector(".sa-map-canvas")!.classList.contains("is-satellite")).toBe(true);
+    rerender(<MapView region="national" features={[]} basemap="Base" layers={DEFAULT_LAYERS} onBasemap={set} />);
+    expect(container.querySelector(".sa-map-canvas")!.classList.contains("is-satellite")).toBe(false);
   });
 
   it("타일은 서버 대리(/api/map/tiles)로 받는다 — 주소에 인증키가 없다(개발서버 MapController tiles)", () => {
@@ -106,5 +123,65 @@ describe("지도 — 위성 단추(개발서버 MapPane .map-zoom .map-sat)", ()
     expect((screen.getByRole("button", { name: SAT_OFF }) as HTMLButtonElement).disabled).toBe(false);
     fire("Base", "tileloadend", 1);
     expect(screen.queryByText("배경지도를 불러오지 못했습니다.")).toBeNull();
+  });
+});
+
+describe("지도 — 거리·면적·반경 재기 단추(FUN-UFR-705001 · 개발서버 MeasureTools)", () => {
+  const tool = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
+
+  it("반경·면적·거리 차례, 누르면 켜지고(십자 커서) 다시 누르면 끝난다 · 하나만 켜진다", () => {
+    const { container } = view("Base", vi.fn());
+    const group = screen.getByRole("group", { name: "지도 재기" });
+    expect([...group.querySelectorAll("button")].map((b) => b.getAttribute("aria-label"))).toEqual(["반경 재기", "면적 재기", "거리 재기"]);
+    expect(tool("거리 재기").getAttribute("data-tip")).toBe("거리 재기");
+    fireEvent.click(tool("거리 재기"));
+    expect(tool("거리 재기").getAttribute("aria-pressed")).toBe("true");
+    expect(tool("거리 재기").getAttribute("data-tip")).toBe("거리 재기 끝내기");
+    expect(container.querySelector(".sa-map-canvas")!.classList.contains("is-measuring")).toBe(true);
+    expect(container.textContent).toContain("거리 재기: 지도를 눌러 지점을 찍으세요.");
+    fireEvent.click(tool("면적 재기"));
+    expect(tool("거리 재기").getAttribute("aria-pressed")).toBe("false");
+    expect(tool("면적 재기").getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(tool("면적 재기"));
+    expect(tool("면적 재기").getAttribute("aria-pressed")).toBe("false");
+    expect(container.querySelector(".sa-map-canvas")!.classList.contains("is-measuring")).toBe(false);
+    // 찍은 것이 없으면 남는 결과도 없다 — [전체 지우기]는 결과가 있을 때만
+    expect(screen.queryByRole("button", { name: /모두 지우기$/ })).toBeNull();
+  });
+
+  it("Esc 로 그만둔다 — 대화상자(aria-modal)가 열려 있으면 Esc 를 가로채지 않는다", () => {
+    view("Base", vi.fn());
+    fireEvent.click(tool("반경 재기"));
+    const modal = document.createElement("div");
+    modal.setAttribute("aria-modal", "true");
+    document.body.append(modal);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(tool("반경 재기").getAttribute("aria-pressed")).toBe("true");
+    modal.remove();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(tool("반경 재기").getAttribute("aria-pressed")).toBe("false");
+    expect(document.body.textContent).toContain("재기를 그만두었습니다.");
+  });
+
+  it("요약 보기 중에는 재기 단추를 막는다", () => {
+    render(<MapView region="national" features={[]} basemap="Base" layers={DEFAULT_LAYERS} onBasemap={vi.fn()} summaryOn />);
+    expect(tool("거리 재기").disabled).toBe(true);
+    expect(tool("거리 재기").getAttribute("data-tip")).toBe("거리 재기 — 요약 보기 중에는 쓸 수 없습니다");
+  });
+
+  it("재기를 켜면 객체 참조를 끈다 · 객체 참조를 켜면 재기를 끝낸다", () => {
+    const onPicking = vi.fn();
+    const { rerender } = render(<MapView region="national" features={[]} basemap="Base" layers={DEFAULT_LAYERS} picking onPicking={onPicking} />);
+    fireEvent.click(tool("거리 재기"));
+    expect(onPicking).toHaveBeenCalledWith(false);
+    rerender(<MapView region="national" features={[]} basemap="Base" layers={DEFAULT_LAYERS} picking={false} onPicking={onPicking} />);
+    expect(tool("거리 재기").getAttribute("aria-pressed")).toBe("true");
+    rerender(<MapView region="national" features={[]} basemap="Base" layers={DEFAULT_LAYERS} picking onPicking={onPicking} />);
+    expect(tool("거리 재기").getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("지도 대체정보에 「키보드로는 쓸 수 없습니다」를 적는다", () => {
+    const { container } = view("Base", vi.fn());
+    expect(container.querySelector(".sa-map-sr")!.textContent).toContain("거리·면적·반경 재기는 지도를 눌러 지점을 찍는 기능이라 키보드로는 쓸 수 없습니다.");
   });
 });

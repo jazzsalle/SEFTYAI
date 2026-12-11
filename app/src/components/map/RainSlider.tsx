@@ -1,305 +1,327 @@
 "use client";
 /**
- * 「비가 이만큼 오면」 — 지도 위 강우 막대(김인건 서기관 제안 2026-11-25, 11-30 재기획, 12-01 기획 보강 · 샘플).
+ * 강우막대 「비가 이만큼 오면」 — FUN-UFR-706001~706005 · 정의서 UFR-004-002-03(김인건 서기관 제안 2026-11-25).
+ * 개발서버 features/rain/components/RainBar.tsx(Leaflet)와 같은 동작·문구를 OpenLayers 로 지었다(코드는 옮기지 않음).
  *
- * 단추는 지도 오른쪽 위에 늘 있다. 누르면 지금 기준지역(시·도 / 시·군·구 / 읍·면·동)으로 우리 서버(/api/rain/points)에 묻고,
- * 지점이 있으면 지도를 그 행정경계로 맞춘 뒤 막대를 연다. 자료 없음·오류·전국은 안내 창으로 알린다.
- * 막대: 3시간·12시간·24시간 탭(재난 기간 합계는 점 카드·상세에 정보로만 — 12-03), 누적 보기(막대 값 이하 모두) / 강우량별 보기(막대 바로 아래 구간만, 사건마다 따로), 재생.
- * 지점 = 법정동·리(12-02 서기관 결합 방식) — 공공시설 피해·복구 기록(한 건씩) · 사유재산 피해(리별 건수, [사유재산 피해 함께 보기]로 켬) · 119 신고.
- * 지점을 누르면 지도 오른쪽 슬라이드 패널(12-02)에 회의 룰셋 단계 ①~⑤ — ① 지역 ② 관측소 ③ 기후 극값
- * ④ 취약지역(홍수위험지도 T3Q-36·EXT-01 보기 · 위험·취약지역 지정 T3Q-05 — 겹침·거리 판단은 하지 않는다)
- * ⑤ 과거 피해·소방 신고(119 = T3Q-33, [과거 피해 상세]는 같은 패널 다음 장 — 공공시설 기록·사유재산 건수·119·그때 비).
- * 아직 T3Q 에 없는 칸(기후 극값)은 「준비 중」.
+ * 단추는 지도 오른쪽 위에 늘 있다. 누르면 지금 기준지역으로 우리 서버(/api/rain/points → T3Q-37)에 묻고, 점이 있으면 막대를 연다.
+ * 전국·시·도 전체·자료 없음·오류는 안내 창으로 알린다. 요약 보기 중에는 단추를 막는다(둘 다 지도를 칠한다).
+ * 열리면 지도는 답변 표식을 숨기고(MapView rainOn) 기준지역 행정경계(지도가 받아 둔 것 — adminShapes)로 맞춘다.
+ * 열어 둔 채 새 답이 오거나 다른 답을 고르거나 [지도에서 보기]를 누르면 닫는다.
+ * 점 카드 ① 지역 ② 관측소 ③ 그 관측소의 비 기록(T3Q-38) ④ 취약지역(홍수위험지도 T3Q-36·EXT-01 · 위험·취약지역 지정 T3Q-05)
+ * ⑤ 과거 피해·소방 신고, [과거 피해 상세]는 같은 패널 다음 장. 값은 T3Q 응답 그대로(lib/rainModel 은 견주기만).
  */
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type OlMap from "ol/Map";
 import Overlay from "ol/Overlay";
 import Feature from "ol/Feature";
-import Point from "ol/geom/Point";
 import LineString from "ol/geom/LineString";
-import Polygon from "ol/geom/Polygon";
-import MultiPolygon from "ol/geom/MultiPolygon";
-import type Geometry from "ol/geom/Geometry";
 import VectorLayer from "ol/layer/Vector";
 import VectorSource from "ol/source/Vector";
 import GeoJSON from "ol/format/GeoJSON";
-import { fromLonLat } from "ol/proj";
-import { boundingExtent, createEmpty, extend as extendExtent, isEmpty as isEmptyExtent } from "ol/extent";
-import { Fill, RegularShape, Stroke, Style, Text } from "ol/style";
+import { fromLonLat, transformExtent } from "ol/proj";
+import { boundingExtent } from "ol/extent";
+import { Fill, Stroke, Style } from "ol/style";
 import { api } from "@/lib/api";
-import { scaledPx } from "@/lib/fontScale";
 import { baseKey, baseName, baseWire, type BaseRegion } from "@/lib/baseRegion";
 import { fetchT3qData, useT3qData } from "@/lib/t3qData";
+import { loadFloodShapes, type FloodApiLike } from "@/lib/floodMaps";
+import { groupTags, tagText, type TagGroup, type TagPoint } from "@/lib/tagGroups";
 import {
-  WINS, WIN_ORDER, bandOf, litAt, litRecs, reportsOf, shownValue, weakest, winMax, withoutPrv, forWin,
-  type RainMode, type RainPoint, type RainPoints, type RainRec, type RainStation, type RainWin,
-} from "@/lib/rainMatch";
-import { sigunguShapes } from "../summary/MapSummary";
+  KindColor, KindLabel, RainWindows, WinOrder, bandWidth, barMax, fitBox, litRecs, mmText, n119, nullReasonText, periodText,
+  prvKindsText, reportedText, shownValue, summarize, viewPoints, weakest, wonText,
+  type ViewMode, type ViewPoint, type WinId,
+} from "@/lib/rainModel";
+import type { RainPointsResult, RainRec, RainStation } from "@/lib/rainTypes";
+import { baseShapes, shapesFc } from "./adminShapes";
 
-/** 119 신고 = 파랑, 공공시설 피해 = 갈색, 사유재산 피해 = 옅은 갈색, 자료 없음 = 무채색(그래프 빨강 금지 — 경보 눈금만 빨강) */
-const REPORT = "#256ef4";
-const DAMAGE = "#8a5a2b";
-const PRIVATE = "#c4904f";
-const colorOf = (k: RainPoint["kind"]) => (k === "119" ? REPORT : k === "prv" ? PRIVATE : DAMAGE);
-const KIND_T: Record<RainPoint["kind"], string> = { dmg: "공공시설 피해", prv: "사유재산 피해", "119": "119 신고" };
-const STEP_MS = 50;
-const STEPS = 220;
-/** 홍수위험지도 침수심 5등급 — 옅은 파랑부터 진한 파랑 */
-const FMC: Record<string, string> = { D1: "#d4e3fc", D2: "#a9c7f7", D3: "#77a5ee", D4: "#3f7be0", D5: "#1b4aa0" };
+/**
+ * 기상관측소 표식(개발서버 사용자 지시 2026-12-07) — 우량계(깔때기 + 눈금 통) 그림 · 밝은 초록(map.css .st-*).
+ * 강우 점(동그라미)과 모양으로 갈리게 둥근 네모로 한다. 지도 표식과 범례가 같은 그림을 쓴다.
+ */
+const StationGlyph = {
+  gauge: "M6 5.5h10l-3.5 4v6.5a1.5 1.5 0 0 1-3 0V9.5z",
+  ticks: "M11 12h1.5M11 14.5h1.5",
+};
+const StationSvg =
+  '<svg class="st-ic" width="22" height="22" viewBox="0 0 22 22" aria-hidden="true" focusable="false">' +
+  '<rect class="st-box" x="1" y="1" width="20" height="20" rx="6"/>' +
+  `<path class="st-gauge" d="${StationGlyph.gauge}"/><path class="st-ticks" d="${StationGlyph.ticks}"/></svg>`;
 
-const MSG_NAT = "기준지역을 고르면 볼 수 있습니다.";
-const MSG_NONE = "이 지역은 정보가 없습니다.";
-const MSG_FAIL = "지금 정보를 불러오지 못했습니다.";
+/** 범례의 관측소 그림 — 지도 표식(StationSvg)과 같은 그림 */
+function StationMark() {
+  return (
+    <svg className="st-ic" width="14" height="14" viewBox="0 0 22 22" aria-hidden="true" focusable="false">
+      <rect className="st-box" x={1} y={1} width={20} height={20} rx={6} />
+      <path className="st-gauge" d={StationGlyph.gauge} />
+      <path className="st-ticks" d={StationGlyph.ticks} />
+    </svg>
+  );
+}
 
-type Dot = { el: HTMLDivElement; tag: HTMLSpanElement | null; ov: Overlay; p: RainPoint };
-type Phase = "idle" | "loading" | "open";
-interface Shape { code: string; name: string; geometry: { type: string; coordinates: unknown } }
-/** T3Q-33 한 건(받은 그대로 — 쓰는 칸만 적음) */
-interface FireItem {
-  report_record_id?: string;
-  reported_at?: string | null;
-  report_area?: string | null;
-  rescue_types?: string[] | null;
-  scale?: { label?: string | null } | null;
-}
-interface FireResp { status: string | null; event: string; items: FireItem[] }
-interface FloodMap { flood_map_id?: string; spatial_object_id?: string; depth_grade?: { code?: string; label?: string } | null }
-interface FmState { sgg: string; state: "loading" | "ok" | "error"; total: number; shown: number; grades: { code: string; label: string }[] }
-
-const fmt = (v: number | null) => (v == null ? "—" : `${v}mm`);
-const n0 = (v: number) => v.toLocaleString("ko-KR");
-const won = (v: number | null) => (v == null ? "—" : `${n0(v)}원`);
-const kindsT = (r: RainRec) => r.prv?.kinds.map(([k, n]) => `${k} ${n}`).join(" · ") ?? "";
-
-/* ── 읍·면·동 경계 · 119 신고 — 한 번 받은 것은 다시 묻지 않는다(못 받으면 다음에 다시) ── */
-const emdCache = new Map<string, Promise<Shape[] | null>>();
-function emdShapes(sgg: string): Promise<Shape[] | null> {
-  const hit = emdCache.get(sgg);
-  if (hit) return hit;
-  const p = api<{ items: Shape[] }>(`/api/map/emd?sgg=${sgg}`).then((r) => r.items).catch(() => null);
-  p.then((v) => v === null && emdCache.delete(sgg));
-  emdCache.set(sgg, p);
-  return p;
-}
-async function baseShapes(b: BaseRegion): Promise<Shape[] | null> {
-  if (b.emd) return (await emdShapes(b.emd.code.slice(0, 5)))?.filter((x) => x.code === b.emd!.code) ?? null;
-  const list = await sigunguShapes(b.sido.code);
-  if (!list) return null;
-  return b.sigungu ? list.filter((x) => x.code.startsWith(b.sigungu!.code)) : list;
-}
-const fireCache = new Map<string, Promise<FireResp | null>>();
-/** 받아 둔 119 신고 — 같은 기록을 다시 열 때 「불러오는 중」 없이 */
-const fireDone = new Map<string, FireResp>();
-function fireOf(eid: string, sgg: string): Promise<FireResp | null> {
-  const k = `${eid}|${sgg}`;
-  const hit = fireCache.get(k);
-  if (hit) return hit;
-  const p = api<FireResp>(`/api/rain/fire?event=${encodeURIComponent(eid)}&sgg=${sgg}`).catch(() => null);
-  p.then((v) => (v === null ? fireCache.delete(k) : fireDone.set(k, v)));
-  fireCache.set(k, p);
-  return p;
-}
-/** 그 기록의 119 신고 — 신고 지역이 지점 이름으로 끝나고 날이 맞는 것(날이 안 맞으면 지역만) */
-function firesFor(p: RainPoint, r: RainRec, items: FireItem[]): FireItem[] {
-  const here = items.filter((f) => (f.report_area ?? "").endsWith(` ${p.name}`));
-  const md = (s?: string | null) => {
-    const m = s?.match(/^\d{4}-(\d\d)-(\d\d)/);
-    return m ? `${m[1]}.${m[2]}` : "";
-  };
-  const day = here.filter((f) => r.dates.includes(md(f.reported_at)));
-  return day.length ? day : here;
-}
-const fdt = (s?: string | null) => {
-  const m = s?.match(/^(\d{4})-(\d\d)-(\d\d)T(\d\d:\d\d:\d\d)/);
-  return m ? `${+m[1]}.${+m[2]}.${+m[3]}. ${m[4]}` : s ?? "—";
+const Msg = {
+  noRegion: "기준지역을 고르면 볼 수 있습니다.",
+  tooWide: "시·군·구나 읍·면·동을 고르면 볼 수 있습니다.",
+  tooWideWhy: "시·도 전체는 한 번에 볼 수 없습니다.",
+  empty: "이 지역은 정보가 없습니다.",
+  failed: "지금 정보를 불러오지 못했습니다.",
+  retry: "잠시 뒤 다시 눌러 주세요.",
 };
 
-/** 도형 → 다각형들(먼 섬 조각을 가릴 때) */
-const partsOf = (g: Geometry | undefined): Polygon[] => (g instanceof MultiPolygon ? g.getPolygons() : g instanceof Polygon ? [g] : []);
+/** 재생 — 50ms 마다 막대 끝까지 220번에 나눠 올린다(시연과 같음) */
+const PlayTickMs = 50;
+const PlaySteps = 220;
 
-export default function RainSlider({ map, base, summaryOn = false, onSummaryOff }: {
+/** 홍수위험지도 침수심 등급 색(D1 얕음 → D5 깊음) */
+const GradeColor: Record<string, string> = { D1: "#d4e3fc", D2: "#a9c7f7", D3: "#77a5ee", D4: "#3f7be0", D5: "#1b4aa0" };
+const hexA = (hex: string, a: number) => {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+};
+
+/** 막대를 연 뒤 지도를 맞출 때·묶인 이름표로 확대할 때 비우는 여백(px) — 위·오른쪽·(아래 = 막대 높이 + 70)·왼쪽 */
+const padFor = (barH: number) => [60, 70, barH + 70, 70];
+
+interface FloodState {
+  sgg: string;
+  state: "loading" | "ok" | "error";
+  total: number;
+  shown: number;
+  grades: { code: string; label: string }[];
+}
+
+/** ④ 홍수위험지도 받기 — T3Q-36 구역 목록(맨 위 page·size) · 도형은 EXT-01 flood_map_id(설명서 v0.4.7 T3Q-36 「도형은 6.2절 키 flood_map_id」) */
+const floodApi: FloodApiLike = {
+  floodMaps: (sgg) =>
+    fetchT3qData({ api: "T3Q-36", body: { region: { admin_code: sgg.slice(0, 5).padEnd(10, "0"), level: "SIGUNGU" }, page: 1, size: 50 } }) as ReturnType<FloodApiLike["floodMaps"]>,
+  floodGeometry: (id) =>
+    api<{ envelope?: { result?: { features?: { geometry?: unknown }[] } | null } }>("/api/t3q/geometry", {
+      method: "POST",
+      json: { items: [{ ref: id, key: "flood_map_id", value: id }] },
+    }).then((r) => r.envelope ?? {}),
+};
+
+interface Props {
   map: OlMap | null;
   /** 지금 기준지역(null = 전국) */
   base: BaseRegion | null;
-  /** 요약 보기 중이면 막대를 닫는다 */
-  summaryOn?: boolean;
-  /** 요약 보기 중에 단추를 누르면 지도 보기로 */
-  onSummaryOff?: () => void;
-}) {
-  const [phase, setPhase] = useState<Phase>("idle");
-  const [data, setData] = useState<RainPoints | null>(null);
+  /** 요약 보기가 켜져 있으면 막대를 닫고 단추를 막는다 — 둘 다 지도를 칠한다 */
+  disabled?: boolean;
+  /** 지도가 보여 주는 답의 열쇠(lib/mapAnswerKey). 막대가 열린 동안 다른 답이 서면 닫는다 */
+  answerKey?: string;
+  /** [지도에서 보기]·대상 이름을 누른 횟수. 늘면 막대를 닫는다 */
+  focusAt?: number;
+  /**
+   * 막대가 열리고 닫힐 때 — 지도가 답변 표식을 숨기고 되돌린다(정의서 UFR-004-002-03).
+   * byUser 는 사람이 직접 닫은 것(직전 지도 범위로 되돌린다). 열릴 때는 지도를 맞추기 전에 부른다.
+   */
+  onShownChange?: (shown: boolean, byUser: boolean) => void;
+}
+
+export default function RainSlider({ map, base, disabled = false, answerKey = "", focusAt, onShownChange }: Props) {
+  const [phase, setPhase] = useState<"idle" | "loading" | "open">("idle");
+  const [data, setData] = useState<RainPointsResult | null>(null);
   const [pop, setPop] = useState<{ m: string; r?: string } | null>(null);
-  const [win, setWin] = useState<RainWin>("3h");
-  const [mode, setMode] = useState<RainMode>("cum");
+  const [winId, setWinId] = useState<WinId>("3h");
+  const [mode, setMode] = useState<ViewMode>("cum");
   const [mm, setMm] = useState(0);
   const [playing, setPlaying] = useState(false);
-  const [sel, setSel] = useState<string | null>(null);
+  const [selId, setSelId] = useState<string | null>(null);
   const [detail, setDetail] = useState<number | null>(null);
-  const [fm, setFm] = useState<FmState | null>(null);
-  const [focusN, setFocusN] = useState(0);
-  /** 사유재산 피해(리별 건수)도 보기 — 처음엔 공공시설 피해·119 신고만 */
-  const [prvOn, setPrvOn] = useState(false);
-  const open = phase === "open" && !!data;
-  const w = WINS[win];
-  const M = winMax(w);
-  // 이 탭에 값이 없는 곳은 이 탭에서만 「강우 자료 없음」(예: 3시간·12시간만 있고 24시간이 없는 곳)
-  const points = useMemo(() => (open ? forWin(prvOn ? data!.points : withoutPrv(data!.points), win) : []), [open, data, prvOn, win]);
-  const lit = useMemo(() => (open ? litAt(points, win, mm, mode) : null), [open, points, win, mm, mode]);
-  const onIds = useMemo(() => new Set(lit?.on.map((p) => p.id) ?? []), [lit]);
-  const selP = points.find((p) => p.id === sel) ?? null;
+  const [showPrv, setShowPrv] = useState(false);
+  const [flood, setFlood] = useState<FloodState | null>(null);
 
-  const btn = useRef<HTMLButtonElement>(null);
-  /* ── 고른 곳 패널 — 연 단추로 초점을 돌려준다 ── */
-  const panel = useRef<HTMLElement>(null);
-  const panelH = useRef<HTMLHeadingElement>(null);
-  const panelB = useRef<HTMLDivElement>(null);
-  const opener = useRef<HTMLElement | null>(null);
-  const pickPoint = (id: string) => {
-    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setDetail(null);
-    setSel(id);
-  };
-  const closePanel = () => {
-    setSel(null);
-    setDetail(null);
-    const o = opener.current;
-    opener.current = null;
-    if (o?.isConnected) o.focus();
-  };
+  const open = phase === "open" && !!data;
+  const win = RainWindows[winId];
+  const max = barMax(win);
+
+  const view = useMemo(() => (open && data ? viewPoints(data.points, showPrv, win) : []), [open, data, showPrv, win]);
+  const sum = useMemo(() => (open ? summarize(view, win, mm, mode) : null), [open, view, win, mm, mode]);
+  const onIds = useMemo(() => new Set(sum?.on.map((p) => p.id) ?? []), [sum]);
+  const sel = view.find((p) => p.id === selId) ?? null;
+
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const popBtnRef = useRef<HTMLButtonElement>(null);
+  const barRef = useRef<HTMLElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
+  const headRef = useRef<HTMLHeadingElement>(null);
+  const panelBody = useRef<HTMLDivElement>(null);
+  /** 패널을 닫으면 초점을 돌려줄 곳(누른 점·목록 줄) */
+  const backFocus = useRef<HTMLElement | null>(null);
+  const seq = useRef(0);
+  const floodSeq = useRef(0);
+  const floodLayer = useRef<{ map: OlMap; layer: VectorLayer } | null>(null);
+
   const baseRef = useRef(base);
   baseRef.current = base;
-  const seq = useRef(0);
 
-  /* ── 막대 닫기 · 홍수위험지도 거두기 ── */
-  const fmLayer = useRef<VectorLayer | null>(null);
-  const fmSeq = useRef(0);
-  const clearFm = () => {
-    fmSeq.current += 1;
-    if (fmLayer.current && map) map.removeLayer(fmLayer.current);
-    fmLayer.current = null;
-    setFm(null);
-  };
-  const close = () => {
-    seq.current += 1;
-    setPhase("idle");
-    setPlaying(false);
-    setSel(null);
-    setDetail(null);
-    clearFm();
-  };
+  const clearFlood = useCallback(() => {
+    floodSeq.current += 1;
+    const f = floodLayer.current;
+    if (f) f.map.removeLayer(f.layer);
+    floodLayer.current = null;
+    setFlood(null);
+  }, []);
 
-  /* ── [비가 이만큼 오면] → 우리 서버 → 열기 / 안내 ── */
-  const request = async () => {
+  /** 결과가 지도에 서 있는가 — 기준지역을 바꿔 다시 받는 동안에도 참이라 답변 표식이 잠깐 나타나지 않는다 */
+  const shownRef = useRef(false);
+  const onShownRef = useRef(onShownChange);
+  onShownRef.current = onShownChange;
+
+  const close = useCallback(
+    (byUser = false) => {
+      if (shownRef.current) {
+        shownRef.current = false;
+        onShownRef.current?.(false, byUser);
+      }
+      seq.current += 1;
+      setPhase("idle");
+      setPlaying(false);
+      setSelId(null);
+      setDetail(null);
+      clearFlood();
+    },
+    [clearFlood],
+  );
+
+  const load = useCallback(async () => {
     const b = baseRef.current;
     const wire = baseWire(b);
-    const n = ++seq.current;
+    const my = ++seq.current;
     if (!wire) {
       close();
-      setPop({ m: MSG_NAT });
+      setPop({ m: Msg.noRegion });
       return;
     }
     setPhase("loading");
     setPlaying(false);
     setDetail(null);
     try {
-      const r = await api<RainPoints>("/api/rain/points", { method: "POST", json: { base: wire } });
-      if (n !== seq.current) return;
-      if (r.status === "SUCCESS" && r.points.length) {
-        setData(r);
-        setSel((s) => (s && r.points.some((p) => p.id === s) ? s : null));
+      const res = await api<RainPointsResult>("/api/rain/points", { method: "POST", json: { base: wire } });
+      if (my !== seq.current) return;
+      if (res.status === "SUCCESS" && res.points.length) {
+        setData(res);
+        setSelId((s) => (s && res.points.some((p) => p.id === s) ? s : null));
+        if (!shownRef.current) {
+          shownRef.current = true;
+          onShownRef.current?.(true, false);
+        }
         setPhase("open");
-        setFocusN((k) => k + 1);
-      } else {
-        close();
-        setPop({ m: MSG_NONE, r: baseName(b) });
+        return;
       }
-    } catch {
-      if (n !== seq.current) return;
       close();
-      setPop({ m: MSG_FAIL, r: "잠시 뒤 다시 눌러 주세요." });
+      if (res.status === "NO_REGION") setPop({ m: Msg.noRegion });
+      else if (res.status === "REGION_TOO_WIDE") setPop({ m: Msg.tooWide, r: Msg.tooWideWhy });
+      else if (res.status === "FAILED") setPop({ m: Msg.failed, r: Msg.retry });
+      else setPop({ m: Msg.empty, r: baseName(b) });
+    } catch {
+      if (my !== seq.current) return;
+      close();
+      setPop({ m: Msg.failed, r: Msg.retry });
     }
-  };
-  const onBtn = () => {
-    if (phase === "loading") return;
-    if (summaryOn) onSummaryOff?.();
-    if (phase === "open") close();
-    else void request();
+  }, [close]);
+
+  const onButton = () => {
+    if (phase === "loading" || disabled) return;
+    if (phase === "open") close(true);
+    else void load();
   };
 
-  // 기준지역을 바꾸면 열려 있던 막대는 새 지역으로 다시 묻는다
-  const bk = baseKey(base);
-  const seenBk = useRef(bk);
+  // 기준지역을 바꾸면 그 지역으로 다시 받는다
+  const regionKey = baseKey(base);
+  const lastRegion = useRef(regionKey);
   useEffect(() => {
-    if (seenBk.current === bk) return;
-    seenBk.current = bk;
-    if (phase !== "idle") void request();
+    if (lastRegion.current === regionKey) return;
+    lastRegion.current = regionKey;
+    if (phase !== "idle") void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bk]);
-  // 요약 보기를 켜면 막대를 닫는다
-  useEffect(() => {
-    if (summaryOn && phase !== "idle") close();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [summaryOn]);
+  }, [regionKey]);
 
-  // 안내 창 — 열리면 [확인]에, 닫으면 단추로
-  const ok = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (pop) ok.current?.focus();
+    if (disabled && phase !== "idle") close();
+  }, [disabled, phase, close]);
+
+  // 열어 둔 채 새 답이 오거나 다른 답을 골랐으면 닫고 그 답을 보여 준다. 보여 줄 답이 없는 것('')은 닫지 않는다
+  const lastAnswer = useRef(answerKey);
+  useEffect(() => {
+    if (lastAnswer.current === answerKey) return;
+    lastAnswer.current = answerKey;
+    if (answerKey && shownRef.current) close();
+  }, [answerKey, close]);
+  const lastFocus = useRef(focusAt);
+  useEffect(() => {
+    if (lastFocus.current === focusAt) return;
+    lastFocus.current = focusAt;
+    if (focusAt !== undefined && shownRef.current) close();
+  }, [focusAt, close]);
+
+  useEffect(() => {
+    if (pop) popBtnRef.current?.focus();
   }, [pop]);
   const closePop = () => {
     setPop(null);
-    btn.current?.focus();
+    btnRef.current?.focus();
   };
 
-  // 재생 — 0 에서 끝까지 비를 올린다(보고 때 한 번에 보여 주기)
+  // 재생
   useEffect(() => {
     if (!playing) return;
-    const t = window.setInterval(() => {
+    const id = window.setInterval(() => {
       setMm((v) => {
-        const n = Math.min(M, v + M / STEPS);
-        if (n >= M) setPlaying(false);
-        return n;
+        const next = Math.min(max, v + max / PlaySteps);
+        if (next >= max) setPlaying(false);
+        return next;
       });
-    }, STEP_MS);
-    return () => window.clearInterval(t);
-  }, [playing, M]);
+    }, PlayTickMs);
+    return () => window.clearInterval(id);
+  }, [playing, max]);
 
-  // 지도 — 점마다 겹 요소(번짐·물결·점·이름·119 태그) + 관측소 삼각형·고른 곳 잇는 점선
-  const dots = useRef(new Map<string, Dot>());
-  const prevOn = useRef(new Set<string>());
-  /** 점을 만든 자료 — 사유재산 켜고 끄기로 다시 만들 때는 이미 켜진 곳에 물결을 다시 치지 않는다 */
-  const madeFor = useRef<RainPoints | null>(null);
-  const [vec, setVec] = useState<VectorSource | null>(null);
+  // ── 지도 점·관측소 — 오버레이(HTML) ──────────────────────────────────────
+  const marks = useRef(new Map<string, { el: HTMLElement; tag: HTMLElement | null }>());
+  /** 묶인 「119 신고」 이름표(머리 점 ID) → 묶인 점들의 범위(지도 좌표). 이름표를 누르면 이 범위로 확대한다 */
+  const groupExtents = useRef(new Map<string, number[]>());
+  const wasOn = useRef(new Set<string>());
+  const lastData = useRef<RainPointsResult | null>(null);
+  const [drawn, setDrawn] = useState(0);
+
   useEffect(() => {
-    if (!map || !open) return;
-    const made = dots.current;
-    if (madeFor.current !== data) {
-      prevOn.current = new Set();
-      madeFor.current = data;
+    if (!map || !open || !data) return;
+    const made: Overlay[] = [];
+    const reg = marks.current;
+    reg.clear();
+    if (lastData.current !== data) {
+      wasOn.current = new Set();
+      lastData.current = data;
     }
-    for (const p of points) {
+    for (const p of view) {
       const el = document.createElement("div");
-      el.className = `rp${p.nodata ? " is-nd" : ""}${p.level === "읍면" ? " is-area" : ""}${p.kind === "prv" ? " is-prv" : ""}`;
-      el.style.setProperty("--k", colorOf(p.kind));
-      el.innerHTML = '<i class="rp-blob"></i><i class="rp-rip"></i><i class="rp-rip r2"></i>';
+      el.className = `rp${p.nodata ? " is-nd" : ""}${p.kind === "prv" ? " is-prv" : ""}`;
+      el.style.setProperty("--k", KindColor[p.kind]);
+      el.innerHTML = '<i class="rp-blob"></i><i class="rp-rip"></i><i class="rp-rip r2"></i>'; // 고정 그림(외부 값 없음)
       const core = document.createElement("button");
       core.type = "button";
       core.className = "rp-core";
-      core.setAttribute("aria-label", `${p.name} — ${p.nodata ? "강우 자료 없음" : KIND_T[p.kind]}`);
+      core.setAttribute("aria-label", `${p.name} — ${p.nodata ? "강우 자료 없음" : KindLabel[p.kind]}`);
       core.addEventListener("click", () => {
-        opener.current = core;
+        backFocus.current = core;
         setDetail(null);
-        setSel((s) => (s === p.id ? null : p.id));
+        setSelId((s) => (s === p.id ? null : p.id));
       });
       const lab = document.createElement("span");
       lab.className = "rp-lab";
       lab.textContent = p.name;
       el.append(core, lab);
-      // 119 태그 — 막대로 켜질 수 있는 곳만 만들고, 건수·보임은 켜기에서(lit.tags)
-      let tag: HTMLSpanElement | null = null;
-      if (!p.nodata && reportsOf(p) > 0) {
+      let tag: HTMLElement | null = null;
+      if (!p.nodata && p.recs.some((r) => n119(r) > 0)) {
         tag = document.createElement("span");
         tag.className = "rp-tag";
+        // 묶인 이름표를 누르면 묶인 점들이 다 보이게 확대한다 — 마우스 지름길이다(점마다의 건수는 오른쪽 목록으로도 고른다)
+        tag.addEventListener("click", () => {
+          const ext = groupExtents.current.get(p.id);
+          if (!ext) return;
+          const v = map.getView();
+          v.cancelAnimations();
+          v.fit(ext, { padding: padFor(barRef.current?.offsetHeight ?? 260), maxZoom: 16, duration: 300 });
+        });
         el.append(tag);
       }
       el.addEventListener("animationend", (e) => {
@@ -307,359 +329,397 @@ export default function RainSlider({ map, base, summaryOn = false, onSummaryOff 
       });
       const ov = new Overlay({ element: el, position: fromLonLat([p.lon, p.lat]), positioning: "center-center", stopEvent: true });
       map.addOverlay(ov);
-      made.set(p.id, { el, tag, ov, p });
+      made.push(ov);
+      reg.set(p.id, { el, tag });
     }
-    const src = new VectorSource();
-    for (const s of data!.stations) {
-      const ft = new Feature({ geometry: new Point(fromLonLat([s.lon, s.lat])) });
-      ft.setStyle(
-        new Style({
-          image: new RegularShape({ points: 3, radius: 8, fill: new Fill({ color: "#464c53" }), stroke: new Stroke({ color: "#fff", width: 1.5 }) }),
-          text: new Text({
-            text: `${s.name} 관측소`, offsetX: 12, textAlign: "left", font: `700 ${scaledPx(12)}px "Pretendard GOV", sans-serif`,
-            fill: new Fill({ color: "#1e2124" }), stroke: new Stroke({ color: "#fff", width: 4 }),
-          }),
-        }),
-      );
-      src.addFeature(ft);
+    for (const s of data.stations) {
+      const el = document.createElement("div");
+      el.className = "rp-st";
+      el.innerHTML = StationSvg; // 고정 그림(외부 값 없음)
+      const name = document.createElement("span");
+      name.textContent = `${s.name} 관측소`;
+      el.append(name);
+      const ov = new Overlay({ element: el, position: fromLonLat([s.lon, s.lat]), positioning: "center-center", stopEvent: false });
+      map.addOverlay(ov);
+      made.push(ov);
     }
-    const layer = new VectorLayer({ source: src, zIndex: 41 });
-    map.addLayer(layer);
-    setVec(src);
+    setDrawn((n) => n + 1);
     return () => {
-      for (const d of made.values()) map.removeOverlay(d.ov);
-      made.clear();
-      map.removeLayer(layer);
-      setVec(null);
+      for (const ov of made) map.removeOverlay(ov);
+      reg.clear();
     };
-  }, [map, open, data, points]);
+  }, [map, open, data, view]);
 
-  // 켜기 — 새로 켜진 곳은 물결을 한 번, 119 태그는 아래 합계와 같은 건수로
+  // 막대에 맞춰 켜고 끈다 — 점을 다시 만들지 않고 이름표만 바꾼다(번지는 그림이 끊기지 않게)
   useEffect(() => {
-    if (!lit) return;
-    for (const d of dots.current.values()) {
-      const on = onIds.has(d.p.id);
-      const front = lit.front.has(d.p.id);
-      const n = lit.tags.get(d.p.id) ?? 0;
-      if (d.tag && n) d.tag.textContent = `119 신고 ${n}건`;
-      d.el.classList.toggle("has-tag", n > 0);
-      d.el.classList.toggle("is-on", on);
-      d.el.classList.toggle("is-front", front);
-      d.el.classList.toggle("is-sel", sel === d.p.id);
-      d.el.classList.toggle("show-lab", front || sel === d.p.id);
-      if (on && !prevOn.current.has(d.p.id)) {
-        d.el.classList.remove("go");
-        void d.el.offsetWidth;
-        d.el.classList.add("go");
+    if (!sum) return;
+    for (const [id, m] of marks.current) {
+      const on = onIds.has(id);
+      const tags = sum.tags.get(id) ?? 0;
+      if (m.tag && tags) m.tag.textContent = `119 신고 ${tags}건`;
+      m.el.classList.toggle("has-tag", tags > 0);
+      m.el.classList.toggle("is-on", on);
+      m.el.classList.toggle("is-front", sum.front.has(id));
+      m.el.classList.toggle("is-sel", selId === id);
+      m.el.classList.toggle("show-lab", sum.front.has(id) || selId === id);
+      if (on && !wasOn.current.has(id)) {
+        m.el.classList.remove("go");
+        void m.el.offsetWidth;
+        m.el.classList.add("go");
       }
     }
-    prevOn.current = onIds;
-  }, [lit, onIds, sel, vec]);
+    wasOn.current = onIds;
+  }, [sum, onIds, selId, drawn]);
 
-  // 119 태그 — 화면에서 겹치면 위로 한 칸씩 올리고 점까지 선을 긋는다(켜질 때·지도 움직임이 끝날 때마다)
+  /*
+    「119 신고 N건」 이름표 묶기(lib/tagGroups, 개발서버 사용자 지시 2026-12-07) — 쌓지 않고, 이름표가 겹칠 만큼 가까운 점은
+    건수 많은 점의 이름표 하나로 묶어 「119 신고 12건 · 5곳」으로 보인다. 점은 묶지 않는다. 고른 점은 묶지 않고 제 건수를 보인다.
+    확대·축소할 때마다 다시 묶는다(옮기기만 하면 점 사이 거리는 그대로라 다시 묶지 않는다).
+  */
   useEffect(() => {
-    if (!map || !vec || !open) return;
-    const stations = data!.stations;
-    const layout = () => {
-      const placed: { x: number; y: number; w: number }[] = stations.flatMap((s) => {
-        const px = map.getPixelFromCoordinate(fromLonLat([s.lon, s.lat]));
-        return px ? [{ x: px[0] - 10, y: px[1] - 10, w: 90 }] : [];
-      });
-      const items = [...dots.current.values()]
-        .filter((d) => d.tag && lit?.tags.has(d.p.id))
-        .map((d) => ({ d, px: map.getPixelFromCoordinate(d.ov.getPosition()!) }))
-        .filter((o) => o.px)
-        .sort((a, b) => a.px[1] - b.px[1] || a.px[0] - b.px[0]);
-      for (const { d, px } of items) {
-        const tw = d.tag!.offsetWidth || 80;
-        const x = px[0] - tw / 2;
-        const baseY = px[1] - 36;
-        let y = baseY;
-        while (placed.some((r) => x < r.x + r.w + 4 && r.x < x + tw + 4 && y < r.y + 24 && r.y < y + 24)) y -= 24;
-        placed.push({ x, y, w: tw });
-        d.tag!.style.setProperty("--dy", `${y - baseY}px`);
+    if (!map || !open || !sum) return;
+    const byId = new Map(view.map((p) => [p.id, p]));
+    const place = () => {
+      const pts: TagPoint[] = [];
+      for (const [id, n] of sum.tags) {
+        const p = byId.get(id);
+        if (!p || id === selId || !marks.current.get(id)?.tag) continue;
+        const at = map.getPixelFromCoordinate(fromLonLat([p.lon, p.lat]));
+        if (at) pts.push({ id, x: at[0], y: at[1], n });
+      }
+      const heads = new Map<string, TagGroup>();
+      const merged = new Set<string>();
+      groupExtents.current.clear();
+      for (const g of groupTags(pts)) {
+        heads.set(g.lead, g);
+        if (g.ids.length < 2) continue;
+        for (const id of g.ids) if (id !== g.lead) merged.add(id);
+        groupExtents.current.set(g.lead, boundingExtent(g.ids.flatMap((id) => {
+          const p = byId.get(id);
+          return p ? [fromLonLat([p.lon, p.lat])] : [];
+        })));
+      }
+      for (const [id, m] of marks.current) {
+        if (!m.tag) continue;
+        const g = heads.get(id);
+        const n = sum.tags.get(id);
+        m.el.classList.toggle("tag-merged", merged.has(id));
+        m.el.classList.toggle("tag-group", !!g && g.ids.length > 1);
+        if (g) m.tag.textContent = tagText(g);
+        else if (n) m.tag.textContent = tagText({ ids: [id], n });
       }
     };
-    layout();
-    map.on("moveend", layout);
-    return () => map.un("moveend", layout);
-  }, [map, vec, open, data, lit]);
+    place();
+    let res = map.getView().getResolution();
+    const onMoveEnd = () => {
+      const r = map.getView().getResolution();
+      if (r === res) return;
+      res = r;
+      place();
+    };
+    map.on("moveend", onMoveEnd);
+    return () => map.un("moveend", onMoveEnd);
+  }, [map, open, view, sum, selId, drawn]);
 
-  // 고른 곳 ↔ 그 비의 관측소 점선
-  const r0 = selP ? litRecs(selP, win, mm, mode)[0] ?? selP.recs.find((r) => r[w.key] === weakest(selP, w.key)) ?? selP.recs[0] : null;
+  // 받은 뒤 지도를 기준지역 행정경계로 맞춘다(FUN-UFR-706001) — 아래 막대 높이만큼 비운다. 움직임 없이.
+  // 경계는 지도가 받아 둔 것(adminShapes — 행정구역 이름과 같은 것), 받지 못했으면(실패·볼 수 없음) 점들의 범위로 대신한다
+  const fittedFor = useRef<RainPointsResult | null>(null);
   useEffect(() => {
-    if (!vec || !open) return;
-    const old = vec.getFeatureById("link");
-    if (old) vec.removeFeature(old);
-    if (!selP || !r0 || selP.nodata || !onIds.has(selP.id)) return;
-    const st = data!.stations.find((s) => s.name === r0.st);
-    if (!st) return;
-    const ft = new Feature({ geometry: new LineString([fromLonLat([selP.lon, selP.lat]), fromLonLat([st.lon, st.lat])]) });
-    ft.setId("link");
-    ft.setStyle(new Style({ stroke: new Stroke({ color: "#464c53", width: 1.6, lineDash: [6, 5] }) }));
-    vec.addFeature(ft);
-  }, [vec, open, data, selP, r0, onIds]);
-
-  // 열 때·기준지역을 바꿀 때 — 지도를 기준지역 행정경계로 맞추고 경계를 긋는다(막대가 아래를 가리니 아래 여백은 막대 높이만큼)
-  const bar = useRef<HTMLElement>(null);
-  const [outline, setOutline] = useState<VectorLayer | null>(null);
-  useEffect(() => {
-    if (!map || !focusN || !open) return;
-    const b = baseRef.current;
-    if (!b) return;
+    if (!map || !open || !data || fittedFor.current === data) return;
+    fittedFor.current = data;
     let gone = false;
-    const fallback = () => boundingExtent(data!.points.map((p) => fromLonLat([p.lon, p.lat])));
-    void baseShapes(b).then((list) => {
+    void baseShapes(baseKey(baseRef.current)).then((list) => {
       if (gone) return;
-      const fmtG = new GeoJSON();
-      const geoms = (list ?? []).map((x) => fmtG.readGeometry(x.geometry, { dataProjection: "EPSG:4326", featureProjection: "EPSG:3857" }));
-      const polys = geoms.flatMap(partsOf);
-      const big = Math.max(0, ...polys.map((q) => q.getArea()));
-      const ext = createEmpty();
-      for (const q of polys) if (q.getArea() >= big * 0.05) extendExtent(ext, q.getExtent());
-      const h = bar.current?.offsetHeight ?? 260;
-      map.getView().fit(isEmptyExtent(ext) ? fallback() : ext, { padding: [60, 70, h + 30, 70], maxZoom: 14, duration: 450 });
-      // 시·군·구·읍·면·동이면 그 경계를 긋는다(시·도는 배경 경계로 충분)
-      if (!b.sigungu || !geoms.length) return;
-      const src = new VectorSource({ features: geoms.map((g) => new Feature({ geometry: g })) });
-      const layer = new VectorLayer({
-        source: src, zIndex: 39,
-        style: new Style({ stroke: new Stroke({ color: "#256ef4", width: 2.5, lineDash: [8, 5] }), fill: new Fill({ color: "rgba(37, 110, 244, 0.04)" }) }),
-      });
-      map.addLayer(layer);
-      setOutline(layer);
+      const fit = fitBox(shapesFc(list), data.points);
+      if (!fit) return;
+      const [[s, w], [n, e]] = fit.box;
+      const v = map.getView();
+      v.cancelAnimations();
+      v.fit(transformExtent([w, s, e, n], "EPSG:4326", "EPSG:3857"), { padding: padFor(barRef.current?.offsetHeight ?? 260), maxZoom: 14 });
     });
     return () => {
       gone = true;
     };
-  }, [map, focusN, open, data]);
+  }, [map, open, data]);
   useEffect(() => {
-    if (!map || !outline) return;
-    return () => {
-      map.removeLayer(outline);
-    };
-  }, [map, outline]);
-  // 닫으면 경계를 거둔다
-  useEffect(() => {
-    if (!open) setOutline(null);
+    if (!open) fittedFor.current = null;
   }, [open]);
-  // 새로 맞출 때 앞 경계를 거둔다
-  useEffect(() => setOutline(null), [focusN]);
 
-  // Esc — 다음 장이면 카드로, 카드면 닫기(초점이 지도·막대·패널 어디에 있어도. 안내 창이 떠 있으면 그 창이 먼저)
-  const panelUp = useRef({ detail, pop: !!pop });
-  panelUp.current = { detail, pop: !!pop };
+  // 고른 점 ↔ 그 관측소 점선
+  const selRec = sel ? pickRec(sel, winId, mm, mode) : null;
   useEffect(() => {
-    if (!sel) return;
+    if (!map || !open || !data || !sel || !selRec || sel.nodata || !onIds.has(sel.id)) return;
+    const st = data.stations.find((s) => s.id === selRec.stationId);
+    if (!st) return;
+    const line = new Feature({ geometry: new LineString([fromLonLat([sel.lon, sel.lat]), fromLonLat([st.lon, st.lat])]) });
+    line.setStyle(new Style({ stroke: new Stroke({ color: "#464c53", width: 1.6, lineDash: [6, 5] }) }));
+    const layer = new VectorLayer({ source: new VectorSource({ features: [line] }), zIndex: 40 });
+    map.addLayer(layer);
+    return () => {
+      map.removeLayer(layer);
+    };
+  }, [map, open, data, sel, selRec, onIds]);
+
+  // Esc — 상세면 카드로, 카드면 패널을 닫는다. 지도를 재는 중이면 Esc 는 재기의 것이다(재기 그만두기 — useMapMeasure)
+  useEffect(() => {
+    if (!selId) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || panelUp.current.pop) return;
-      const host = panel.current?.parentElement;
+      if (e.key !== "Escape" || e.defaultPrevented || pop || document.querySelector(".is-measuring")) return;
       const a = document.activeElement;
-      if (host && a && a !== document.body && !host.contains(a)) return;
+      if (panelRef.current && a && a !== document.body && !panelRef.current.contains(a)) return;
       e.preventDefault();
-      if (panelUp.current.detail != null) {
-        setDetail(null);
-        return;
-      }
-      setSel(null);
-      const o = opener.current;
-      opener.current = null;
-      if (o?.isConnected) o.focus();
+      if (detail != null) setDetail(null);
+      else closePanel();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [sel]);
+  });
   // 패널을 열거나 장을 넘기면 — 제목에 초점, 맨 위부터
   useEffect(() => {
-    if (!sel) return;
-    panelH.current?.focus({ preventScroll: true });
-    panelB.current?.scrollTo?.(0, 0);
-  }, [sel, detail]);
-  // 고른 곳이 패널·막대에 가리면 지도를 옮긴다
-  useEffect(() => {
-    if (!map || !sel || !data) return;
-    const p = data.points.find((x) => x.id === sel);
-    const size = map.getSize();
-    if (!p || !size) return;
-    const px = map.getPixelFromCoordinate(fromLonLat([p.lon, p.lat]));
-    if (!px) return;
-    const right = size[0] - (panel.current ? panel.current.offsetWidth + 60 : 50) - 40;
-    const bottom = size[1] - (bar.current?.offsetHeight ?? 0) - 50;
-    const clamp = (v: number, lo: number, hi: number) => (hi - lo < 80 ? v : Math.min(Math.max(v, lo), hi));
-    const dx = px[0] - clamp(px[0], 40, right);
-    const dy = px[1] - clamp(px[1], 70, bottom);
-    if (!dx && !dy) return;
-    const c = map.getCoordinateFromPixel([size[0] / 2 + dx, size[1] / 2 + dy]);
-    if (c) map.getView().animate({ center: c, duration: 350 });
-  }, [map, sel, data]);
+    if (!selId) return;
+    headRef.current?.focus({ preventScroll: true });
+    panelBody.current?.scrollTo?.(0, 0);
+  }, [selId, detail]);
 
-  /* ── [홍수위험지도 보기] — 그 시·군·구 T3Q-36 목록 → 한 건씩 EXT-01 도형(넷씩 함께) ── */
-  const showFm = async (sgg: string) => {
-    clearFm();
-    if (!map) return;
-    const n = ++fmSeq.current;
-    setFm({ sgg, state: "loading", total: 0, shown: 0, grades: [] });
-    try {
-      const env = await fetchT3qData<{ status?: string; result?: { items?: FloodMap[] } | null }>({
-        api: "T3Q-36", body: { region: { admin_code: sgg.padEnd(10, "0"), level: "SIGUNGU" }, page: 1, size: 50 },
-      });
-      const items = env.status === "SUCCESS" ? env.result?.items ?? [] : [];
-      const fmtG = new GeoJSON();
-      const feats: Feature[] = [];
-      for (let i = 0; i < items.length; i += 4) {
-        const part = await Promise.all(
-          items.slice(i, i + 4).map((it) => {
-            const id = it.spatial_object_id ?? it.flood_map_id;
-            if (!id) return Promise.resolve({ it, g: null });
-            return api<{ envelope?: { result?: { features?: { geometry?: unknown }[] } | null } }>("/api/t3q/geometry", {
-              method: "POST", json: { items: [{ ref: id, key: "spatial_object_id", value: id }] },
-            })
-              .then((r) => ({ it, g: r.envelope?.result?.features?.[0]?.geometry ?? null }))
-              .catch(() => ({ it, g: null }));
-          }),
-        );
-        if (n !== fmSeq.current) return;
-        for (const { it, g } of part) {
-          if (!g) continue;
-          const f = new Feature({ geometry: fmtG.readGeometry(g, { dataProjection: "EPSG:4326", featureProjection: "EPSG:3857" }) });
-          f.set("grade", it.depth_grade?.code ?? "");
-          f.set("label", it.depth_grade?.label ?? "");
-          feats.push(f);
-        }
-      }
-      if (n !== fmSeq.current) return;
-      const order = ["D1", "D2", "D3", "D4", "D5"];
-      feats.sort((a, b) => order.indexOf(a.get("grade")) - order.indexOf(b.get("grade")));
-      const layer = new VectorLayer({
-        // 가장자리 선 — 강우 번짐(같은 파랑)과 섞이지 않게
-        source: new VectorSource({ features: feats }), zIndex: 38, opacity: 0.8,
-        style: (f) => new Style({ fill: new Fill({ color: FMC[f.get("grade") as string] ?? "#a9c7f7" }), stroke: new Stroke({ color: "#063a74", width: 1 }) }),
-      });
-      map.addLayer(layer);
-      fmLayer.current = layer;
-      const grades = order.flatMap((c) => {
-        const f = feats.find((x) => x.get("grade") === c);
-        return f ? [{ code: c, label: (f.get("label") as string) || c }] : [];
-      });
-      setFm({ sgg, state: "ok", total: items.length, shown: feats.length, grades });
-    } catch {
-      if (n === fmSeq.current) setFm({ sgg, state: "error", total: 0, shown: 0, grades: [] });
-    }
+  const closePanel = () => {
+    setSelId(null);
+    setDetail(null);
+    const back = backFocus.current;
+    backFocus.current = null;
+    if (back?.isConnected) back.focus();
   };
-  // 지도가 바뀌거나 사라지면 층을 거둔다
+  const pick = (id: string) => {
+    backFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setDetail(null);
+    setSelId(id);
+  };
+
+  // 지도가 바뀌거나 사라지면 홍수위험지도 겹을 거둔다
   useEffect(
     () => () => {
-      if (fmLayer.current && map) map.removeLayer(fmLayer.current);
-      fmLayer.current = null;
+      const f = floodLayer.current;
+      if (f) f.map.removeLayer(f.layer);
+      floodLayer.current = null;
     },
     [map],
   );
 
+  // ④ 홍수위험지도 — 시·군·구의 구역(T3Q-36)을 받아 도형(EXT-01)을 4개씩 그린다. 실패한 구역은 빼고 센다
+  const showFlood = async (sgg: string) => {
+    clearFlood();
+    if (!map) return;
+    const my = ++floodSeq.current;
+    setFlood({ sgg, state: "loading", total: 0, shown: 0, grades: [] });
+    try {
+      const res = await loadFloodShapes(floodApi, sgg, { stale: () => my !== floodSeq.current });
+      if (!res) return;
+      const fmt = new GeoJSON();
+      const feats = res.shapes.flatMap((s) => {
+        try {
+          const f = new Feature({ geometry: fmt.readGeometry(s.geometry, { dataProjection: "EPSG:4326", featureProjection: "EPSG:3857" }) });
+          f.set("grade", s.grade);
+          return [f];
+        } catch {
+          return [];
+        }
+      });
+      // 행정경계(5) 위 · 강우 점(오버레이) 아래 — 개발서버 bringToBack
+      const layer = new VectorLayer({
+        source: new VectorSource({ features: feats }),
+        zIndex: 6,
+        style: (f) => new Style({ fill: new Fill({ color: hexA(GradeColor[f.get("grade") as string] ?? "#a9c7f7", 0.55) }), stroke: new Stroke({ color: "#063a74", width: 1 }) }),
+      });
+      map.addLayer(layer);
+      floodLayer.current = { map, layer };
+      setFlood({ sgg, state: "ok", total: res.total, shown: res.shapes.length, grades: res.grades });
+    } catch {
+      if (my === floodSeq.current) setFlood({ sgg, state: "error", total: 0, shown: 0, grades: [] });
+    }
+  };
+
   const loading = phase === "loading";
   const button = (
     <button
-      ref={btn} type="button" className={`rain-btn${loading ? " is-load" : ""}`}
-      aria-pressed={open} aria-busy={loading} onClick={onBtn}
+      ref={btnRef}
+      type="button"
+      className={`rain-btn${loading ? " is-load" : ""}`}
+      aria-pressed={open}
+      aria-busy={loading}
+      disabled={disabled}
+      title={disabled ? "요약 보기를 끄면 쓸 수 있습니다." : undefined}
+      onClick={onButton}
     >
       {loading && <i className="rain-spin" aria-hidden="true" />}
       {loading ? "불러오는 중" : "비가 이만큼 오면"}
-      {open && <span className="rain-btn-x" aria-hidden="true">×</span>}
+      {open && (
+        <span className="rain-btn-x" aria-hidden="true">
+          ×
+        </span>
+      )}
     </button>
   );
   const popup = pop && (
     <div className="rain-pop" onKeyDown={(e) => e.key === "Escape" && closePop()}>
       <div className="rain-pop-b" role="alertdialog" aria-modal="true" aria-labelledby="rain-pop-m">
-        <p className="rain-pop-m" id="rain-pop-m">{pop.m}</p>
+        <p className="rain-pop-m" id="rain-pop-m">
+          {pop.m}
+        </p>
         {pop.r && <p className="rain-pop-r">{pop.r}</p>}
-        <button ref={ok} type="button" onClick={closePop}>확인</button>
+        <button ref={popBtnRef} type="button" onClick={closePop}>
+          확인
+        </button>
       </div>
     </div>
   );
-  // 홍수위험지도 범례 — 패널이 열려 있으면 ④ 안에, 닫혀 있으면 단추 아래 띠로
-  const fmChip = fm && !sel && (
-    <div className="rain-fm" role="status">
-      <b>홍수위험지도</b>
-      <FmKeys fm={fm} />
-      <button type="button" aria-label="홍수위험지도 닫기" onClick={clearFm}>×</button>
-    </div>
-  );
-  if (!open || !lit) return <>{button}{popup}</>;
 
-  const pct = (v: number) => Math.max(0, Math.min(1, v / M)) * 100;
-  const band = bandOf(w);
+  if (!open || !sum || !data) {
+    return (
+      <>
+        {button}
+        {popup}
+      </>
+    );
+  }
+
+  const pct = (v: number) => Math.max(0, Math.min(1, v / max)) * 100;
+  const band = bandWidth(win);
   const lo = Math.max(0, mm - band);
-  const shown = lit.over ? `${w.cap}mm 이상` : `${Math.round(mm)}mm`;
-  const [adv, warn] = w.marks;
-  const stop = () => setPlaying(false);
-  const changeWin = (k: RainWin) => {
-    stop();
-    setWin(k);
-    setMm(0);
-  };
-  const changeMode = (m: RainMode) => {
-    stop();
-    setMode(m);
-    setMm(0);
-    prevOn.current = new Set();
-  };
-  // 사유재산 끄기 — 고른 곳이 사유재산뿐이면 패널을 닫는다
-  const togglePrv = () => {
-    if (prvOn && sel && !withoutPrv(data!.points).some((p) => p.id === sel)) closePanel();
-    setPrvOn(!prvOn);
-  };
+  const nowText = sum.over ? `${win.cap}mm 이상` : `${Math.round(mm)}mm`;
+  const [adv, warn] = win.marks;
   const isBand = mode === "band";
-  /** 패널 다음 장 — [과거 피해 상세]로 연 기록 */
-  const rec = selP && detail != null ? selP.recs[detail] ?? null : null;
+  const stop = () => setPlaying(false);
   const ticks = isBand
-    ? points.flatMap((p) => (p.nodata ? [] : p.recs.filter((r) => r[w.key] != null).map((r) => ({ k: `${p.id}-${r.ev}`, p, v: r[w.key]!, on: litRecs(p, win, mm, mode).includes(r) }))))
-    : points.flatMap((p) => {
-        const v = weakest(p, w.key);
+    ? view.flatMap((p) =>
+        p.nodata
+          ? []
+          : p.recs
+              .filter((r) => r[win.key] != null)
+              .map((r, i) => ({ k: `${p.id}-${i}`, p, v: r[win.key] as number, on: litRecs(p, win, mm, mode).includes(r) })),
+      )
+    : view.flatMap((p) => {
+        const v = weakest(p.recs, win.key);
         return p.nodata || v == null ? [] : [{ k: p.id, p, v, on: onIds.has(p.id) }];
       });
+  const detailRec = sel && detail != null ? (sel.recs[detail] ?? null) : null;
+  const sggOf = (id: string) => id.slice(0, 5);
 
   return (
     <>
       {button}
       {popup}
-      {fmChip}
-      <section ref={bar} className={`rain-bar${selP ? " has-panel" : ""}`} aria-label="비가 이만큼 오면 — 강우량에 맞춘 과거 피해·119 신고">
+      {flood && !sel && (
+        <div className="rain-fm" role="status">
+          <b>홍수위험지도</b>
+          <FloodKey fm={flood} />
+          <button type="button" aria-label="홍수위험지도 닫기" onClick={clearFlood}>
+            ×
+          </button>
+        </div>
+      )}
+
+      <section ref={barRef} className={`rain-bar${sel ? " has-panel" : ""}`} aria-label="비가 이만큼 오면 — 강우량에 맞춘 과거 피해·119 신고">
         <header className="rain-head">
           <strong>비가 이만큼 오면</strong>
-          {data!.sample && <em className="rain-tag">샘플</em>}
-          <span className="rain-basis">{w.basis}</span>
+          <span className="rain-basis">{win.basis}</span>
           <div className="rain-seg" role="group" aria-label="강우 기준 시간">
-            {WIN_ORDER.map((k) => (
-              <button key={k} type="button" aria-pressed={win === k} onClick={() => changeWin(k)}>
-                {WINS[k].label.replace(" 누적", "")}
-              </button>
-            ))}
+            {WinOrder.map((id) => {
+              const w = RainWindows[id];
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={winId === id}
+                  disabled={!w.ready}
+                  title={w.ready ? undefined : "24시간 누적 강우는 T3Q 자료가 오면 엽니다."}
+                  onClick={() => {
+                    stop();
+                    setWinId(id);
+                    setMm(0);
+                  }}
+                >
+                  {w.short}
+                  {!w.ready && <em className="rain-chip">준비 중</em>}
+                </button>
+              );
+            })}
           </div>
-          <button type="button" className="rain-x" onClick={close} aria-label="닫기">×</button>
+          <button type="button" className="rain-x" onClick={() => close(true)} aria-label="닫기">
+            ×
+          </button>
         </header>
+
         <div className="rain-body">
           <div className="rain-main">
             <div className="rain-row">
               <div className="rain-seg rain-vm" role="group" aria-label="막대 보기 방식">
-                <button type="button" aria-pressed={!isBand} onClick={() => changeMode("cum")}>누적 보기</button>
-                <button type="button" aria-pressed={isBand} onClick={() => changeMode("band")}>강우량별 보기</button>
+                <button
+                  type="button"
+                  aria-pressed={!isBand}
+                  onClick={() => {
+                    stop();
+                    setMode("cum");
+                    setMm(0);
+                  }}
+                >
+                  누적 보기
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={isBand}
+                  onClick={() => {
+                    stop();
+                    setMode("band");
+                    setMm(0);
+                  }}
+                >
+                  강우량별 보기
+                </button>
               </div>
-              <button type="button" className="rain-prv" aria-pressed={prvOn} onClick={togglePrv}>사유재산 피해 함께 보기</button>
               <button
-                type="button" className="rain-play" aria-pressed={playing}
-                onClick={() => { if (!playing && mm >= M) setMm(0); setPlaying((v) => !v); }}
+                type="button"
+                className="rain-prv"
+                aria-pressed={showPrv}
+                onClick={() => {
+                  // 끄면 사유재산만 있던 점이 사라진다 — 그 점을 보고 있었으면 패널을 닫는다
+                  if (showPrv && sel && !viewPoints(data.points, false, win).some((p) => p.id === sel.id)) closePanel();
+                  setShowPrv((v) => !v);
+                }}
+              >
+                사유재산 피해 함께 보기
+              </button>
+              <button
+                type="button"
+                className="rain-play"
+                aria-pressed={playing}
+                onClick={() => {
+                  if (!playing && mm >= max) setMm(0);
+                  setPlaying((v) => !v);
+                }}
               >
                 {playing ? "멈춤" : "▶ 재생"}
               </button>
-              <button type="button" className="rain-reset" onClick={() => { stop(); setMm(0); }}>처음으로</button>
+              <button
+                type="button"
+                className="rain-reset"
+                onClick={() => {
+                  stop();
+                  setMm(0);
+                }}
+              >
+                처음으로
+              </button>
               <output className="rain-now">
-                {isBand && <span className="rain-band-l">{lit.over ? `${w.cap}mm 넘는 비` : `${Math.round(lo)}~${Math.round(mm)}mm 구간`}</span>}
-                {w.label} <b>{lit.over ? w.cap : Math.round(mm)}</b>mm{lit.over && <strong>이상</strong>}
+                {isBand && <span className="rain-band-l">{sum.over ? `${win.cap}mm 넘는 비` : `${Math.round(lo)}~${Math.round(mm)}mm 구간`}</span>}
+                {win.label} <b>{sum.over ? win.cap : Math.round(mm)}</b>mm{sum.over && <strong>이상</strong>}
               </output>
             </div>
+
             <div className="rain-trk">
               <div className="rain-in" aria-hidden="true">
-                {w.marks.map((m) => (
-                  <span key={m.mm} className={`rain-mk is-${m.kind}`} style={{ left: `${pct(m.mm)}%` }}>{m.text}</span>
+                {win.marks.map((m) => (
+                  <span key={m.mm} className={`rain-mk is-${m.kind}`} style={{ left: `${pct(m.mm)}%` }}>
+                    {m.text}
+                  </span>
                 ))}
                 <div className="rain-rail">
                   {adv && warn && (
@@ -668,96 +728,162 @@ export default function RainSlider({ map, base, summaryOn = false, onSummaryOff 
                       <i className="is-warn" style={{ left: `${pct(warn.mm)}%`, right: 0 }} />
                     </>
                   )}
-                  <i className="rain-fill" style={{ width: `${lit.over ? 100 : pct(mm)}%` }} />
-                  <i className="rain-over" style={{ left: `${pct(w.cap)}%` }} />
+                  <i className="rain-fill" style={{ width: `${sum.over ? 100 : pct(mm)}%` }} />
+                  <i className="rain-over" style={{ left: `${pct(win.cap)}%` }} />
                   {isBand && (
                     <i
                       className="rain-bandhi"
-                      style={lit.over ? { left: `${pct(w.cap)}%`, right: 0 } : { left: `${pct(lo)}%`, width: `${pct(mm) - pct(lo)}%` }}
+                      style={sum.over ? { left: `${pct(win.cap)}%`, right: 0 } : { left: `${pct(lo)}%`, width: `${pct(mm) - pct(lo)}%` }}
                     />
                   )}
                 </div>
-                {w.marks.map((m) => (
+                {win.marks.map((m) => (
                   <span key={m.mm} className={`rain-mkl is-${m.kind}`} style={{ left: `${pct(m.mm)}%` }} />
                 ))}
                 <div className="rain-ticks">
-                  {ticks.map(({ k, p, v, on }) => (
-                    <i key={k} style={{ left: `${v > w.cap ? pct((w.cap + M) / 2) : pct(v)}%`, background: on ? colorOf(p.kind) : undefined }} />
+                  {ticks.map((t) => (
+                    <i key={t.k} style={{ left: `${t.v > win.cap ? pct((win.cap + max) / 2) : pct(t.v)}%`, background: t.on ? KindColor[t.p.kind] : undefined }} />
                   ))}
                 </div>
                 <div className="rain-scale">
-                  {w.scale.map((v) => (
-                    <span key={v} style={{ left: `${pct(v)}%` }}>{v}</span>
+                  {win.scale.map((s) => (
+                    <span key={s} style={{ left: `${pct(s)}%` }}>
+                      {s}
+                    </span>
                   ))}
-                  <span style={{ left: `${pct((w.cap + M) / 2)}%` }}>그 이상</span>
+                  <span style={{ left: `${pct((win.cap + max) / 2)}%` }}>그 이상</span>
                 </div>
               </div>
               <input
-                type="range" min={0} max={M} step={0.5} value={mm}
-                onChange={(e) => { stop(); const v = Number(e.target.value); setMm(v > w.cap ? M : v); }}
-                aria-label={`${w.label} 강우량(mm)`} aria-valuetext={`${w.label} ${shown}`}
+                type="range"
+                min={0}
+                max={max}
+                step={0.5}
+                value={mm}
+                onChange={(e) => {
+                  stop();
+                  const v = Number(e.target.value);
+                  setMm(v > win.cap ? max : v);
+                }}
+                aria-label={`${win.label} 강우량(mm)`}
+                aria-valuetext={`${win.label} ${nowText}`}
               />
             </div>
+
             <p className="rain-sum" role="status">
-              <span>{isBand ? "이 구간에서 " : ""}켜진 곳 <b>{lit.on.length}</b>곳</span>
-              <span>공공시설 피해 <b>{lit.pub}</b>건</span>
-              {prvOn && <span>사유재산 피해 <b>{lit.prv}</b>건</span>}
-              <span>그때 119 신고 <b>{lit.reports}</b>건</span>
-              <span className="rain-m">강우 자료 없는 곳 <b>{lit.noData.length}</b>곳(무채색, 늘 표시)</span>
-              <span className="rain-m">빗금 = {w.label.replace(" 누적", "")} {w.cap}mm 넘는 비 · 그 비에서 피해 {lit.overCount}곳</span>
+              <span>
+                {isBand ? "이 구간에서 " : ""}켜진 곳 <b>{sum.on.length}</b>곳
+              </span>
+              <span>
+                공공시설 피해 <b>{sum.pub}</b>건
+              </span>
+              {showPrv && (
+                <span>
+                  사유재산 피해 <b>{sum.prv}</b>건
+                </span>
+              )}
+              <span>
+                그때 119 신고 <b>{sum.reports}</b>건
+              </span>
+              <span className="rain-m">
+                강우 자료 없는 곳 <b>{sum.noData.length}</b>곳(무채색, 늘 표시)
+              </span>
+              <span className="rain-m">
+                빗금 = {win.short} {win.cap}mm 넘는 비 · 그 비에서 피해 {sum.overCount}곳
+              </span>
             </p>
             <p className="rain-foot">
               {isBand && `강우량별 보기 — 막대 바로 아래 ${band}mm 구간의 비에서 피해·신고가 난 곳만 켜집니다(사건마다 따로). `}
-              {w.marks.length
-                ? `노랑 = 호우주의보 기준부터 · 빨강 = 호우경보 기준부터(기상청 ${w.label.replace(" 누적", "")} 기준, 특보는 3시간·12시간 중 하나만 넘어도 발표)`
-                : `${w.label.replace(" 누적", "")}에는 특보 기준 눈금이 없습니다(기상청 호우특보는 3시간·12시간 기준)`}
+              {win.marks.length
+                ? `노랑 = 호우주의보 기준부터 · 빨강 = 호우경보 기준부터(기상청 ${win.short} 기준, 특보는 3시간·12시간 중 하나만 넘어도 발표)`
+                : `${win.short}에는 특보 기준 눈금이 없습니다(기상청 호우특보는 3시간·12시간 기준)`}
+              {data.truncated && " · 기록이 많아 앞쪽 일부만 표시했습니다."}
             </p>
             <p className="rain-key" aria-label="범례">
-              <span><i className="k-dot" style={{ background: DAMAGE }} />공공시설 피해</span>
-              {prvOn && <span><i className="k-dot is-prv" style={{ background: PRIVATE }} />사유재산 피해(리별 건수)</span>}
-              <span><i className="k-dot" style={{ background: REPORT }} />119 신고</span>
-              <span><i className="k-nd" />강우 자료 없음</span>
-              <span><i className="k-tag">119 1건</i>그때 그 자리 신고</span>
-              <span><i className="k-st" />기상관측소</span>
+              <span>
+                <i className="k-dot" style={{ background: KindColor.dmg }} />
+                공공시설 피해
+              </span>
+              {showPrv && (
+                <span>
+                  <i className="k-dot is-prv" style={{ background: KindColor.prv }} />
+                  사유재산 피해(리별 건수)
+                </span>
+              )}
+              <span>
+                <i className="k-dot" style={{ background: KindColor["119"] }} />
+                119 신고
+              </span>
+              <span>
+                <i className="k-nd" />
+                강우 자료 없음
+              </span>
+              <span>
+                <i className="k-tag">119 1건</i>그때 그 자리 신고
+              </span>
+              <span>
+                <i className="k-st">
+                  <StationMark />
+                </i>
+                기상관측소
+              </span>
             </p>
           </div>
+
           <div className="rain-side">
-            <p className="rain-side-h">켜진 곳 <small>{lit.on.length}곳 · 119 신고 {lit.reports}건</small></p>
+            <p className="rain-side-h">
+              켜진 곳{" "}
+              <small>
+                {sum.on.length}곳 · 119 신고 {sum.reports}건
+              </small>
+            </p>
             <ol className="rain-list">
-              {lit.on.length === 0 && <li className="rain-empty">아직 켜진 곳이 없습니다. 막대를 올려 보세요.</li>}
-              {lit.on.map((p) => (
-                <Row key={p.id} p={p} v={shownValue(p, win, mm, mode)} isNew={lit.front.has(p.id)} isSel={sel === p.id} onPick={() => pickPoint(p.id)} />
+              {sum.on.length === 0 && <li className="rain-empty">아직 켜진 곳이 없습니다. 막대를 올려 보세요.</li>}
+              {sum.on.map((p) => (
+                <ListItem key={p.id} p={p} v={shownValue(p, win, mm, mode)} isNew={sum.front.has(p.id)} isSel={selId === p.id} onPick={() => pick(p.id)} />
               ))}
-              {lit.noData.length > 0 && <li className="rain-sub">강우 자료 없는 곳(늘 표시)</li>}
-              {lit.noData.map((p) => (
-                <Row key={p.id} p={p} v={null} isNew={false} isSel={sel === p.id} onPick={() => pickPoint(p.id)} />
+              {sum.noData.length > 0 && <li className="rain-sub">강우 자료 없는 곳(늘 표시)</li>}
+              {sum.noData.map((p) => (
+                <ListItem key={p.id} p={p} v={null} isNew={false} isSel={selId === p.id} onPick={() => pick(p.id)} />
               ))}
             </ol>
           </div>
         </div>
       </section>
-      {selP && (
-        // 고른 곳 — 지도 오른쪽 슬라이드 패널(12-02 — 막대 옆 좁은 칸에서 옮김). 막대는 그대로 움직일 수 있다
-        <aside ref={panel} className="rain-panel" aria-labelledby="rain-pn-t">
+
+      {sel && (
+        <aside ref={panelRef} className="rain-panel" aria-labelledby="rain-pn-t">
           <header className="rain-pn-h">
-            {rec && <button type="button" className="rain-back" onClick={() => setDetail(null)} aria-label={`${selP.name} 카드로`}>‹</button>}
-            <h3 id="rain-pn-t" ref={panelH} tabIndex={-1}>{rec ? "과거 피해 상세" : selP.name}</h3>
-            {!rec && (
-              <span className={`rain-kind ${selP.nodata ? "is-nd" : `is-${selP.kind}`}`}>
-                {selP.nodata ? "강우 자료 없음" : KIND_T[selP.kind]}
-              </span>
+            {detailRec && (
+              <button type="button" className="rain-back" onClick={() => setDetail(null)} aria-label={`${sel.name} 카드로`}>
+                ‹
+              </button>
             )}
-            <button type="button" className="rain-x" onClick={closePanel} aria-label="고른 곳 닫기">×</button>
+            <h3 id="rain-pn-t" ref={headRef} tabIndex={-1}>
+              {detailRec ? "과거 피해 상세" : sel.name}
+            </h3>
+            {!detailRec && <span className={`rain-kind ${sel.nodata ? "is-nd" : `is-${sel.kind}`}`}>{sel.nodata ? "강우 자료 없음" : KindLabel[sel.kind]}</span>}
+            <button type="button" className="rain-x" onClick={closePanel} aria-label="고른 곳 닫기">
+              ×
+            </button>
           </header>
-          {rec && <p className="rain-pn-sub">{selP.name} · {rec.ev}</p>}
-          <div ref={panelB} className="rain-pn-b">
-            {rec ? (
-              <DamageDetail p={selP} r={rec} />
+          {detailRec && (
+            <p className="rain-pn-sub">
+              {sel.name} · {detailRec.event}
+            </p>
+          )}
+          <div ref={panelBody} className="rain-pn-b">
+            {detailRec ? (
+              <Detail r={detailRec} />
             ) : (
-              <PointCard
-                p={selP} area={data!.area} stations={data!.stations} win={win} mm={mm} mode={mode}
-                fm={fm && fm.sgg === selP.emd.slice(0, 5) ? fm : null}
-                onFm={() => (fm && fm.sgg === selP.emd.slice(0, 5) ? clearFm() : void showFm(selP.emd.slice(0, 5)))}
+              <Card
+                p={sel}
+                stations={data.stations}
+                winId={winId}
+                mm={mm}
+                mode={mode}
+                flood={flood && flood.sgg === sggOf(sel.id) ? flood : null}
+                onFlood={() => (flood && flood.sgg === sggOf(sel.id) ? clearFlood() : void showFlood(sggOf(sel.id)))}
                 onDetail={setDetail}
               />
             )}
@@ -768,35 +894,45 @@ export default function RainSlider({ map, base, summaryOn = false, onSummaryOff 
   );
 }
 
-/** 홍수위험지도 범례 — 등급 · 받은 건수 */
-function FmKeys({ fm }: { fm: FmState }) {
-  if (fm.state === "loading") return <span>불러오는 중</span>;
-  if (fm.state === "error") return <span>불러오지 못했습니다</span>;
-  if (fm.total === 0) return <span>이 시·군·구 자료 없음</span>;
-  return (
-    <>
-      {fm.grades.map((g) => <span key={g.code}><i style={{ background: FMC[g.code] }} />{g.label}</span>)}
-      <span className="rain-fm-n">{fm.total}건 중 {fm.shown}건 표시</span>
-    </>
-  );
+/** 패널이 보일 기록 — 지금 켜진 것 중 첫째, 없으면 가장 약한 비의 기록 */
+function pickRec(p: ViewPoint, winId: WinId, mm: number, mode: ViewMode): RainRec | null {
+  const win = RainWindows[winId];
+  const w = weakest(p.recs, win.key);
+  return litRecs(p, win, mm, mode)[0] ?? p.recs.find((r) => r[win.key] === w) ?? p.recs[0] ?? null;
 }
 
-function Row({ p, v, isNew, isSel, onPick }: { p: RainPoint; v: number | null; isNew: boolean; isSel: boolean; onPick: () => void }) {
-  const n = reportsOf(p);
+function ListItem({ p, v, isNew, isSel, onPick }: { p: ViewPoint; v: number | null; isNew: boolean; isSel: boolean; onPick: () => void }) {
+  const fires = p.recs.reduce((s, r) => s + n119(r), 0);
   return (
     <li>
       <button type="button" className={`rain-li${isNew ? " is-new" : ""}${isSel ? " is-sel" : ""}`} aria-current={isSel || undefined} onClick={onPick}>
-        <i className={p.nodata ? "k-nd" : "k-dot"} style={p.nodata ? undefined : { background: colorOf(p.kind) }} />
+        <i className={p.nodata ? "k-nd" : "k-dot"} style={p.nodata ? undefined : { background: KindColor[p.kind] }} />
         <span className="rain-li-n">{p.name}</span>
-        <span className="rain-li-v">{p.nodata ? "자료 없음" : fmt(v)}</span>
-        {n > 0 ? <span className="rain-li-t">119 {n}</span> : <span />}
+        <span className="rain-li-v">{p.nodata ? "자료 없음" : mmText(v)}</span>
+        {fires > 0 ? <span className="rain-li-t">119 {fires}</span> : <span />}
       </button>
     </li>
   );
 }
 
-/** 아직 T3Q 에 없는 칸 */
-const Wait = ({ t = "준비 중" }: { t?: string }) => <em className="rain-chip">{t}</em>;
+function FloodKey({ fm }: { fm: FloodState }) {
+  if (fm.state === "loading") return <span>불러오는 중</span>;
+  if (fm.state === "error") return <span>불러오지 못했습니다</span>;
+  if (fm.total === 0) return <span>이 시·군·구 자료 없음</span>;
+  return (
+    <>
+      {fm.grades.map((g) => (
+        <span key={g.code}>
+          <i style={{ background: GradeColor[g.code] }} />
+          {g.label}
+        </span>
+      ))}
+      <span className="rain-fm-n">
+        {fm.total}건 중 {fm.shown}건 표시
+      </span>
+    </>
+  );
+}
 
 function Step({ n, k, children }: { n: string; k: string; children: ReactNode }) {
   return (
@@ -810,164 +946,259 @@ function Step({ n, k, children }: { n: string; k: string; children: ReactNode })
   );
 }
 
-/** 점 카드 — 회의 룰셋 단계 ①~⑤(패널 몸통) */
-function PointCard({ p, area, stations, win, mm, mode, fm, onFm, onDetail }: {
-  p: RainPoint; area: string; stations: RainStation[]; win: RainWin; mm: number; mode: RainMode;
-  /** 이 지점 시·군·구의 홍수위험지도가 지도에 있으면 그 상태 */
-  fm: FmState | null; onFm: () => void; onDetail: (i: number) => void;
+const kindKo = (k?: string | null) => (k === "ASOS" ? "종관" : k === "AWS" ? "방재" : (k ?? ""));
+
+/** 점 카드(FUN-UFR-706004) — ① 지역 ② 관측소 ③ 관측소 강우 기록 ④ 취약지역 ⑤ 과거 피해·소방 신고 */
+function Card({ p, stations, winId, mm, mode, flood, onFlood, onDetail }: {
+  p: ViewPoint;
+  stations: RainStation[];
+  winId: WinId;
+  mm: number;
+  mode: ViewMode;
+  flood: FloodState | null;
+  onFlood: () => void;
+  onDetail: (i: number) => void;
 }) {
-  const key = WINS[win].key;
-  const lr = litRecs(p, win, mm, mode);
-  const r0 = lr[0] ?? p.recs.find((r) => r[key] === weakest(p, key)) ?? p.recs[0];
-  const st = stations.find((s) => s.name === r0?.st);
-  const emdName = p.name.split(" ")[0];
+  const win = RainWindows[winId];
+  const lit = litRecs(p, win, mm, mode);
+  const rec = pickRec(p, winId, mm, mode);
+  const st = stations.find((s) => s.id === rec?.stationId);
   return (
     <>
       {p.nodata && <p className="rain-why">{p.nodata}</p>}
-      <Step n="①" k="지역"><p>{area} {p.name}</p></Step>
+      <Step n="①" k="지역">
+        <p>{p.fullName}</p>
+        {p.precision === "dong_center" && <p className="rain-note">위치는 리·동 중심점입니다 — 정확한 피해 지점이 아닙니다.</p>}
+      </Step>
       <Step n="②" k="모니터링할 관측소">
-        <p>{st ? `${st.name} 관측소 · ${st.kind}` : "—"}</p>
+        <p>{st ? `${st.name} 관측소 · ${kindKo(st.kind)}` : rec?.station ? `${rec.station} 관측소` : "—"}</p>
       </Step>
-      <Step n="③" k="그 관측소의 비 기록(기후 극값)">
-        <p>최대 1시간 — · 최대 24시간 — <Wait /></p>
+      <Step n="③" k="그 관측소의 비 기록">
+        <Extremes stationId={rec?.stationId ?? null} />
       </Step>
-      {/* ④ 정보만 — 홍수위험지도(T3Q-36)를 지도에, 위험·취약지역 지정(T3Q-05). 겹침·거리는 판단하지 않는다(12-02) */}
       <Step n="④" k="취약지역">
         <div className="rain-tags">
-          <button type="button" aria-pressed={!!fm} onClick={onFm}>{fm ? "홍수위험지도 끄기" : "홍수위험지도 보기"}</button>
+          <button type="button" aria-pressed={!!flood} onClick={onFlood}>
+            {flood ? "홍수위험지도 끄기" : "홍수위험지도 보기"}
+          </button>
         </div>
-        {fm && <p className="rain-fmk" role="status"><FmKeys fm={fm} /></p>}
-        <RiskLine emd={p.emd} name={emdName} />
+        {flood && (
+          <p className="rain-fmk" role="status">
+            <FloodKey fm={flood} />
+          </p>
+        )}
+        <RiskAreas emd={p.id} />
       </Step>
       <Step n="⑤" k="과거 피해·소방 신고">
         {p.recs.map((r, i) => (
-          <RecBlock key={i} p={p} r={r} win={win} isLit={lr.includes(r)} onDetail={() => onDetail(i)} />
+          <Rec key={`${r.eventId ?? r.event}-${i}`} r={r} winId={winId} isLit={lit.includes(r)} onDetail={() => onDetail(i)} />
         ))}
       </Step>
     </>
   );
 }
 
-/** ④ 위험·취약지역 지정 — 그 읍·면·동(T3Q-05 RISK_AREA)에 지정된 곳의 구분별 수(지점과의 겹침은 판단하지 않음) */
-function RiskLine({ emd, name }: { emd: string; name: string }) {
-  const s = useT3qData<{ status?: string; result?: { total_count?: number; items?: { category?: string }[] } | null }>({
-    api: "T3Q-05", body: { data_group: "RISK_AREA", region: { admin_code: emd.padEnd(10, "0"), level: "EMD" }, page: { page: 1, size: 100 } },
+const dayText = (s?: string | null) => {
+  const m = s?.match(/^(\d{4})-(\d\d)-(\d\d)/);
+  return m ? `${+m[1]}.${+m[2]}.${+m[3]}.` : "";
+};
+
+/** T3Q-38 관측소 강우 극값 한 줄 — 보유 자료 안의 최댓값(기상청 공식 극값 아님) */
+interface RainExtreme {
+  station_id: string;
+  max_1h?: { value_mm?: number | null; on?: string | null } | null;
+  max_day?: { value_mm?: number | null; on?: string | null } | null;
+  max_24h?: { value_mm?: number | null; ended_at?: string | null } | null;
+  data_period?: { from?: string | null; to?: string | null } | null;
+}
+
+/** ③ — T3Q-38. 기상청 공식 기후 극값이 아니라 T3Q 보유 자료 안의 최댓값이라 자료 기간과 함께 적는다. 같은 관측소는 다시 묻지 않는다(lib/t3qData) */
+function Extremes({ stationId }: { stationId: string | null }) {
+  const got = useT3qData<{ status?: string; result?: { items?: RainExtreme[] } | null }>(stationId ? { api: "T3Q-38", query: { station_ids: stationId } } : null);
+  if (!stationId) return <p>—</p>;
+  if (got.state === "loading") return <p className="rain-sub2">불러오는 중</p>;
+  const e = got.state === "ok" && got.data.status === "SUCCESS" ? (got.data.result?.items?.find((x) => x.station_id === stationId) ?? null) : null;
+  if (!e) return <p>—</p>;
+  const one = (label: string, v?: number | null, on?: string | null) => `${label} ${mmText(v)}${on ? `(${dayText(on)})` : ""}`;
+  return (
+    <>
+      <p>
+        {one("최대 1시간", e.max_1h?.value_mm, e.max_1h?.on)} · {one("최대 일강수", e.max_day?.value_mm, e.max_day?.on)} ·{" "}
+        {one("최대 24시간", e.max_24h?.value_mm, e.max_24h?.ended_at)}
+      </p>
+      <p className="rain-note">
+        보유 자료
+        {e.data_period?.from ? `(${dayText(e.data_period.from)}~${dayText(e.data_period.to)})` : ""} 안의 최댓값 — 기상청 공식 기후 극값이 아닙니다.
+      </p>
+    </>
+  );
+}
+
+/** ④ 읍·면·동에 지정된 위험·취약지역 구분별 수(T3Q-05 RISK_AREA). 기록 위치가 그 안인지는 판단하지 않는다 */
+function RiskAreas({ emd }: { emd: string }) {
+  const code = emd.slice(0, 8);
+  const got = useT3qData<{ status?: string; result?: { total_count?: number; items?: { category?: string | null }[] } | null }>({
+    api: "T3Q-05",
+    body: { data_group: "RISK_AREA", region: { admin_code: code.padEnd(10, "0"), level: "EMD" }, page: { page: 1, size: 100 } },
   });
-  let body: string;
-  if (s.state === "loading") body = "불러오는 중";
-  else if (s.state === "error" || s.data.status !== "SUCCESS") body = "—";
-  else {
-    const items = s.data.result?.items ?? [];
-    const by = new Map<string, number>();
-    for (const it of items) if (it.category) by.set(it.category, (by.get(it.category) ?? 0) + 1);
-    const total = Number(s.data.result?.total_count ?? items.length);
-    body = [...by].map(([c, n]) => `${c} ${n}`).join(" · ") + (total > items.length ? ` 등 ${n0(total)}곳` : "") || "—";
+  let text: string | null = null;
+  if (got.state === "ok") {
+    const env = got.data;
+    if (env.status === "NO_RESULT") text = "—";
+    else if (env.status === "SUCCESS") {
+      const items = env.result?.items ?? [];
+      const by = new Map<string, number>();
+      for (const it of items) if (it.category) by.set(it.category, (by.get(it.category) ?? 0) + 1);
+      const total = Number(env.result?.total_count ?? items.length);
+      const list = [...by].map(([c, n]) => `${c} ${n}`).join(" · ");
+      text = (list || "—") + (total > items.length ? ` 등 ${total.toLocaleString("ko-KR")}곳` : "");
+    }
   }
   return (
     <p className="rain-rk">
-      <span>위험·취약지역 지정 <small>{name}</small></span>
-      <b>{body}</b>
+      <span>위험·취약지역 지정(이 읍·면·동)</span>
+      <b>{got.state === "loading" ? "불러오는 중" : (text ?? "—")}</b>
     </p>
   );
 }
 
-/** 그 기록의 119 신고 — 받기 */
-function useFires(p: RainPoint, r: RainRec): { state: "none" | "loading" | "ok"; event: string | null; items: FireItem[] } {
-  const [got, setGot] = useState<{ k: string; v: FireResp | null } | null>(null);
-  const k = r.n119 && r.eid ? `${r.eid}|${p.emd.slice(0, 5)}` : "";
-  useEffect(() => {
-    if (!k) return;
-    let live = true;
-    void fireOf(r.eid!, p.emd.slice(0, 5)).then((v) => live && setGot({ k, v }));
-    return () => {
-      live = false;
-    };
-  }, [k, r.eid, p.emd]);
-  if (!k) return { state: "none", event: null, items: [] };
-  const v = got?.k === k ? got.v : fireDone.get(k);
-  if (v === undefined) return { state: "loading", event: null, items: [] };
-  const items = v ? firesFor(p, r, v.items) : [];
-  return { state: "ok", event: items.length ? v!.event : null, items };
-}
-
-function RecBlock({ p, r, win, isLit, onDetail }: { p: RainPoint; r: RainRec; win: RainWin; isLit: boolean; onDetail: () => void }) {
-  const fire = useFires(p, r);
+function Rec({ r, winId, isLit, onDetail }: { r: RainRec; winId: WinId; isLit: boolean; onDetail: () => void }) {
+  const fires = n119(r);
+  const noRain = r.v3 == null && r.v12 == null && r.v24 == null;
   return (
     <div className="rain-rec">
       <p className="rain-rec-h">
-        <b>{r.ev}</b>
-        <span>{r.dates.join("·")}</span>
+        <b>{r.event}</b>
+        <span>{periodText(r)}</span>
         {isLit && <em>이 비에서 켜짐</em>}
       </p>
-      {r.v3 == null && r.v12 == null && r.v24 == null ? (
-        <p className="rain-why">관측소 {r.st} — 그 기간 강우 자료 없음</p>
+      {noRain ? (
+        <p className="rain-why">{nullReasonText(r)}</p>
       ) : (
         <dl className="rain-nums">
-          <div className={win === "3h" ? "is-cur" : ""}><dt>최대 3시간</dt><dd>{fmt(r.v3)}</dd></div>
-          <div className={win === "12h" ? "is-cur" : ""}><dt>최대 12시간</dt><dd>{fmt(r.v12)}</dd></div>
-          <div className={win === "24h" ? "is-cur" : ""}><dt>최대 24시간</dt><dd>{fmt(r.v24)}</dd></div>
+          <div className={winId === "3h" ? "is-cur" : ""}>
+            <dt>최대 3시간</dt>
+            <dd>{mmText(r.v3)}</dd>
+          </div>
+          <div className={winId === "12h" ? "is-cur" : ""}>
+            <dt>최대 12시간</dt>
+            <dd>{mmText(r.v12)}</dd>
+          </div>
+          <div>
+            <dt>최대 24시간</dt>
+            <dd>
+              <em className="rain-chip">준비 중</em>
+            </dd>
+          </div>
         </dl>
       )}
       <p className="rain-rec-st">
-        가까운 관측소 <b>{r.st}</b>
-        {r.vt != null && <> · 재난 기간 합계 <b>{fmt(r.vt)}</b></>}
-        {r.n119 > 0 && <> · 119 신고 <b className="is-119">{r.n119}건</b></>}
-        {fire.event && <> · 사건 {fire.event}</>}
+        가까운 관측소 <b>{r.station ?? "—"}</b>
+        {r.total != null && (
+          <>
+            {" "}
+            · 재난 기간 합계 <b>{mmText(r.total)}</b>
+          </>
+        )}
+        {fires > 0 && (
+          <>
+            {" "}
+            · 119 신고 <b className="is-119">{fires}건</b>
+          </>
+        )}
       </p>
-      {!!r.pub?.length && (
+      {r.pub.length > 0 && (
         <p className="rain-rec-d">
-          공공시설 피해 <b>{r.pub.length}건</b> — {r.pub.slice(0, 3).map((x) => x.name).join(" · ")}{r.pub.length > 3 && ` 외 ${r.pub.length - 3}건`}
+          공공시설 피해 <b>{r.pub.length}건</b> — {r.pub.slice(0, 3).map((x) => x.name ?? x.id).join(" · ")}
+          {r.pub.length > 3 && ` 외 ${r.pub.length - 3}건`}
         </p>
       )}
-      {r.prv && <p className="rain-rec-d">사유재산 피해 <b>{r.prv.n}건</b> — {kindsT(r)}</p>}
+      {r.prv && (
+        <p className="rain-rec-d">
+          사유재산 피해 <b>{r.prv.n}건</b> — {prvKindsText(r)}
+        </p>
+      )}
       <div className="rain-tags">
-        <button type="button" className="is-pri" onClick={onDetail}>과거 피해 상세</button>
+        <button type="button" className="is-pri" onClick={onDetail}>
+          과거 피해 상세
+        </button>
       </div>
     </div>
   );
 }
 
-/** [과거 피해 상세] — 공공시설 피해·복구 기록(한 건씩) · 사유재산 피해(리별 건수) · 그때 119 신고(T3Q-33) · 그때 내린 비 */
-function DamageDetail({ p, r }: { p: RainPoint; r: RainRec }) {
-  const fire = useFires(p, r);
-  const kv = (rows: [string, string][]) => (
+function Kv({ rows }: { rows: [string, string][] }) {
+  return (
     <dl className="rain-kv">
       {rows.map(([k, v]) => (
-        <div key={k}><dt>{k}</dt><dd className={v === "—" ? "is-e" : ""}>{v}</dd></div>
+        <div key={k}>
+          <dt>{k}</dt>
+          <dd className={v === "—" ? "is-e" : ""}>{v}</dd>
+        </div>
       ))}
     </dl>
   );
+}
+
+/** [과거 피해 상세](FUN-UFR-706005) — 값은 T3Q 응답 그대로, 없는 값은 「—」. 119 신고는 신고 시각·구조 유형만 */
+function Detail({ r }: { r: RainRec }) {
+  const period = periodText(r);
   return (
     <>
-      <p className="rain-dh">공공시설 피해·복구{!!r.pub?.length && <small>{r.pub.length}건</small>}</p>
-      {r.period && <p className="rain-sub2">재난 기간 {r.period}</p>}
-      {!r.pub?.length ? <p className="rain-sub2">—</p>
-        : r.pub.map((x, i) => (
+      <p className="rain-dh">공공시설 피해·복구{r.pub.length > 0 && <small>{r.pub.length}건</small>}</p>
+      {period && <p className="rain-sub2">재난 기간 {period}</p>}
+      {r.pub.length ? (
+        r.pub.map((x, i) => (
           <div key={`${x.id}-${i}`} className="rain-pub">
-            <p className="rain-pub-h"><b>{x.name}</b><span>{x.type}</span></p>
-            {kv([["피해 위치", x.addr || "—"], ["피해 내용", x.what || "—"], ["피해액", won(x.dmg)], ["복구액", won(x.fix)], ["근거 ID", x.id]])}
+            <p className="rain-pub-h">
+              <b>{x.name ?? "—"}</b>
+              <span>{[x.type, x.damageClass].filter(Boolean).join(" · ")}</span>
+            </p>
+            <Kv
+              rows={[
+                ["피해 위치", x.addr || "—"],
+                ["피해 내용", x.what || "—"],
+                ["피해일", x.damagedOn ? dayText(x.damagedOn) : "—"],
+                ["피해액", wonText(x.dmg)],
+                ["복구액", wonText(x.fix)],
+                ["근거 ID", x.id],
+              ]}
+            />
           </div>
-        ))}
+        ))
+      ) : (
+        <p className="rain-sub2">—</p>
+      )}
       {r.prv && (
         <>
-          <p className="rain-dh">사유재산 피해<small>{r.prv.n}건</small></p>
-          <p className="rain-sub2">{kindsT(r)}</p>
+          <p className="rain-dh">
+            사유재산 피해<small>{r.prv.n}건</small>
+          </p>
+          <p className="rain-sub2">{prvKindsText(r)}</p>
         </>
       )}
-      <p className="rain-dh">119 신고</p>
-      {r.n119 === 0 ? <p className="rain-sub2">—</p>
-        : fire.state === "loading" ? <p className="rain-sub2">불러오는 중</p>
-        : fire.items.length === 0 ? <p className="rain-sub2">—</p>
-        : fire.items.map((f, i) => (
-          <p key={f.report_record_id ?? i} className="rain-fr">
-            <b>{fdt(f.reported_at)}</b> · {(f.rescue_types ?? []).join("·") || "—"}
-            <br />
-            {f.report_area ?? "—"}{f.scale?.label ? ` · ${f.scale.label}` : ""}
-            {fire.event && <><br />사건 {fire.event}</>}
+      <p className="rain-dh">119 신고{r.fire.length > 0 && <small>{r.fire.length}건</small>}</p>
+      {r.fire.length === 0 ? (
+        <p className="rain-sub2">—</p>
+      ) : (
+        r.fire.map((f) => (
+          <p key={f.id} className="rain-fr">
+            <b>{reportedText(f.reportedAt)}</b> · {f.rescueType ?? "—"}
           </p>
-        ))}
+        ))
+      )}
       <p className="rain-dh">그때 내린 비</p>
-      {kv([["관측소", `${r.st} 관측소`], ["최대 3시간", fmt(r.v3)], ["최대 12시간", fmt(r.v12)], ["최대 24시간", fmt(r.v24)], ["재난 기간 합계", fmt(r.vt)]])}
+      <Kv
+        rows={[
+          ["관측소", r.station ? `${r.station} 관측소` : "—"],
+          ["최대 1시간", mmText(r.v1)],
+          ["최대 3시간", mmText(r.v3)],
+          ["최대 12시간", mmText(r.v12)],
+          ["최대 24시간", "준비 중"],
+          ["재난 기간 합계", mmText(r.total)],
+        ]}
+      />
+      {r.v3 == null && r.v12 == null && <p className="rain-why">{nullReasonText(r)}</p>}
     </>
   );
 }

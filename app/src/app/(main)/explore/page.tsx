@@ -40,6 +40,8 @@ import AimPrep from "@/components/autodemo/AimPrep";
 import { ScenarioPicker } from "@/components/autodemo/ScenarioPicker";
 import { useExploreAutoDemo } from "@/components/autodemo/useExploreAutoDemo";
 import { askLockBus, askLockOf, countRunning } from "@/lib/askLock";
+import { mapAnswerKey } from "@/lib/mapAnswerKey";
+import { measureResetKey } from "@/lib/measure";
 
 const SOP_TAB: PanelTab = { key: "sop", kind: "sop", title: "대응절차", pinned: true };
 const MAP_TAB: PanelTab = { key: "map", kind: "map", title: "지도" };
@@ -189,12 +191,15 @@ function Explore() {
     setSelectedKey(null);
   }, []);
 
+  /** [새 대화]를 연 횟수 — 지도에서 잰 거리·면적·반경을 새 대화에 끌고 가지 않는 데 쓴다(개발서버 chatRound) */
+  const [convRound, setConvRound] = useState(0);
   /** 새 대화 — 빈 대화(시작 화면)로. [＋ 새 대화] 단추와 머리줄 기준지역 변경(sa:new-conv)이 함께 쓴다 */
   const newConv = useCallback(() => {
     openConvBus.reset();
     setConv(null);
     resetPicks();
     resetPanel();
+    setConvRound((n) => n + 1);
     router.replace("/explore");
   }, [router, resetPicks, resetPanel]);
   useEffect(() => {
@@ -654,6 +659,10 @@ function Explore() {
     for (let i = turns.length - 1; i >= 0; i--) if (answered(turns[i].jobId)) return { key: turns[i].jobId, jobs: [turns[i].jobId], summaryJob: turns[i].jobId };
     return { key: "", jobs: [] as string[], summaryJob: null as string | null };
   }, [conv, mapJob, answered, showConv, lastBrief]);
+  // 지도가 보여 주는 답의 열쇠 — 강우막대를 열어 둔 채 새 답이 오거나 다른 답을 고르면 닫는다(lib/mapAnswerKey)
+  const answerKey = mapAnswerKey(mapScope, answered);
+  // 바뀌면 지도에서 잰 것을 모두 지운다 — 새 대화 · 기준지역 · 고른 답(lib/measure measureResetKey)
+  const measureKey = measureResetKey(convRound, baseK, mapScope.key);
   const mapData = useMemo(() => {
     const out: MapFeature[] = [];
     const seen = new Set<string>();
@@ -942,6 +951,8 @@ function Explore() {
             features={features}
             activeJobId={null}
             mapScope={mapScope.key}
+            answerKey={answerKey}
+            measureKey={measureKey}
             missing={mapData.missing}
             missingItems={mapData.missingItems}
             resultStatus={mapData.status}
