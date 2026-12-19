@@ -16,7 +16,7 @@ export interface T3qSummaryItem {
   admin_name?: string | null;
   category?: string | null;
   grade?: string | null;
-  key_attributes?: { label?: string | null; value?: string | number | boolean | null; unit?: string | null }[] | null;
+  key_attributes?: { key?: string | null; label?: string | null; value?: string | number | boolean | null; unit?: string | null }[] | null;
   similarity?: { rank?: number | null; score?: number | null } | null;
 }
 
@@ -58,6 +58,13 @@ const TONES: Record<string, Tone> = {
 };
 
 export const SIMILAR_GROUP_KEY = "SIMILAR_EVENT";
+
+/** 지도 「요약 보기」 카드의 분류별 줄(FUN-UFR-702006) — 분류가 둘 이상일 때만, 앞 3개 + 「외 N」. 값은 T3Q by_category 그대로 */
+export function categoryLine(list: [string, number][] | undefined, unit: string): string | null {
+  if (!list || list.length < 2) return null;
+  const head = list.slice(0, 3).map(([name, n]) => `${name} ${n}${unit}`).join(" / ");
+  return list.length > 3 ? `분류별 · ${head} / 외 ${list.length - 3}` : `분류별 · ${head}`;
+}
 
 function text(value: unknown): string | null {
   if (typeof value !== "string" && typeof value !== "number") return null;

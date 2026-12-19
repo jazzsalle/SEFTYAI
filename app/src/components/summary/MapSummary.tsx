@@ -1,4 +1,5 @@
 "use client";
+import { categoryLine } from "@/lib/t3qSummary";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type OlMap from "ol/Map";
 import type Feature from "ol/Feature";
@@ -274,11 +275,13 @@ export function CardDetail({ group }: { group: SummaryGroup }) {
     if (!r) return null;
     return <small>{[v(r.f.station) ?? r.name, v(r.f.l07) && v(r.f.l09) ? `대응수위 0.7 ${r.f.l07} / 0.9 ${r.f.l09}` : null].filter(Boolean).join(" · ")}</small>;
   }
-  // 등급이 있는 구분 — 등급별 곳 수
+  // 분류별(T3Q by_category) · 등급별 곳 수
+  const categories = categoryLine(group.byCategory, group.unit ?? "곳");
   const byGrade = new Map<string, number>();
   for (const r of rows) if (r.grade) byGrade.set(r.grade, (byGrade.get(r.grade) ?? 0) + 1);
-  if (!byGrade.size) return null;
-  return <small>{[...byGrade].sort((a, b) => a[0].localeCompare(b[0], "ko")).slice(0, 4).map(([g, n]) => `${gradeLabel(g)} · ${n}${group.unit ?? "곳"}`).join(" / ")}</small>;
+  if (!byGrade.size) return categories ? <small>{categories}</small> : null;
+  const grades = <small>{[...byGrade].sort((a, b) => a[0].localeCompare(b[0], "ko")).slice(0, 4).map(([g, n]) => `${gradeLabel(g)} · ${n}${group.unit ?? "곳"}`).join(" / ")}</small>;
+  return <>{categories && <small>{categories}</small>}{grades}</>;
 }
 
 /** 「2」→「위험등급 2」, 「C」→「C등급」 — 숫자·글자 하나만 온 등급에 이름을 붙인다(개발 서버 그대로) */

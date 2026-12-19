@@ -25,6 +25,7 @@ import { api } from "@/lib/api";
 import { baseKey, baseName, baseWire, type BaseRegion } from "@/lib/baseRegion";
 import { fetchT3qData, useT3qData } from "@/lib/t3qData";
 import { loadFloodShapes, type FloodApiLike } from "@/lib/floodMaps";
+import { DepthLineColor, DepthLineWeight, FloodMapDepthColor } from "@/lib/floodDepth";
 import { groupTags, tagText, type TagGroup, type TagPoint } from "@/lib/tagGroups";
 import {
   KindColor, KindLabel, RainWindows, WinOrder, bandWidth, barMax, fitBox, litRecs, mmText, n119, nullReasonText, periodText,
@@ -71,8 +72,6 @@ const Msg = {
 const PlayTickMs = 50;
 const PlaySteps = 220;
 
-/** 홍수위험지도 침수심 등급 색(D1 얕음 → D5 깊음) */
-const GradeColor: Record<string, string> = { D1: "#d4e3fc", D2: "#a9c7f7", D3: "#77a5ee", D4: "#3f7be0", D5: "#1b4aa0" };
 const hexA = (hex: string, a: number) => {
   const n = parseInt(hex.slice(1), 16);
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
@@ -527,7 +526,8 @@ export default function RainSlider({ map, base, disabled = false, answerKey = ""
       const layer = new VectorLayer({
         source: new VectorSource({ features: feats }),
         zIndex: 6,
-        style: (f) => new Style({ fill: new Fill({ color: hexA(GradeColor[f.get("grade") as string] ?? "#a9c7f7", 0.55) }), stroke: new Stroke({ color: "#063a74", width: 1 }) }),
+        // 침수심 등급 색(D1 얕음 → D5 깊음)과 등급 경계 검은 선 — 지도의 침수지도 구역과 같은 표(lib/floodDepth)
+        style: (f) => new Style({ fill: new Fill({ color: hexA(FloodMapDepthColor[f.get("grade") as string] ?? "#a9c7f7", 0.55) }), stroke: new Stroke({ color: DepthLineColor, width: DepthLineWeight }) }),
       });
       map.addLayer(layer);
       floodLayer.current = { map, layer };
@@ -630,7 +630,6 @@ export default function RainSlider({ map, base, disabled = false, answerKey = ""
                   type="button"
                   aria-pressed={winId === id}
                   disabled={!w.ready}
-                  title={w.ready ? undefined : "24시간 누적 강우는 T3Q 자료가 오면 엽니다."}
                   onClick={() => {
                     stop();
                     setWinId(id);
@@ -923,7 +922,7 @@ function FloodKey({ fm }: { fm: FloodState }) {
     <>
       {fm.grades.map((g) => (
         <span key={g.code}>
-          <i style={{ background: GradeColor[g.code] }} />
+          <i className="rain-fm-k" style={{ background: FloodMapDepthColor[g.code] }} />
           {g.label}
         </span>
       ))}
@@ -1084,11 +1083,9 @@ function Rec({ r, winId, isLit, onDetail }: { r: RainRec; winId: WinId; isLit: b
             <dt>최대 12시간</dt>
             <dd>{mmText(r.v12)}</dd>
           </div>
-          <div>
+          <div className={winId === "24h" ? "is-cur" : ""}>
             <dt>최대 24시간</dt>
-            <dd>
-              <em className="rain-chip">준비 중</em>
-            </dd>
+            <dd>{mmText(r.v24)}</dd>
           </div>
         </dl>
       )}
@@ -1194,11 +1191,11 @@ function Detail({ r }: { r: RainRec }) {
           ["최대 1시간", mmText(r.v1)],
           ["최대 3시간", mmText(r.v3)],
           ["최대 12시간", mmText(r.v12)],
-          ["최대 24시간", "준비 중"],
+          ["최대 24시간", mmText(r.v24)],
           ["재난 기간 합계", mmText(r.total)],
         ]}
       />
-      {r.v3 == null && r.v12 == null && <p className="rain-why">{nullReasonText(r)}</p>}
+      {r.v3 == null && r.v12 == null && r.v24 == null && <p className="rain-why">{nullReasonText(r)}</p>}
     </>
   );
 }

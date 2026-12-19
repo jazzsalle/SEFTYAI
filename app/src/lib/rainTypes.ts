@@ -43,8 +43,10 @@ export interface RainRec {
   v1?: number | null;
   v3?: number | null;
   v12?: number | null;
-  /** 최대 24시간 — T3Q 회신 대기라 늘 null(비워 둔다). */
+  /** 최대 연속 24시간(T3Q-37 v1.1). */
   v24?: number | null;
+  /** 그 24시간 안에 관측이 빈 시간 수. */
+  v24Gaps?: number | null;
   total?: number | null;
   nullReason?: string | null;
   pub: RainPub[];

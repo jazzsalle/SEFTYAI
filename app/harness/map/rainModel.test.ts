@@ -72,9 +72,15 @@ describe('viewPoints — 사유재산 켜고 끄기 · 강우 자료 없음', ()
     assert.equal(weakest(p.recs, 'v3'), null)
   })
 
-  it('24시간 탭은 값이 오지 않아(T3Q 대기) 모든 점이 그 탭에서만 무채색이다', () => {
+  it('24시간 탭은 T3Q 의 최대 24시간 값으로 켜진다(v1.1)', () => {
+    const [p] = viewPoints([point('E', [rec({ v24: 98.5 })])], false, RainWindows['24h'])
+    assert.equal(RainWindows['24h'].ready, true)
+    assert.equal(p.nodata, undefined)
+    assert.equal(weakest(p.recs, 'v24'), 98.5)
+  })
+
+  it('24시간 값이 없는 점은 그 탭에서만 무채색이다', () => {
     const [p] = viewPoints([point('E', [rec()])], false, RainWindows['24h'])
-    assert.equal(RainWindows['24h'].ready, false)
     assert.equal(p.nodata, noDataText(p.recs[0], RainWindows['24h']))
   })
 })

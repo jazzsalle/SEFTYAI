@@ -2,7 +2,7 @@
 // 침수흔적 상세 — 정의서 UFR-003-001-06 · 기능분해도 FUN-UFR-603001. 값은 T3Q-30 이 준 그대로.
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { floodTraceId, floodTraceRows, isFloodTrace } from "@/lib/floodTrace";
+import { floodTraceId, floodTraceItem, floodTraceRows, isFloodTrace } from "@/lib/floodTrace";
 
 const value = (rows: { label: string; value: string | null }[], label: string) =>
   rows.find((r) => r.label === label)?.value;
@@ -88,5 +88,13 @@ describe("floodTraceId — 지도 열쇠만 온 침수흔적", () => {
     assert.equal(floodTraceId(byKey("flood_polygon_id", "109")), null);
     assert.equal(isFloodTrace({ ref: "r1", map: { key: "spatial_object_id", value: "FT-I_109" } }), true);
     assert.equal(isFloodTrace({ ref: "r1", map: { key: "spatial_object_id", value: "HZ-1" } }), false);
+  });
+});
+
+describe("floodTraceItem", () => {
+  it("대표 ID 로 온 같은 흔적을 찾는다(same_source_trace_ids)", () => {
+    const one = { flood_trace_id: "FT-I_1", same_source_trace_ids: ["FT-I_2"] };
+    assert.equal(floodTraceItem({ items: [one] }, "FT-I_2"), one);
+    assert.equal(floodTraceItem({ items: [one] }, "FT-I_3"), null);
   });
 });

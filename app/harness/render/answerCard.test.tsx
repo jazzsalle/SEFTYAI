@@ -291,7 +291,7 @@ describe("답변 대상 N곳 — 한눈 요약 분류로 묶음(개발서버 Ans
     expect([...box.querySelectorAll(".ans-reflist li > .ans-lnk:not(.ans-lnk--xs)")].map((b) => b.textContent)).toEqual(["범일2"]);
     expect(box.querySelector(".ans-refbox-n")!.textContent).toBe("1곳");
     fireEvent.click(box.querySelector(".ans-reflist .ans-lnk--xs")!);
-    expect(x.openEntity).toHaveBeenLastCalledWith("job-1", expect.objectContaining({ ref: "r2" }));
+    expect(x.openEntity).toHaveBeenLastCalledWith("job-1", expect.objectContaining({ ref: "r2" }), true);
   });
   it("머리 도구 「답변 대상」: 갈래를 고르면 목록을 거르고 상자로 간다", () => {
     summaryState.value = SUMMARY;

@@ -243,7 +243,7 @@ export default function BriefBoard({ turns, regionName, renderBody, onRetry, onN
         summary={t3q}
         basisAt={stamp}
         onEntity={(r) => x?.openEntity(jobId, r)}
-        onEvent={(ev) => x?.openDetail("T3Q-10", ev.id, ev.label, null)}
+        onEvent={(ev) => x?.openDetail("T3Q-10", ev.id, ev.label, null, jobId)}
       />
     );
   };

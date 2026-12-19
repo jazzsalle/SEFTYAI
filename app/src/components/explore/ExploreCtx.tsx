@@ -20,15 +20,19 @@ export interface PanelTab {
 
 export interface ExploreApi {
   openCitation: (c: Citation) => void;
-  /** ctx = 비교 조건(유사사례 목록의 query_context) — 사건 상세에서 유사도 근거(T3Q-11) 조회에 씀. 기준 사건으로 순위를 매긴 답이면 { reference_event_id }(lib/caseContext) */
-  openDetail: (api: string, id: string, label: string, ctx?: Record<string, unknown> | null) => void;
+  /**
+   * ctx = 비교 조건(유사사례 목록의 query_context) — 사건 상세에서 유사도 근거(T3Q-11) 조회에 씀. 기준 사건으로 순위를 매긴 답이면 { reference_event_id }(lib/caseContext). 안 주면 그 사건을 마지막으로 눌렀을 때의 조건.
+   * mapJob = 재난 사건(T3Q-10)의 이름을 누른 답 — 그 답에 이 사건의 위치가 있으면 지도를 먼저 보이고, 상세 탭은 말풍선 「상세 보기」로 연다
+   */
+  openDetail: (api: string, id: string, label: string, ctx?: Record<string, unknown> | null, mapJob?: string) => void;
   /** 답의 대상(refs)을 지도에 — ref 를 주면 그 대상 선택 */
   showOnMap: (jobId: string, ref?: string) => void;
   /**
    * 답 속 이름·대상 목록·한눈 요약의 이름을 누름 — 개발서버 usePanel.openEntity 그대로:
-   * 대상 상세 탭(T3Q-15)을 만들되 보이는 것은 지도(그 대상으로 옮겨 감). 같은 대상이면 탭을 새로 만들지 않는다
+   * 위치가 있으면 지도만 옮겨 말풍선을 띄우고(상세 탭은 말풍선 「상세 보기」로), 위치가 없으면 상세 탭을 바로 보인다.
+   * 계획지식·하천은 늘 상세 탭. detail = 목록의 [상세 보기] — 지도를 거치지 않고 상세 탭을 바로 보인다
    */
-  openEntity: (jobId: string, ref: RefLike) => void;
+  openEntity: (jobId: string, ref: RefLike, detail?: boolean) => void;
   /** 지도에서 대상을 누름 — 고른 표시만(지도 맞춤 없음). key = `${jobId}:${ref}` */
   selectOnMap: (key: string) => void;
   /**

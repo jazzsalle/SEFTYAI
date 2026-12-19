@@ -52,8 +52,14 @@ describe("RainPoints — T3Q-37 기록을 지도 점으로", () => {
     expect(rec.fire.map((x) => x.id)).toEqual(["FR-1"]);
     expect(rec.v3).toBe(45.1);
     expect(rec.v12).toBe(78.6);
-    expect(rec.v24).toBeNull(); // T3Q-37 이 아직 주지 않는다 — 비워 둔다
+    expect(rec.v24).toBeNull(); // 24시간 값이 오지 않은 줄 — 비워 둔다
     expect(rec.nullReason).toBeNull();
+  });
+
+  it("최대 24시간 값을 그대로 담는다(T3Q v1.1 max_24h_mm)", () => {
+    const rain = Rain(45.1, 78.6);
+    const items = [Pub("FD-1", "4723012200", "경상북도 영천시 도림동", { ...rain, max_24h_mm: 98.5 })];
+    expect(buildRainPoints(items, Yeongcheon, false).points[0].recs[0].v24).toBe(98.5);
   });
 
   it("재난이 다르면 기록을 나눈다", () => {

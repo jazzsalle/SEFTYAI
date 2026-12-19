@@ -1,4 +1,5 @@
 import "server-only";
+import { geometryBatches, mergeGeometry, type GeometryReply } from "@/lib/geometryBatch";
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import type { Account } from "../config";
 import { newRequestId, t3q } from "../t3q/client";
@@ -609,13 +610,21 @@ async function logIssues(job: Job) {
 type RefRow = { ref: string; map?: { key?: string; value?: string } };
 const refsOf = (job: Job) => ((job.raw as { result?: { refs?: RefRow[] } })?.result?.refs ?? []).filter((r) => r.map?.value);
 
-/** 완료 답의 refs → EXT-01 도형 원문 저장(지도 즉시 표시용, 답 가공 아님) */
+/** 완료 답의 refs → EXT-01 도형 저장(지도 즉시 표시용, 도형 값은 받은 그대로) */
 async function prefetchGeo(job: Job) {
   const refs = refsOf(job);
   if (!refs.length) return;
-  const items = refs.slice(0, 300).map((r) => ({ ref: r.ref, key: r.map!.key, value: String(r.map!.value) }));
-  const g = await t3qData(job.account_id, "POST", "/spatial-objects/geometry", { items }, { timeoutMs: POLL_TIMEOUT_MS });
-  if (g.envelope) await q("update sa_agent_jobs set geo = $2 where id = $1", [job.id, JSON.stringify(g.body)]);
+  const items = refs.slice(0, 300).map((r) => ({ ref: r.ref, key: r.map!.key ?? "", value: String(r.map!.value) }));
+  // 큰 면(사건 묶음·하천·침수지도)은 따로 묻는다 — 늦거나 실패해도 먼저 온 핀은 남는다(개발서버 lib/geometryBatch).
+  // 답 응답을 붙잡지 않게 여기서는 둘 다 짧게 기다리고, 못 받은 큰 면은 화면이 /api/t3q/geometry 로 길게 다시 묻는다(heavy_failed)
+  const replies = await Promise.all(
+    geometryBatches(items).map(async (b) => {
+      const g = await t3qData<GeometryReply>(job.account_id, "POST", "/spatial-objects/geometry", { items: b.items }, { timeoutMs: POLL_TIMEOUT_MS }).catch(() => null);
+      return { heavy: b.heavy, body: g?.envelope ? (g.body as GeometryReply) : null };
+    }),
+  );
+  const geo = mergeGeometry(replies);
+  if (geo) await q("update sa_agent_jobs set geo = $2 where id = $1", [job.id, JSON.stringify(geo)]);
 }
 
 /** 도형 선조회가 실패했던 완료 작업 — 30초에 한 번까지 다시 시도(캐시로 복사된 작업 포함) */

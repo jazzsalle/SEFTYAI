@@ -6,7 +6,7 @@ import type { T3qRef } from "./jobTypes";
 
 /** refs 한 건(받은 칸만) — entity_id·spatial_object_id 는 T3Q v0.4 부터 올 수 있다 */
 export type RefLike = Pick<T3qRef, "ref" | "entity_type" | "display_name"> & {
-  map?: { key: string | null; value: string; draw?: string | null } | null;
+  map?: { key: string | null; value: string; draw?: string | null; has_geometry?: boolean | null } | null;
   entity_id?: string | null;
   spatial_object_id?: string | null;
 };
@@ -46,6 +46,7 @@ export function detailIdOf(r: RefLike): string | null {
   const k = r.map?.key;
   const v = r.map?.value;
   if (!k || !v) return null;
+  // spatial_object_id 는 값이 곧 객체 ID 다. ID 꼴이 아니면(침수지도 구역 등) 상세가 없다
   if (k === "spatial_object_id") return OBJECT_ID.test(v) ? v : null;
   const p = DETAIL_PREFIX[k];
   return p ? p + v : null;
@@ -72,12 +73,13 @@ export const FOCUS_ZOOM = 17;
 
 /**
  * 이 좌표를 얼마나 당겨 보여 줄지 — 근사 위치일수록 멀리서(개발 서버 focusZoomOf).
- * sigungu_* → 11 · *_center(dong_center 등) → 14 · 그 밖 → 17. 보이는 넓이가 곧 「이 안 어딘가」라는 말이 된다.
+ * sido_* → 9 · sigungu_* → 11 · *_center(dong_center 등)·substitute(대체점) → 14 · 그 밖 → 17. 보이는 넓이가 곧 「이 안 어딘가」라는 말이 된다.
  */
 export function focusZoomOf(precision: string | null | undefined): number {
   const p = precision ?? "";
+  if (p.startsWith("sido")) return 9;
   if (p.startsWith("sigungu")) return 11;
-  if (p.endsWith("_center")) return 14;
+  if (p.endsWith("_center") || p === "substitute") return 14;
   return FOCUS_ZOOM;
 }
 
@@ -173,12 +175,13 @@ export function centerLabel(name: string | null, precision: string | null | unde
 }
 
 /** 「지도 표시」 갈래 — 개발 서버 mapSymbols(설계 207002 범례 8) */
-export type MapSymbol = "event" | "factor" | "area" | "plan" | "other";
+export type MapSymbol = "event" | "factor" | "area" | "plan" | "floodMap" | "other";
 export const SYMBOL_NAMES: Record<MapSymbol, string> = {
   event: "유사사례",
   factor: "잠재 위험요소·취약시설",
   area: "위험·취약지역",
   plan: "계획지식",
+  floodMap: "침수지도 구역",
   other: "그 밖의 대상",
 };
 export function symbolOf(entityType: string | null | undefined): MapSymbol {
@@ -188,6 +191,7 @@ export function symbolOf(entityType: string | null | undefined): MapSymbol {
     case "RISK_FACTOR_FACILITY": return "factor";
     case "RISK_AREA": return "area";
     case "PLAN": return "plan";
+    case "FLOOD_MAP": return "floodMap";
     default: return "other";
   }
 }

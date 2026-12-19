@@ -17,6 +17,8 @@ export interface OpenEvent {
   id: string;
   label: string;
   ctx: Record<string, unknown> | null;
+  /** 「사건 상세 보기」를 직접 누른 것 — 지도를 거치지 않고 상세를 연다 */
+  detail?: boolean;
 }
 
 interface SimilarItem {
@@ -73,8 +75,9 @@ export default function SimilarSummary({ ctx, answer, regionName, onEvent }: {
   // 우리 서버가 전 쪽을 이어받아 합친 봉투도 첫 쪽의 status · data_gaps 를 그대로 둔다(lib/similarPages collectSimilarPages)
   const outcome = list.state === "ok" ? similarOutcome(list.data) : null;
 
-  const open = (it: SimilarItem) => {
-    if (it.event_master_id && onEvent) onEvent({ id: it.event_master_id, label: it.display_name ?? it.event_master_id, ctx });
+  // detail — [사건 상세 보기] 단추. 이름을 누른 것은 위치가 있으면 지도가 먼저다
+  const open = (it: SimilarItem, detail = false) => {
+    if (it.event_master_id && onEvent) onEvent({ id: it.event_master_id, label: it.display_name ?? it.event_master_id, ctx, detail });
   };
 
   const types = new Map<string, number>();
@@ -113,7 +116,7 @@ export default function SimilarSummary({ ctx, answer, regionName, onEvent }: {
           <div className="sm-group">
             <article className="sm-mod sm-mod--compact">
               <h4 className="sm-mod-title">
-                유사도 순위<span className="sm-mod-sub">누르면 사건 상세</span>
+                유사도 순위<span className="sm-mod-sub">누르면 지도·상세</span>
               </h4>
               <ol className="sims-rank">
                 {shown.map((it, i) => {
@@ -186,7 +189,7 @@ export default function SimilarSummary({ ctx, answer, regionName, onEvent }: {
                 </div>
                 {ev?.event_summary && <p className="sim-top-sum">{ev.event_summary}</p>}
                 {onEvent && firstId && (
-                  <button type="button" className="sim-open" onClick={() => open(first)}>
+                  <button type="button" className="sim-open" onClick={() => open(first, true)}>
                     사건 상세 보기 ›
                   </button>
                 )}

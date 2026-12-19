@@ -61,10 +61,13 @@ export function floodTraceId(r: TraceRef): string | null {
 /** T3Q-30 조회 본문 — 그 ID 한 건(개발서버 panelApi.floodTrace) */
 export const floodTraceBody = (id: string) => ({ flood_trace_ids: [id], page: { page: 1, size: 1 } });
 
-/** 받은 봉투에서 그 ID 의 것만 — 다른 흔적이 섞여 오면 엉뚱한 값을 보이는 것보다 없는 편이 낫다 */
+/**
+ * 받은 봉투에서 그 ID 의 것만 — 다른 흔적이 섞여 오면 엉뚱한 값을 보이는 것보다 없는 편이 낫다.
+ * 이름만 달리 여러 번 실린 흔적은 대표 ID 로 오고, 물은 ID 는 same_source_trace_ids 에 담긴다(명세 v1.1)
+ */
 export function floodTraceItem(result: unknown, id: string): FloodTraceDetail | null {
   const items = (result as { items?: FloodTraceDetail[] } | null | undefined)?.items;
-  return items?.find((x) => x?.flood_trace_id === id || x?.same_source_trace_ids?.includes(id)) ?? null;
+  return items?.find((x) => x?.flood_trace_id === id) ?? items?.find((x) => x?.same_source_trace_ids?.includes(id)) ?? null;
 }
 
 /** 상세 표의 한 줄. 값이 비어 오면 null — 화면이 「—」로 적는다 */

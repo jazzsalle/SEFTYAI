@@ -116,6 +116,8 @@ export interface PreviewItem {
 
 export interface GeoEnvelope {
   status?: string;
+  /** 큰 면 묶음만 못 받음(우리가 붙인 표시 — lib/geometryBatch mergeGeometry). 화면이 그 묶음만 다시 묻는다 */
+  heavy_failed?: boolean;
   result?: {
     type?: string;
     features?: { type: string; geometry: { type: string; coordinates: unknown }; properties: { ref?: string; key?: string; value?: string; precision?: string } }[];

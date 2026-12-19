@@ -343,10 +343,10 @@ function Card({ job, full, compact, noActions, brief, inStrip }: CardProps) {
       {/* 그림을 먼저(11/2 행안부 회의 코멘트, 사용자 승인 2026-11-02) — 시연 탭 항목은 미리 만든 시연 자료, 그 밖은 받은 대상·조회 값으로 그린 답변 그림. 답 글·대상은 그대로 */}
       {hasDemoInfographic(job) ? <DemoInfoPanel job={job} /> : <AutoInfoPanel job={job} full={full} noTargets={sm.kind !== "none"} />}
       {/* 한눈 요약(시안 1 압축형) — 대상이 먼저, 답 글은 그 아래(개발서버 CompactSummary) */}
-      {!brief && <CompactSummary refs={refs} summary={t3qSum} regionName={regionName} basisAt={basis} onEntity={(r) => x.openEntity(job.id, r)} onEvent={(ev) => x.openDetail("T3Q-10", ev.id, ev.label, evCtx)} onExpand={() => x.showSummary(job.id)} />}
+      {!brief && <CompactSummary refs={refs} summary={t3qSum} regionName={regionName} basisAt={basis} onEntity={(r) => x.openEntity(job.id, r)} onEvent={(ev) => x.openDetail("T3Q-10", ev.id, ev.label, evCtx, job.id)} onExpand={() => x.showSummary(job.id)} />}
       {/* 유사사례 답 — refs 가 없어 위 요약이 안 붙는다. 순위·1위 사건·답에 나온 수치(개발서버 SimilarSummary). 사건을 누르면 사건 상세 탭.
           T3Q summary 에 유사사례가 담겨 오면 위 카드가 그린다 — 20건에서 잘린 때만 T3Q-04 로 전체를 이어 보인다(개발서버 69175bf needsCaseCards) */}
-      {similarCtx && needsCaseCards(t3qSum) && <SimilarSummary ctx={similarCtx} answer={answer} regionName={regionName} onEvent={(ev) => x.openDetail("T3Q-10", ev.id, ev.label, evCtx)} />}
+      {similarCtx && needsCaseCards(t3qSum) && <SimilarSummary ctx={similarCtx} answer={answer} regionName={regionName} onEvent={(ev) => x.openDetail("T3Q-10", ev.id, ev.label, evCtx, ev.detail ? undefined : job.id)} />}
 
       {/* 개인정보 가림 안내 — T3Q 가 *** 로 가려 보낸 곳 수(없으면 그리지 않음) */}
       <PrivacyNote text={answer} />
@@ -377,14 +377,14 @@ function Card({ job, full, compact, noActions, brief, inStrip }: CardProps) {
           onSelect={setGroupKey}
           onEntity={(r) => x.openEntity(job.id, r as unknown as T3qRef)}
           // 사건은 어느 답에서든 사건 상세(T3Q-10)로 — 유사사례 답이면 유사도 조건도 넘긴다. 아니면 지역 단위 대상으로 열려 「객체 상세가 없습니다」가 떴다(11/24 운영 점검)
-          onEvent={(it) => x.openDetail("T3Q-10", it.key, it.name, evCtx)}
+          onEvent={(it) => x.openDetail("T3Q-10", it.key, it.name, evCtx, job.id)}
           onDoc={(d) => {
             const row = docList.find((r) => r.doc === d);
             if (row) x.openEvidence(job.id, row, docList);
           }}
         />
       ) : (
-        <AnswerTargets id={refsId} rows={targets.rows} kinds={targets.kinds} kind={kind} onKind={setKind} onEntity={(r) => x.openEntity(job.id, r)} />
+        <AnswerTargets id={refsId} rows={targets.rows} kinds={targets.kinds} kind={kind} onKind={setKind} onEntity={(r, detail) => x.openEntity(job.id, r, detail)} />
       )}
 
       {/* 지도에 보일 수 있는 것만 센다(개발서버 mappableRefs) — 하나도 없으면 줄을 내지 않는다 */}
@@ -476,7 +476,8 @@ function AnswerTargets({ id, rows, kinds, kind, onKind, onEntity }: {
   kinds: string[];
   kind: string | null;
   onKind: (kind: string | null) => void;
-  onEntity: (ref: RefLike) => void;
+  /** detail — [상세 보기] 단추. 지도를 거치지 않고 상세 탭을 연다 */
+  onEntity: (ref: RefLike, detail?: boolean) => void;
 }) {
   if (rows.length === 0) return null;
   const shown = kind === null ? rows : rows.filter((r) => r.kind === kind);
@@ -503,7 +504,7 @@ function AnswerTargets({ id, rows, kinds, kind, onKind, onEntity }: {
               <span>{r.name}</span>
             )}
             <span className="ans-refkind">{r.kind}</span>
-            {r.ref && <button type="button" className="ans-lnk ans-lnk--xs" onClick={() => onEntity(r.ref as RefLike)}>상세 보기</button>}
+            {r.ref && <button type="button" className="ans-lnk ans-lnk--xs" onClick={() => onEntity(r.ref as RefLike, true)}>상세 보기</button>}
           </li>
         ))}
       </ul>
