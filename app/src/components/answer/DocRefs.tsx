@@ -72,6 +72,7 @@ function EvidenceTable({ rows, jobId, current, onOpen }: { rows: DocRow[]; jobId
       <span className="edp-refs-title">근거</span>
       <div className="edp-refs-table">
         <table aria-label="근거 문서 목록">
+          <caption className="sr-only">근거 문서 목록</caption>
           <thead>
             <tr>
               <th scope="col">문서</th>

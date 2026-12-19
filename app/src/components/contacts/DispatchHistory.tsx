@@ -67,6 +67,7 @@ export default function DispatchHistory({ list, show, onResend }: { list: Dispat
             {n["요청 접수"] ? <span className="xs mute2">결과 알림을 기다리는 중 — 자동으로 새로 고칩니다</span> : null}
           </div>
           <table className="tbl" style={{ marginTop: 10 }}>
+            <caption className="sr-only">받는 사람별 발송 결과</caption>
             <thead><tr><th>이름</th><th>소속</th>{sel.channels.map((c) => <th key={c}>{CH_LABEL[c]}</th>)}</tr></thead>
             <tbody>
               {sel.to.map((r) => (

@@ -13,6 +13,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useSession, type Conversation } from "@/lib/session";
 import { REGIONS } from "@/lib/config";
+import { normalizeDateInput } from "@/components/explore/period";
+import { usePageTitle } from "@/lib/pageTitle";
 import { loadAreas } from "@/components/BasePicker";
 import { Dialog } from "@/components/account/Dialog";
 import { Toast } from "@/components/krds/Toast";
@@ -41,6 +43,7 @@ function useAreas(level: "sido" | "sigungu" | "emd", parent: string | null) {
 }
 
 export default function HistoryPage() {
+  usePageTitle("대화 이력");
   const { convs, convsFailed, convsLoading, deleteConvs } = useSession();
   const router = useRouter();
   const [initial] = useState(() => initialForm());
@@ -74,7 +77,7 @@ export default function HistoryPage() {
     setApplied(f);
     setPage(1);
   };
-  const search = () => run(form);
+  const search = () => run({ ...form, from: normalizeDateInput(form.from), to: normalizeDateInput(form.to) });
 
   const onPage = view.map((c) => c.id);
   const allPicked = onPage.length > 0 && onPage.every((id) => picked.includes(id));
@@ -127,9 +130,9 @@ export default function HistoryPage() {
             <div className="conv-field conv-field--period">
               <span className="conv-label" id="conv-period">대화기간</span>
               <div className="conv-period" role="group" aria-labelledby="conv-period">
-                <input type="text" inputMode="numeric" placeholder="YYYY.MM.DD" aria-label="대화기간 시작" value={form.from} onChange={(e) => setForm({ ...form, from: e.target.value })} />
+                <input type="text" inputMode="numeric" placeholder="YYYY.MM.DD" aria-label="대화기간 시작" value={form.from} onChange={(e) => setForm({ ...form, from: e.target.value })} onBlur={() => setForm((f) => ({ ...f, from: normalizeDateInput(f.from) }))} />
                 <span aria-hidden="true">~</span>
-                <input type="text" inputMode="numeric" placeholder="YYYY.MM.DD" aria-label="대화기간 끝" value={form.to} onChange={(e) => setForm({ ...form, to: e.target.value })} />
+                <input type="text" inputMode="numeric" placeholder="YYYY.MM.DD" aria-label="대화기간 끝" value={form.to} onChange={(e) => setForm({ ...form, to: e.target.value })} onBlur={() => setForm((f) => ({ ...f, to: normalizeDateInput(f.to) }))} />
               </div>
             </div>
             <div className="conv-field">
@@ -202,6 +205,7 @@ export default function HistoryPage() {
           <thead>
             <tr>
               <th scope="col" className="conv-col-check">
+                {view.length === 0 && <span className="sr-only">선택</span>}
                 {view.length > 0 && (
                   <span className="krds-form-check">
                     <input type="checkbox" id="conv-all" checked={allPicked} onChange={toggleAll} />

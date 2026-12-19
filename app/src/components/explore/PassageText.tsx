@@ -1,4 +1,5 @@
 "use client";
+import { BlankHead } from "@/components/BlankHead";
 import { Fragment, useMemo, type ReactNode } from "react";
 import { parseBlocks, type Block, type Span } from "@/lib/evidence/parse";
 import {
@@ -162,7 +163,7 @@ function RecordTables({ head, rows, highlight }: { head: Span[][]; rows: Span[][
           <tbody>
             {head.map((h, j) => (
               <tr key={j}>
-                <th scope="row"><Spans spans={h} highlight={highlight} /></th>
+                <th scope="row">{isBlankCell(h) ? <BlankHead /> : <Spans spans={h} highlight={highlight} />}</th>
                 <td>{isBlankCell(cells[j]) ? "-" : <Spans spans={cells[j]} highlight={highlight} />}</td>
               </tr>
             ))}
@@ -178,9 +179,9 @@ function WideTable({ head, rows, highlight }: { head: Span[][]; rows: Span[][][]
   return (
     <div className="edp-wide">
       <div className="edp-wide-scroll">
-        <table className="edp-table" aria-label="근거 쪽 표">
+        <table className="edp-table">
           <thead>
-            <tr>{head.map((h, j) => <th key={j} scope="col" className={j === 0 ? "edp-sticky" : undefined}><Spans spans={h} highlight={highlight} /></th>)}</tr>
+            <tr>{head.map((h, j) => <th key={j} scope="col" className={j === 0 ? "edp-sticky" : undefined}>{isBlankCell(h) ? <BlankHead /> : <Spans spans={h} highlight={highlight} />}</th>)}</tr>
           </thead>
           <tbody>
             {rows.map((cells, r) => (

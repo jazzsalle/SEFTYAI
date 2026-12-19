@@ -275,6 +275,7 @@ function DataMatrix() {
     <Fig title="지구별로 모아 보기 — 지금 답에 나온 것 · 연결 예정인 것" src="값 출처: 답 1-2 · 1-4 · 2-3" label="온천천 주요 지구별로 어떤 자료가 답에 나왔고 어떤 자료가 연결 예정인지 표" tone="c"
       foot="● 지금 답에 나옴 · ○ 행안부 제공 자료 확보, 지구(주소) 기준 연결 예정 — 상습침수지역·피해데이터, 지하차도·캠핑장, 복구·재난문자, 교통돌발정보, 침수흔적도, 홍수취약지구">
       <table className="di-matrix">
+        <caption className="sr-only">지구별 비교</caption>
         <thead>
           <tr><th>지구</th>{COLS.map((c) => <th key={c.lb}><span className="di-th">{c.ic}{c.lb}</span></th>)}</tr>
         </thead>

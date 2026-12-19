@@ -1,9 +1,11 @@
 "use client";
+import { usePageTitle } from "@/lib/pageTitle";
 import { useSession } from "@/lib/session";
 import { baseName, defaultBase } from "@/lib/baseRegion";
 
 /** 내 권한 정보 (FUN-UNE-703001) */
 export default function MePage() {
+  usePageTitle("내 권한 정보");
   const { account } = useSession();
   if (!account) return null;
   const rows: [string, string][] = [

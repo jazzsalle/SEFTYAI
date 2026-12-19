@@ -28,7 +28,7 @@ beforeAll(async () => {
 });
 
 describe("902002 — 5회째 실패로 잠그는 그 응답에서 잠금 문구(개발서버 AuthService lockedNow)", () => {
-  it("1~4회는 일반 문구(401), 5회째는 잠금 문구(403 — 개발서버 AuthController), 잠긴 뒤에도 같은 문구", async () => {
+  it("1~4회는 일반 문구(401), 5회째는 잠금 문구(403 — 개발서버 AuthController), 잠긴 뒤에는 비밀번호가 맞을 때만 같은 문구", async () => {
     const pw = rnd();
     await A.upsertAccount("hang", pw, false);
     for (let i = 0; i < 4; i++) {
@@ -45,6 +45,9 @@ describe("902002 — 5회째 실패로 잠그는 그 응답에서 잠금 문구(
       expect(fifth.status).toBe(403);
       expect(fifth.error).toBe("로그인에 5회 연속 실패하여 계정이 잠겼습니다. 시스템 운영자에게 문의하세요.");
     }
+    // 잠긴 뒤 틀린 비밀번호에는 잠김을 알리지 않는다 — 계정이 있다는 것이 드러난다(개발서버 b624f4d AuthService)
+    const wrong = await A.login("hang", pw + "x", "ua");
+    expect(!wrong.ok && [wrong.status, wrong.error]).toEqual([401, "아이디 또는 비밀번호를 잘못 입력했습니다. 다시 입력하세요."]);
     const after = await A.login("hang", pw, "ua");
     expect(!after.ok && after.error).toBe(A.LOCKED_MSG);
     await A.unlock("hang");

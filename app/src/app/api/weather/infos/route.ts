@@ -1,6 +1,6 @@
 import { weatherFor } from "@/lib/server/weather";
 import { wxInfos } from "@/lib/server/kmaBulletin";
-import { fail, json, whoami } from "@/lib/server/who";
+import { fail, json, needPwChange, whoami } from "@/lib/server/who";
 
 export const dynamic = "force-dynamic";
 
@@ -12,6 +12,7 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   const who = await whoami(req);
   if (!who) return fail(401, "로그인이 필요합니다.");
+  if (who.mustChangePw) return needPwChange();
   const sido = new URL(req.url).searchParams.get("sido");
   if (sido && !/^\d{2}$/.test(sido)) return fail(400, "시·도 코드가 올바르지 않습니다.");
   if ((await weatherFor(who)).realtimeCut) return fail(409, "시연 시나리오를 켠 동안 기상청 실시간 특보를 받지 않습니다");

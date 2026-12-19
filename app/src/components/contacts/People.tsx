@@ -69,7 +69,8 @@ export default function People({ api, show, onToggleShow }: { api: Api; show: bo
           <div className="ct-empty">담당자가 없습니다.</div>
         ) : (
           <table className="tbl">
-            <thead><tr><th>이름</th><th>직위</th><th>소속</th><th>임무</th><th>휴대전화</th><th>사무실</th><th>이메일</th>{can && <th style={{ width: 84 }} />}</tr></thead>
+            <caption className="sr-only">담당자 목록</caption>
+            <thead><tr><th>이름</th><th>직위</th><th>소속</th><th>임무</th><th>휴대전화</th><th>사무실</th><th>이메일</th>{can && <th style={{ width: 84 }}><span className="sr-only">관리</span></th>}</tr></thead>
             <tbody>
               {list.map((c: Contact) => (
                 <tr key={c.id}>

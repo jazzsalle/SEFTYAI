@@ -120,6 +120,8 @@ const SCHEMA = [
      check_id text primary key, account_id text not null, region_code text, trigger text not null,
      warnings_snapshot jsonb, job_id text, checked_at timestamptz not null default now())`,
   `create index if not exists sa_ai_checks_acc on sa_ai_checks (account_id, checked_at desc)`,
+  // 1분 요청 횟수(lib/server/rateLimit) — 키는 「정책:해시」
+  `create table if not exists sa_rate (key text primary key, started_at timestamptz not null, n int not null)`,
 ];
 
 export function ensureSchema() {

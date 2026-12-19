@@ -1,4 +1,5 @@
 "use client";
+import { usePageTitle } from "@/lib/pageTitle";
 import { Fragment, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { manualPanel, useManualPanel } from "@/lib/manualPanel";
@@ -80,6 +81,7 @@ const otherBase = (c: Conversation | null | undefined, now: BaseRegion | null) =
 };
 
 export default function ExplorePage() {
+  usePageTitle("통합 탐색");
   return (
     <Suspense fallback={null}>
       <Explore />
@@ -1205,6 +1207,7 @@ function Explore() {
           <QueuePanel open={queueOpen} setOpen={setQueueOpen} turns={conv.turns} selectedId={pickedTurnId} onPick={pickFromQueue} briefing={briefRow} />
         )}
         <main className="ex-main" ref={mainRef}>
+          <h1 className="sr-only">통합 탐색</h1>
           {!panelOpen && (
             <button className="btn panel-open" onClick={() => setPanelOpen(true)}><IcChevL size={14} /> 패널 펼치기</button>
           )}
@@ -1246,9 +1249,10 @@ function Explore() {
           />
         </main>
         {panelOpen && (
-          <div className="ex-split" role="separator" aria-orientation="vertical" aria-label="대화와 지도 너비 조절" aria-valuenow={chatW} aria-valuemin={22} aria-valuemax={78} tabIndex={0}
-            onPointerDown={startDrag}
-            onKeyDown={(e) => { if (e.key === "ArrowLeft") setChatW(chatW - 4); if (e.key === "ArrowRight") setChatW(chatW + 4); }}>
+          <div className="ex-split" onPointerDown={startDrag}>
+            {/* 막대는 단추를 품지 않는 형제로 둔다 — 초점을 받는 요소 안에 단추가 들어가면 보조기술이 안쪽 단추를 읽지 못한다(KWCAG 2.2) */}
+            <div className="ex-split-bar" role="separator" aria-orientation="vertical" aria-label="대화와 지도 너비 조절" aria-valuenow={Math.round(chatW)} aria-valuemin={22} aria-valuemax={78} tabIndex={0}
+              onKeyDown={(e) => { if (e.key === "ArrowLeft") setChatW(chatW - 4); if (e.key === "ArrowRight") setChatW(chatW + 4); }} />
             <button className="ex-split-btn" title="지도 넓게" aria-label="지도 넓게" onPointerDown={(e) => e.stopPropagation()} onClick={() => setChatW(chatW > 40 ? 35 : 25)}>◀</button>
             <span className="grip" />
             <button className="ex-split-btn" title="기본 너비" aria-label="기본 너비" onPointerDown={(e) => e.stopPropagation()} onClick={() => setChatW(52)}>↔</button>

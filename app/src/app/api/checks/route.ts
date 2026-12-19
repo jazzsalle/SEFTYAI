@@ -1,6 +1,6 @@
 import { hasDb } from "@/lib/server/db";
 import { checkScope, checkSet, checksGet, checksReset, type CheckArchiveMeta } from "@/lib/server/kvStore";
-import { fail, json, whoami } from "@/lib/server/who";
+import { fail, json, needPwChange, whoami } from "@/lib/server/who";
 
 export const dynamic = "force-dynamic";
 
@@ -8,6 +8,7 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   const who = await whoami(req);
   if (!who) return fail(401, "로그인이 필요합니다.");
+  if (who.mustChangePw) return needPwChange();
   if (!hasDb()) return fail(503, "서버 DB가 연결되지 않았습니다.");
   return json(await checksGet(checkScope(who)));
 }
@@ -16,6 +17,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const who = await whoami(req);
   if (!who) return fail(401, "로그인이 필요합니다.");
+  if (who.mustChangePw) return needPwChange();
   if (!hasDb()) return fail(503, "서버 DB가 연결되지 않았습니다.");
   const body = (await req.json().catch(() => null)) as { key?: string; done?: boolean } | null;
   if (!body?.key || body.key.length > 300 || typeof body.done !== "boolean") return fail(400, "요청 형식이 맞지 않습니다.");
@@ -27,6 +29,7 @@ export async function POST(req: Request) {
 export async function DELETE(req: Request) {
   const who = await whoami(req);
   if (!who) return fail(401, "로그인이 필요합니다.");
+  if (who.mustChangePw) return needPwChange();
   if (!hasDb()) return fail(503, "서버 DB가 연결되지 않았습니다.");
   const body = (await req.json().catch(() => ({}))) as { prefix?: string } & CheckArchiveMeta;
   const meta: CheckArchiveMeta = { archive: body.archive === false ? false : undefined };

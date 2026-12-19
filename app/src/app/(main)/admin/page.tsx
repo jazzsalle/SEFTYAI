@@ -5,6 +5,7 @@
  *     · 답변 평가(/api/admin/feedback) · 추적로그(/api/trace)
  * 원응답은 저장된 JSON 을 들여쓰기만 해서 그대로 보여 준다 — 응답 원문 검증용(R0). 가공·요약하지 않는다.
  */
+import { usePageTitle } from "@/lib/pageTitle";
 import "./admin.css";
 import { statusKo } from "@/lib/labels";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -149,6 +150,7 @@ type JobsHook = ReturnType<typeof useAdminJobs>;
 /* ───────────────────────── 페이지 ───────────────────────── */
 
 export default function AdminPage() {
+  usePageTitle("운영관리");
   const { ready, account } = useSession();
   const op = account?.role === "운영자";
   const [tab, setTabState] = useState<Tab>("jobs");
@@ -317,6 +319,7 @@ function JobsTab({ jobs, onOpen }: { jobs: JobsHook; onOpen: (id: string) => voi
         <h2>상태별 개수</h2>
         <div className="adm-scroll" style={{ maxHeight: "none" }}>
           <table className="tbl adm-counts">
+            <caption className="sr-only">질의 상태별 개수</caption>
             <thead>
               <tr>
                 <th>구분</th>
@@ -395,6 +398,7 @@ function JobTable({ rows, now, onOpen, onCancel, empty }: { rows: AdminJobRow[];
   return (
     <div className="adm-scroll">
       <table className="tbl adm-tbl">
+        <caption className="sr-only">질의 목록</caption>
         <thead>
           <tr>
             <th>접수</th>
@@ -550,6 +554,7 @@ function WarmTab({ jobs, warm, setWarm, onOpen }: { jobs: JobsHook; warm: WarmRe
         </h2>
         <div className="adm-scroll">
           <table className="tbl adm-tbl">
+            <caption className="sr-only">지역별 미리 받기 결과</caption>
             <thead>
               <tr>
                 <th>지역</th>
@@ -781,6 +786,7 @@ function ScenarioPanel() {
       </div>
       <div className="adm-scroll" style={{ marginTop: 10 }}>
         <table className="tbl adm-tbl">
+          <caption className="sr-only">시연 시나리오 목록</caption>
           <thead>
             <tr>
               <th>켬</th>
@@ -879,6 +885,7 @@ function AccountsTab() {
         </h2>
         <div className="adm-scroll">
           <table className="tbl adm-tbl">
+            <caption className="sr-only">계정 목록</caption>
             <thead>
               <tr>
                 <th>계정 ID</th>
@@ -981,6 +988,7 @@ function FeedbackTab({ onOpen }: { onOpen: (id: string) => void }) {
         </h2>
         <div className="adm-scroll">
           <table className="tbl adm-tbl">
+            <caption className="sr-only">답변 평가 목록</caption>
             <thead>
               <tr>
                 <th>평가 시각</th>
@@ -1068,6 +1076,7 @@ function TraceTab() {
       <div className={sel ? "adm-split" : ""}>
         <div className="adm-scroll">
           <table className="tbl adm-tbl">
+            <caption className="sr-only">연계 추적로그 목록</caption>
             <thead>
               <tr>
                 <th>시각</th>

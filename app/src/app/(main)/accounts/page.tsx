@@ -6,6 +6,7 @@
  *  · 다르게 둔 것: 고정 7계정은 재발급·폐기 단추가 없다(시연·로그인 화면이 쓰는 계정). 잠금은 개발서버처럼 여기서 풀 때까지 잠긴다(R64)
  *  · 비밀번호는 화면 상태에만 두고(저장소·주소에 남기지 않음) [닫기]·화면을 떠나면 사라진다
  */
+import { usePageTitle } from "@/lib/pageTitle";
 import "../admin/admin.css";
 import "./accounts.css";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -16,6 +17,7 @@ import { IssueGrid, IssueResultPanel, StatusBadge, formatIssued } from "@/compon
 
 const errMsg = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
 export default function AccountsPage() {
+  usePageTitle("계정 발급");
   const { ready, account } = useSession();
   const issuer = account?.grade === 0;
   const [meta, setMeta] = useState<AccountMeta | null>(null);

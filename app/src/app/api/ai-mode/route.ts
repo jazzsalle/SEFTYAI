@@ -1,7 +1,7 @@
 import { parseBaseWire } from "@/lib/baseRegion";
 import { aimLatest } from "@/lib/server/aiMode";
 import { hasDb } from "@/lib/server/db";
-import { fail, json, whoami } from "@/lib/server/who";
+import { fail, json, needPwChange, whoami } from "@/lib/server/who";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -13,6 +13,7 @@ export const maxDuration = 30;
 export async function GET(req: Request) {
   const who = await whoami(req);
   if (!who) return fail(401, "로그인이 필요합니다.");
+  if (who.mustChangePw) return needPwChange();
   if (!hasDb()) return fail(503, "서버 DB가 연결되지 않았습니다.");
   const u = new URL(req.url).searchParams;
   const base = u.get("code") ? parseBaseWire({ code: u.get("code"), name: u.get("name"), level: u.get("level") }) : null;

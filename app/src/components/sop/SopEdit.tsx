@@ -486,6 +486,7 @@ export function HistoryModal({ onClose }: { onClose: () => void }) {
       )}
       {e?.log.length ? (
         <table className="tbl sp-log">
+          <caption className="sr-only">수정 이력</caption>
           <thead><tr><th>일시</th><th>수정한 사람</th><th>내용</th></tr></thead>
           <tbody>
             {e.log.map((l, i) => (

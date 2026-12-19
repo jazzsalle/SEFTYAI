@@ -12,7 +12,7 @@
 .conv-keyword > label { display: block; margin-bottom: 8px; font-size: var(--fs-s); line-height: calc(23px * var(--fs-scale)); color: #464c53; }
 .conv-keyword-box { display: flex; align-items: center; background: #fff; border: 1px solid #58616a; border-radius: 6px; }
 .conv-keyword-box input { flex: 1; min-width: 0; height: 46px; padding: 0 12px; font-family: inherit; font-size: var(--fs-m); color: #1e2124; background: none; border: 0; border-radius: 6px; }
-.conv-keyword-box input::placeholder { color: #8a949e; }
+.conv-keyword-box input::placeholder { color: #6d7882; }
 .conv-keyword-box button { display: grid; place-items: center; width: 46px; height: 46px; color: #464c53; background: none; border: 0; cursor: pointer; }
 
 /* ── 검색 조건 ── */
@@ -26,7 +26,7 @@
 .conv-period input { flex: 1; min-width: 0; }
 .conv-filter input[type="text"],
 .conv-filter select { height: 40px; padding: 0 16px; font-family: inherit; font-size: var(--fs-s); color: #1e2124; background: #fff; border: 1px solid #58616a; border-radius: 6px; }
-.conv-filter input[type="text"]::placeholder { color: #8a949e; }
+.conv-filter input[type="text"]::placeholder { color: #6d7882; }
 .conv-filter select:disabled { color: #6d7882; background: #cdd1d5; border-color: #b1b8be; cursor: not-allowed; }
 .conv-search { flex: 0 0 auto; height: 40px; padding: 0 12px; font-family: inherit; font-size: var(--fs-s); font-weight: 400; color: #fff; background: #256ef4; border: 0; border-radius: 6px; cursor: pointer; }
 .conv-hints { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 8px; }

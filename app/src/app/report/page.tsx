@@ -1,4 +1,5 @@
 "use client";
+import { usePageTitle } from "@/lib/pageTitle";
 import { Suspense, useEffect } from "react";
 import { useSearchParams } from "next/navigation";
 import { useSession } from "@/lib/session";
@@ -45,6 +46,7 @@ function Report() {
 }
 
 export default function ReportPage() {
+  usePageTitle("대화 인쇄");
   return (
     <Suspense fallback={null}>
       <Report />

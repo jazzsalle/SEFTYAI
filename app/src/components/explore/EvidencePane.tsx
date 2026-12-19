@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, 
 import { docTitleOnly, type DocRow } from "@/lib/docRefs";
 import { FIGURE_MSG, figureFailureText, figurePage, hasLooseRun, isNonPublic } from "@/lib/evidence/rules";
 import { cleanT3qText } from "@/lib/t3qText";
+import { shownText, useTableCaptions } from "@/lib/tableCaption";
 import { copyPlain } from "@/lib/clipboard";
 import PassageText, { looseBlocks } from "./PassageText";
 import { useServerImage } from "./useServerImage";
@@ -270,13 +271,16 @@ function PageWhole({ markdown, words, masked }: { markdown: string | null | unde
 
 /** 일반 텍스트 — 화면 글 그대로(목록 점은 글과 한 줄로) */
 function plainText(el: HTMLElement): string {
-  return (el.innerText ?? el.textContent ?? "").replace(/^([•–·])[ \t]*\n/gm, "$1 ").trim();
+  return shownText(el).replace(/^([•–·])[ \t]*\n/gm, "$1 ").trim();
 }
 
 /** 글 — 인용 부분(표는 세로 묶음) · 쪽 전체(표는 가로 스크롤). 찾은 낱말은 굵게 */
 function Body({ body, words, mode, masked }: { body: string | null | undefined; words: string[]; mode: "passage" | "page"; masked: boolean }) {
+  // 원문 표는 제목이 없다 — 그려진 머리글로 만들어 단다(KWCAG 2.2 5.3.1)
+  const root = useRef<HTMLDivElement>(null);
+  useTableCaptions(root, "근거 쪽 표");
   return (
-    <div className={`edp-body edp-body--${mode}`}>
+    <div ref={root} className={`edp-body edp-body--${mode}`}>
       {text(body) ? <PassageText text={body ?? ""} highlight={words} mode={mode} strictMask={masked} /> : <p className="edp-note">{MSG.emptyBody}</p>}
     </div>
   );

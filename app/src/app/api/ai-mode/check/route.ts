@@ -1,7 +1,7 @@
 import { parseBaseWire } from "@/lib/baseRegion";
 import { aimCheck } from "@/lib/server/aiMode";
 import { hasDb } from "@/lib/server/db";
-import { fail, json, whoami } from "@/lib/server/who";
+import { fail, json, needPwChange, whoami } from "@/lib/server/who";
 import { t3qConfigured } from "@/lib/t3q/client";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +15,7 @@ export async function POST(req: Request) {
   const who = await whoami(req);
   if (!who) return fail(401, "로그인이 필요합니다.");
   if (!hasDb()) return fail(503, "서버 DB가 연결되지 않았습니다.");
-  if (who.mustChangePw) return fail(403, "초기 비밀번호를 먼저 바꿔 주세요.");
+  if (who.mustChangePw) return needPwChange();
   if (!t3qConfigured() && process.env.T3Q_MODE !== "replay") return fail(503, "에이전트 서버 연결 설정이 없습니다.");
   const b = (await req.json().catch(() => null)) as { base?: unknown } | null;
   const base = b?.base == null ? null : parseBaseWire(b.base);

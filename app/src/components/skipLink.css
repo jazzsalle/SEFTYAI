@@ -13,6 +13,8 @@
 }
 
 .skip-link:focus {
+  /* 링크 초점 글자색이 덮지 않게 다시 적는다 */
+  color: #fff;
   transform: translateY(0);
   outline: 3px solid #ffe14d;
   outline-offset: -3px;

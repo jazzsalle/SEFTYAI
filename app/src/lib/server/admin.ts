@@ -3,7 +3,7 @@ import type { Account } from "../config";
 import type { T3qHealth } from "../adminTypes";
 import { t3qConfigured } from "../t3q/client";
 import { hasDb } from "./db";
-import { fail, whoami } from "./who";
+import { fail, needPwChange, whoami } from "./who";
 
 /**
  * 운영관리 API 공통 — 운영자 확인 · T3Q 연결 상태
@@ -14,7 +14,7 @@ export async function requireOperator(req: Request): Promise<{ who: Account; res
   const who = await whoami(req);
   if (!who) return { res: fail(401, "로그인이 필요합니다.") };
   if (who.role !== "운영자") return { res: fail(403, "운영관리는 시스템 운영자만 이용할 수 있습니다.") };
-  if (who.mustChangePw) return { res: fail(403, "초기 비밀번호를 먼저 바꿔 주세요.") };
+  if (who.mustChangePw) return { res: needPwChange() };
   return { who };
 }
 
@@ -58,6 +58,6 @@ export async function requireIssuer(req: Request): Promise<{ who: Account; res?:
   const who = await whoami(req);
   if (!who) return { res: fail(401, "로그인이 필요합니다.") };
   if (who.grade !== 0) return { res: fail(403, "계정 발급자(등급 0)만 쓸 수 있습니다.", { code: "AUTH_GRADE_NOT_ALLOWED" }) };
-  if (who.mustChangePw) return { res: fail(403, "초기 비밀번호를 먼저 바꿔 주세요.") };
+  if (who.mustChangePw) return { res: needPwChange() };
   return { who };
 }

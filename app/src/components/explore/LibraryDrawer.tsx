@@ -1,4 +1,5 @@
 "use client";
+import { shouldReturnToOpener } from "@/lib/focusReturn";
 import "./qlib.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
@@ -47,7 +48,7 @@ export default function LibraryDrawer({ regionName, busy = false, onClose, onAsk
   const s = useSession();
   // 추천 질문을 앞에, 처음 열 때도 추천 질문(사용자 지시 2026-11-24 — 시연 때 추천 질문 내용만 보이게)
   const [tab, setTab] = useState<Tab>(onAskSuggest ? "sug" : "day");
-  const box = useRef<HTMLElement>(null);
+  const box = useRef<HTMLDivElement>(null);
   // 한눈 요약 질의 — 시·도까지만 골라도 인제·영천(R48), 대전·서울도(lib/baseRegion baseDayRegion)
   const dr = baseDayRegion(s.cond.base);
   const day = useMemo(() => dayItemsFor(dr), [dr]);
@@ -64,7 +65,16 @@ export default function LibraryDrawer({ regionName, busy = false, onClose, onAsk
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
   }, []);
-  useEffect(() => box.current?.focus(), []);
+  // 열면 서랍으로 초점을 옮기고, 닫으면 연 단추로 돌려준다(KWCAG 2.2 6.1.2 · 개발서버 QuestionLibrary)
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    const el = box.current;
+    el?.focus();
+    return () => {
+      const now = document.activeElement;
+      if (shouldReturnToOpener(opener, now, document.body, el?.contains(now) ?? false)) opener?.focus();
+    };
+  }, []);
 
   // 받아 둔 답 상태 — null = 받아 둘 자리를 읽지 못함(서버 DB 없음 등 · 개발서버 demo 목록 빈 배열)
   const [pins, setPins] = useState<Record<string, Pin> | null>(null);
@@ -153,7 +163,7 @@ export default function LibraryDrawer({ regionName, busy = false, onClose, onAsk
   const baseOf = (d: DayItem) => d.base?.sigungu?.name ?? d.base?.sido.name;
 
   return (
-    <aside className="qlib" role="dialog" aria-label="질문 모음" tabIndex={-1} ref={box}>
+    <div className="qlib" role="dialog" aria-label="질문 모음" tabIndex={-1} ref={box}>
       <div className="qlib-head">
         <h2 className="qlib-title">질문 모음</h2>
         <button type="button" className="qlib-close" onClick={onClose} aria-label="질문 모음 닫기">
@@ -254,6 +264,6 @@ export default function LibraryDrawer({ regionName, busy = false, onClose, onAsk
         </div>
       )}
 
-    </aside>
+    </div>
   );
 }

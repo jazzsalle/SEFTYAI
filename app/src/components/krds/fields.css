@@ -24,7 +24,7 @@
   font-size: var(--fs-m); line-height: calc(26px * var(--fs-scale)); color: #1e2124;
 }
 .modal-fields .form-conts.has-trailing .krds-input { padding-right: 56px; }
-.modal-fields .krds-input::placeholder { color: #8a949e; }
+.modal-fields .krds-input::placeholder { color: #6d7882; }
 .modal-fields .krds-input:focus-visible { outline: 2px solid #256ef4; outline-offset: 1px; }
 /* 오류는 색만으로 알리지 않는다 — 테두리까지 바뀌고 aria-invalid 가 함께 붙는다. */
 .modal-fields .is-error .krds-input { border-color: #de3412; }

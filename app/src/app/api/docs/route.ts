@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { whoami } from "@/lib/server/who";
+import { needPwChange, whoami } from "@/lib/server/who";
 const J = (b: unknown, init?: ResponseInit) => NextResponse.json(b, init);
 import { MANUALS } from "@/lib/server/manual";
 import { sopOnPage } from "@/lib/server/sop";
@@ -7,7 +7,9 @@ import { cardText, codeLabel, stepLabel } from "@/lib/sop";
 
 /** GET /api/docs?docId=&page= — 행동매뉴얼 원문 뷰어 (MAN:매뉴얼id, 대응절차 보존 기능) */
 export async function GET(req: Request) {
-  if (!(await whoami(req))) return J({ error: "로그인이 필요합니다." }, { status: 401 });
+  const who = await whoami(req);
+  if (!who) return J({ error: "로그인이 필요합니다." }, { status: 401 });
+  if (who.mustChangePw) return needPwChange();
   const u = new URL(req.url);
   const docId = u.searchParams.get("docId") ?? "";
   const page = Number(u.searchParams.get("page")) || undefined;

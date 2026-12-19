@@ -31,6 +31,7 @@ import { takeNotice } from "./account/PasswordModal";
 import SkipLink from "./SkipLink";
 import { MyInfoModal } from "./account/MyInfoModal";
 import { SessionExpiredModal } from "./account/SessionExpiredModal";
+import { SessionExpiryModal } from "@/components/account/SessionExpiryModal";
 import { SessionCountdown } from "./account/SessionCountdown";
 import { BriefingSettingsHost, openBriefingSettings } from "./briefing/BriefingSettingsModal";
 
@@ -314,7 +315,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           </button>
         )}
         <div className="user" ref={userRef}>
-          <button ref={triggerRef} className="user-trigger" onClick={() => setMenu((m) => !m)} aria-expanded={menu} aria-haspopup="menu" aria-label={`내 정보 — ${team || "소속 없음"} ${account.id}`}>
+          <button ref={triggerRef} className="user-trigger" onClick={() => setMenu((m) => !m)} aria-expanded={menu} aria-label={`내 정보 — ${team || "소속 없음"} ${account.id}`}>
             {/* 개발서버 UserMenu — 사람 아이콘 + 소속(회색) · 아이디(남색 굵게), ▾ 없음 */}
             <PersonIcon />
             {team && (
@@ -327,20 +328,20 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           </button>
           {/* 개발서버 UserMenu 그대로 — 이름·남은 시간 / 내 권한정보·비밀번호 변경·브리핑 설정 / 로그아웃 */}
           {menu && (
-            <div className="user-menu-panel" role="menu" aria-label="내 정보">
+            <div className="user-menu-panel" role="group" aria-label="내 정보">
               <span className="user-menu-arrow" aria-hidden="true" />
               <div className="user-menu-top">
                 <p className="user-menu-name">{account.name || account.id}님</p>
                 <SessionCountdown expiresAt={expiresAt} onExtend={renew} />
               </div>
               <div className="user-menu-list">
-                <button type="button" role="menuitem" className="user-menu-item" onClick={() => { setMenu(false); setPermOpen(true); }}>내 권한정보</button>
-                <button type="button" role="menuitem" className="user-menu-item" onClick={() => { setMenu(false); router.push("/password"); }}>비밀번호 변경</button>
+                <button type="button" className="user-menu-item" onClick={() => { setMenu(false); setPermOpen(true); }}>내 권한정보</button>
+                <button type="button" className="user-menu-item" onClick={() => { setMenu(false); router.push("/password"); }}>비밀번호 변경</button>
                 {/* 브리핑 설정은 통합 탐색 화면 안의 창이라 그 밖에서는 막아 둔다(개발서버 UserMenu onOpenBriefingSettings 없음) */}
-                <button type="button" role="menuitem" className="user-menu-item" disabled={!explore} title={explore ? undefined : "준비 중입니다"} onClick={() => { setMenu(false); openBriefingSettings(); }}>브리핑 설정</button>
+                <button type="button" className="user-menu-item" disabled={!explore} title={explore ? undefined : "준비 중입니다"} onClick={() => { setMenu(false); openBriefingSettings(); }}>브리핑 설정</button>
               </div>
               <div className="user-menu-bottom">
-                <button type="button" role="menuitem" className="user-menu-logout" onClick={async () => { setMenu(false); await logout(); router.replace("/login"); }}>
+                <button type="button" className="user-menu-logout" onClick={async () => { setMenu(false); await logout(); router.replace("/login"); }}>
                   <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M8 3.5H4.5v13H8" stroke="currentColor" strokeWidth="1.5" fill="none" strokeLinecap="round" /><path d="M11.5 6.8 14.7 10l-3.2 3.2M14.2 10H8" stroke="currentColor" strokeWidth="1.5" fill="none" strokeLinecap="round" strokeLinejoin="round" /></svg>
                   로그아웃
                 </button>
@@ -367,6 +368,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       )}
       {children}
       {permOpen && <MyInfoModal onClose={() => setPermOpen(false)} />}
+      <SessionExpiryModal />
       <SessionExpiredModal />
       <BriefingSettingsHost />
       {/* 토스트는 KRDS Toast(개발서버 shared/components/Toast — 3초). 지우는 때도 session.toast 가 3초로 정한다 */}

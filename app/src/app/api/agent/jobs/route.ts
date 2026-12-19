@@ -4,7 +4,9 @@ import { parseBaseWire } from "@/lib/baseRegion";
 import { runPreview } from "@/lib/server/preview";
 import { jobSummary, listJobs, medianMs, setPreview, submitJob, sweepAny, type JobSource } from "@/lib/server/jobs";
 import { hasDb } from "@/lib/server/db";
-import { fail, json, whoami } from "@/lib/server/who";
+import { overLimit } from "@/lib/server/rateLimit";
+import { purgeHourly } from "@/lib/server/retention";
+import { fail, json, needPwChange, whoami } from "@/lib/server/who";
 import { t3qConfigured } from "@/lib/t3q/client";
 
 export const dynamic = "force-dynamic";
@@ -18,9 +20,11 @@ const recent = new Map<string, number>(); // 같은 글 3초 안 연타 차단(U
 export async function GET(req: Request) {
   const who = await whoami(req);
   if (!who) return fail(401, "로그인이 필요합니다.");
+  if (who.mustChangePw) return needPwChange();
   if (!hasDb()) return fail(503, "서버 DB가 연결되지 않았습니다.");
   const u = new URL(req.url).searchParams;
   await sweepAny(2).catch((e) => { console.error("[jobs] sweepAny", e); return 0; }); // 방치된 작업 조금씩 진행
+  await purgeHourly();
   const jobs = await listJobs(who, { active: u.get("active") === "1", all: u.get("all") === "1", limit: Number(u.get("limit")) || 50 });
   return json({ jobs: jobs.map(jobSummary), medianMs: await medianMs() });
 }
@@ -33,7 +37,7 @@ export async function POST(req: Request) {
   const who = await whoami(req);
   if (!who) return fail(401, "로그인이 필요합니다.");
   if (!hasDb()) return fail(503, "서버 DB가 연결되지 않았습니다.");
-  if (who.mustChangePw) return fail(403, "초기 비밀번호를 먼저 바꿔 주세요.");
+  if (who.mustChangePw) return needPwChange();
   if (!t3qConfigured() && process.env.T3Q_MODE !== "replay") return fail(503, "에이전트 서버 연결 설정이 없습니다.");
   const b = (await req.json().catch(() => null)) as {
     question?: string; source?: JobSource; libraryId?: string; convId?: string; turnNo?: number; condition?: ClientCondition;
@@ -55,6 +59,9 @@ export async function POST(req: Request) {
     if (last && Date.now() - last < 3000 && !b?.noCache) return fail(429, "같은 질문을 방금 보냈습니다.");
     recent.set(dupKey, Date.now());
   }
+
+  const over = await overLimit("query", who.id);
+  if (over) return over;
 
   // 문항 재난유형 · R39(AI 모드 점검은 기준지역만 — 특보는 weather_warnings 로 따로) — lib/server/jobInput
   const input = jobInputOf(who, b, question, source);

@@ -1,4 +1,5 @@
 "use client";
+import { tableCaption } from "@/lib/tableCaption";
 import { API_KO, fieldKo, gapName, GAP_KO } from "@/lib/labels";
 import { fmtValue } from "@/lib/format";
 import { useT3qData, type T3qEnvelope } from "@/lib/t3qData";
@@ -105,6 +106,7 @@ export function Tree({ v, k }: { v: unknown; k?: string }) {
       return (
         <div className="md-table tree-table">
           <table>
+            <caption className="sr-only">{tableCaption(cols.map(fieldKo))}</caption>
             <thead><tr>{cols.map((c) => <th key={c}>{fieldKo(c)}</th>)}</tr></thead>
             <tbody>{v.map((x, i) => <tr key={i}>{cols.map((c) => <td key={c}><Tree v={(x as Record<string, unknown>)[c]} k={c} /></td>)}</tr>)}</tbody>
           </table>
