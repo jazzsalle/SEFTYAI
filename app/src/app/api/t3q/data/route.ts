@@ -27,11 +27,15 @@ const ROUTES: Record<string, (id?: string) => { method: "GET" | "POST"; path: st
   "T3Q-18": () => ({ method: "POST", path: "/kg/query" }),
   "T3Q-19": () => ({ method: "POST", path: "/evidence/search" }),
   "T3Q-30": () => ({ method: "POST", path: "/flood-traces/search" }),
+  // 재난 전·후 위성영상 메타 — 사건 상세 「위성영상」(개발서버 3b72720 · babb7d3, FUN-UFR-802001). 영상 이미지는 /api/t3q/satellite/{사건}/{영상}/image
+  "T3Q-32": (id) => (id ? { method: "GET", path: `/events/${id}/satellite-images` } : null),
   // 하천범람·도시침수지도 속성 — 「비가 이만큼 오면」 점 카드 [홍수위험지도 보기](도형은 EXT-01)
   "T3Q-36": () => ({ method: "POST", path: "/flood-maps/search" }),
   // 관측소 강우 극값(query station_ids · region_admin_code) — 「비가 이만큼 오면」 점 카드 ③. 보유 자료 안의 최댓값(기상청 공식 극값 아님)
   "T3Q-38": () => ({ method: "GET", path: "/weather-stations/rain-extremes" }),
 };
+/** 조회마다 넘길 수 있는 query — 적힌 조회만 거른다(개발서버 T3QRoutes 의 허용 목록) */
+const QUERY_KEYS: Record<string, readonly string[]> = { "T3Q-32": ["phases", "page", "size"] };
 
 export async function POST(req: Request) {
   const who = await whoami(req);
@@ -43,7 +47,9 @@ export async function POST(req: Request) {
   if (b!.id && !ID.test(b!.id)) return fail(400, "ID 형식이 맞지 않습니다.");
   const r = route(b!.id ? encodeURIComponent(b!.id) : undefined);
   if (!r) return fail(400, "ID 가 필요합니다.");
-  const qs = b!.query ? "?" + new URLSearchParams(b!.query).toString() : "";
+  const allowed = QUERY_KEYS[b!.api!];
+  const query = b!.query && allowed ? Object.fromEntries(Object.entries(b!.query).filter(([k]) => allowed.includes(k))) : b!.query;
+  const qs = query && Object.keys(query).length > 0 ? "?" + new URLSearchParams(query).toString() : "";
   // 유사사례는 total_count 만큼 100건씩 이어받아 한 봉투로(개발서버 similarApi.search, R63)
   const res = b!.api === "T3Q-04" ? await t3qSimilarAll(who.id, r.path + qs, b!.body) : await t3qData(who.id, r.method, r.path + qs, r.method === "POST" ? (b!.body ?? {}) : undefined);
   if (!res.envelope) return fail(502, res.error ?? "정보를 불러오지 못했습니다.", { http: res.http });

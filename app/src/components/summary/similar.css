@@ -162,8 +162,6 @@
 .evp-help:hover .evp-help-tip,
 .evp-help:focus-within .evp-help-tip { display: block; }
 
-.evp-evd { margin: 0; padding-left: 16px; font-size: var(--fs-2xs); color: var(--c-sub); display: grid; gap: 4px; list-style: disc; }
-.evp-evd b { color: #131416; }
 
 .evp-counts { margin: 0; }
 
@@ -187,6 +185,49 @@
 .evp-table th { background: var(--c-line); font-weight: 700; color: var(--c-sub); }
 .evp-table td:not(:first-child),
 .evp-table th:not(:first-child) { text-align: right; white-space: nowrap; }
+/* 현재 조건·과거 사례는 시·도 열여섯 곳처럼 길게 올 수 있다 — 줄을 바꾼다. 일치도·기여도는 한 줄 그대로(개발서버 8e42306) */
+.evp-table td.evp-val { white-space: normal; word-break: keep-all; overflow-wrap: break-word; }
+.evp-table td:first-child { word-break: keep-all; }
+
+/* 대응 · 침수흔적 · 연관 객체 · 복구 단계(개발서버 d67245b · 01e6422) */
+.evp-sub-h { margin: 10px 0 4px; font-size: var(--fs-2xs); font-weight: 700; color: var(--c-sub); }
+.evp-desc { margin: 0; font-size: var(--fs-2xs); line-height: 1.6; white-space: pre-line; }
+.evp-cards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; font-size: var(--fs-2xs); }
+.evp-cards li { display: flex; flex-direction: column; gap: 4px; padding: 12px 16px; border: 1px solid var(--c-line); border-radius: 8px; }
+.evp-cards b { font-weight: 700; color: var(--c-text); word-break: keep-all; overflow-wrap: break-word; }
+.evp-cards span { color: var(--c-sub); }
+.evp-steps { list-style: none; margin: 0; padding: 0; border: 1px solid var(--c-line); border-radius: 8px; font-size: var(--fs-2xs); }
+.evp-steps li { display: flex; align-items: center; gap: 8px; padding: 10px 16px; }
+.evp-steps li + li { border-top: 1px solid var(--c-line); }
+.evp-step-no { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; background: var(--c-primary); color: #fff; font-size: calc(12px * var(--fs-scale)); font-weight: 700; }
+.evp-steps b { flex: 1; font-weight: 700; word-break: keep-all; }
+.evp-step-val { flex: none; color: var(--c-sub); white-space: nowrap; }
+.evp-related { list-style: none; margin: 0; padding: 0; font-size: var(--fs-2xs); }
+.evp-related li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 6px 0; border-bottom: 1px solid var(--c-line); }
+.evp-related-meta { color: var(--c-mute); }
+.evp-related-map { margin-left: auto; }
+.evp .lnk { font-size: var(--fs-2xs); font-weight: 700; text-decoration: underline; }
+.evp .lnk:disabled { color: var(--c-mute); cursor: default; text-decoration: none; }
+
+/* 위성영상(개발서버 3b72720) — 영상 자리 · 전후 비교 손잡이 */
+.sat { display: grid; gap: 10px; }
+.sat-tabs { display: flex; gap: 4px; }
+.sat-tab { padding: 5px 12px; border: 1px solid var(--c-line); border-radius: 99px; background: #fff; font: inherit; font-size: var(--fs-2xs); color: var(--c-sub); cursor: pointer; }
+.sat-tab.is-on { background: var(--c-primary-dk); border-color: var(--c-primary-dk); color: #fff; font-weight: 700; }
+.sat-switch { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-2xs); color: var(--c-text); }
+.sat-fig { margin: 0; display: grid; gap: 6px; }
+.sat-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; align-items: start; }
+.sat-stage { position: relative; aspect-ratio: 4 / 3; overflow: hidden; touch-action: none; cursor: ew-resize; border-radius: 4px; }
+.sat-stage .sat-ph, .sat-over { position: absolute; inset: 0; }
+.sat-ph { box-sizing: border-box; display: grid; place-items: center; min-height: 120px; aspect-ratio: 4 / 3; padding: 10px; background: #e6eaee; color: var(--c-sub); font-size: var(--fs-2xs); text-align: center; border-radius: 4px; }
+.sat-over .sat-ph { background: #d5dbe1; }
+.sat-handle { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px solid #fff; display: grid; place-items: center; transform: translateX(-1px); }
+.sat-handle:focus-visible { outline: 3px solid var(--c-primary); outline-offset: 2px; }
+.sat-handle::after { content: '↔'; position: absolute; top: 50%; width: 32px; height: 32px; margin-top: -16px; display: grid; place-items: center; border-radius: 50%; background: #fff; color: #131416; box-shadow: 0 0 0 1px var(--c-line); }
+.sat-caps { display: flex; justify-content: space-between; gap: 10px; }
+.sat-cap { margin: 0; display: grid; gap: 2px; font-size: var(--fs-2xs); color: var(--c-sub); }
+.sat-cap strong { color: #131416; }
+.sat-cap.is-right { text-align: right; }
 
 .evp-reasons { margin: 0; padding-left: 16px; font-size: var(--fs-2xs); line-height: 1.6; color: var(--c-sub); list-style: disc; }
 

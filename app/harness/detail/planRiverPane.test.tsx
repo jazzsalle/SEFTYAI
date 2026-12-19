@@ -96,7 +96,7 @@ describe("계획지식 상세(SCR-UNE-206002 · FUN-UFR-604002~604006) — 개�
     const { container } = pane(mockExplore(), "T3Q-17", PLAN_ID, "답의 이름");
     await waitFor(() => expect(container.querySelector(".dp-acc")).not.toBeNull());
     expect(h.calls.find((c) => c.api === "T3Q-17")?.id).toBe(PLAN_ID);
-    expect(h.calls.find((c) => c.api === "T3Q-18")?.body).toEqual({ source_ids: [PLAN_ID] });
+    expect(h.calls.find((c) => c.api === "T3Q-18")?.body).toEqual({ source_ids: [PLAN_ID], size: 500 });
     expect(h.calls.find((c) => c.api === "T3Q-19")?.body).toEqual({ object_id: PLAN_ID });
   });
 
@@ -183,7 +183,7 @@ describe("하천 상세(FUN-UFR-606001~606008) — 개발서버 RiverTab", () =>
     const { container } = pane(mockExplore({ showRiverOnMap: vi.fn() }), "T3Q-16", RIVER_ID, "묵현천");
     await waitFor(() => expect(container.querySelector(".dp-acc")).not.toBeNull());
     expect(h.calls.find((c) => c.api === "T3Q-16")).toMatchObject({ id: RIVER_ID, query: { station_limit: "500" } });
-    expect(h.calls.find((c) => c.api === "T3Q-18")?.body).toEqual({ source_ids: [RIVER_ID] });
+    expect(h.calls.find((c) => c.api === "T3Q-18")?.body).toEqual({ source_ids: [RIVER_ID], size: 500 });
     await waitFor(() => expect(h.geoCalls).toHaveLength(1));
     expect(h.geoCalls[0]).toEqual([{ ref: `river:${RIVER_ID}`, key: "river_code", value: "1024180" }]);
   });
@@ -325,7 +325,7 @@ describe("데이터군 「계획지식」 — T3Q-06 계획명 + 「유형 · �
     await waitFor(() => expect(container.querySelectorAll(".dg-meta").length).toBe(2));
     expect(h.calls.find((c) => c.api === "T3Q-06")?.body).toEqual({ plan_ids: ids, page: { page: 1, size: 2 } });
     expect([...container.querySelectorAll(".dg-name")].map((x) => x.textContent)).toEqual(["묵현천 하천기본계획 — 묵현천 등 12개 하천기본계획 및 하천시설관리대장 작성", "자연재해위험개선지구 중기정비계획"]);
-    expect([...container.querySelectorAll(".dg-meta")].map((x) => x.textContent)).toEqual(["하천기본계획 · 묵현천(1024180) · 2020년", "위험지구 정비계획 · 전국 · -"]);
+    expect([...container.querySelectorAll(".dg-meta")].map((x) => x.textContent)).toEqual(["하천기본계획 · 묵현천(1024180) · 2020년 · RBP-1024180202010 · 계획홍수량 최대 470㎥/s", "위험지구 정비계획 · 전국 · - · HZP-NDIZ · 자연재해위험개선지구 2,848곳(원천 표 «자연재해위험개선지구_중기정비계획_총괄조서»)"]);
     fireEvent.click(screen.getByRole("button", { name: "자연재해위험개선지구 중기정비계획" }));
     expect(onEntity).toHaveBeenCalledWith(expect.objectContaining({ entity_id: "HZP-NDIZ", display_name: "자연재해위험개선지구 중기정비계획" }));
   });

@@ -54,7 +54,7 @@ const safeUrl = (u: unknown): string | undefined =>
 
 function similarityMeta(ref: GroupRef): string[] {
   const score = ref.similarity?.score;
-  return typeof score === "number" && Number.isFinite(score) ? [`유사도 ${Math.round(score)}`] : [];
+  return typeof score === "number" && Number.isFinite(score) ? [`유사도 ${score}`] : [];
 }
 
 interface DocLike {
@@ -232,6 +232,8 @@ export interface SimilarJudgement {
   similar: boolean;
   /** T3Q 가 질문에서 읽은 재난유형 */
   disasterTypes: string[];
+  /** T3Q 가 순위를 매길 때 기준으로 삼은 사건. 질의 조건으로 매겼으면 없다 */
+  baseEventId?: string;
 }
 
 /** context_used 로 판단 — 아예 없는 옛 답은 null(부르는 쪽이 질문 낱말 판단으로) */
@@ -240,5 +242,17 @@ export function judgeSimilar(contextUsed: unknown): SimilarJudgement | null {
   const ic = contextUsed.interpreted_conditions;
   const disasterTypes = isObject(ic) ? strings(ic.disaster_types) : [];
   const r = contextUsed.similarity_ranking;
-  return { similar: typeof r === "object" && r !== null, disasterTypes };
+  const base = isObject(r) ? r.base_event_master_id : null;
+  return { similar: typeof r === "object" && r !== null, disasterTypes, ...(typeof base === "string" && base !== "" ? { baseEventId: base } : {}) };
+}
+
+/**
+ * 사건 상세 「유사도 근거」(T3Q-11)가 견줄 대상(FUN-UFR-404001, 개발서버 ef4ab4c) — T3Q-11 요청 본문 그대로.
+ * 기준 사건으로 순위를 매긴 답이면 그 사건, 아니면 그 답의 질의 조건. 둘 다 없으면 견줄 수 없다(null)
+ */
+export type SimilarityBasis = { reference_event_id: string } | { query_context: Record<string, unknown> };
+export function similarityBasis(contextUsed: unknown, queryContext: Record<string, unknown> | null | undefined): SimilarityBasis | null {
+  const base = judgeSimilar(contextUsed)?.baseEventId;
+  if (base) return { reference_event_id: base };
+  return queryContext ? { query_context: queryContext } : null;
 }

@@ -9,6 +9,8 @@ import type { RefLike } from "./mapRef";
 /** 침수흔적 한 건 — T3Q-30 result.items[]. 원천에 없는 칸(max_depth_m 등, data_gaps NOT_IN_SOURCE)은 null 로 온다 */
 export interface FloodTraceDetail {
   flood_trace_id: string;
+  /** 같은 흔적이 달리 실린 다른 ID — 대표 ID 로 물어도 이쪽으로 올 수 있다 */
+  same_source_trace_ids?: string[] | null;
   spatial_object_id?: string | null;
   district_name?: string | null;
   admin_code?: string | null;
@@ -32,19 +34,28 @@ export interface FloodTraceDetail {
 
 const FT = /^FT-/;
 
-/** 침수흔적 객체인가 — T3Q 갈래(FLOOD_TRACE)나 객체 ID 꼴(FT-, 상류 v0.4.0)로 가린다 */
-export function isFloodTrace(r: Partial<Pick<RefLike, "entity_type" | "entity_id">>): boolean {
-  if (r.entity_type === "FLOOD_TRACE") return true;
-  return FT.test(r.entity_id?.trim() ?? "");
+type TraceRef = Partial<RefLike>;
+
+/** 침수흔적 객체인가 — T3Q 갈래(FLOOD_TRACE)나 객체 ID 꼴(FT-, 상류 v0.4.0) · 지도 열쇠로 가린다 */
+export function isFloodTrace(r: TraceRef): boolean {
+  return r.entity_type === "FLOOD_TRACE" || floodTraceId(r) !== null;
 }
 
 /** 객체 ID 만으로 — 상세 탭(T3Q-15 로 열린 것 포함)이 침수흔적인지 */
 export const isFloodTraceId = (id: string | null | undefined): boolean => FT.test(id?.trim() ?? "");
 
-/** T3Q-30 에 넘길 침수흔적 ID. 없으면 부르지 않는다(지어서 맞추지 않는다) */
-export function floodTraceId(r: Pick<RefLike, "entity_id">): string | null {
-  const id = r.entity_id?.trim();
-  return id && FT.test(id) ? id : null;
+/**
+ * T3Q-30 에 넘길 침수흔적 ID. 없으면 부르지 않는다(지어서 맞추지 않는다).
+ * 답의 refs 는 지도 열쇠만 주기도 한다 — spatial_object_id=FT-I_109 · trace_code=I_109(T3Q 명세 v1.1 6.2절, 개발서버 96c3237).
+ */
+export function floodTraceId(r: TraceRef): string | null {
+  const id = [r.entity_id, r.spatial_object_id].map((v) => v?.trim()).find((v) => v && FT.test(v));
+  if (id) return id;
+  const value = r.map?.value?.trim();
+  if (!value) return null;
+  if (r.map?.key === "spatial_object_id") return FT.test(value) ? value : null;
+  if (r.map?.key === "trace_code") return FT.test(value) ? value : `FT-${value}`;
+  return null;
 }
 
 /** T3Q-30 조회 본문 — 그 ID 한 건(개발서버 panelApi.floodTrace) */
@@ -53,7 +64,7 @@ export const floodTraceBody = (id: string) => ({ flood_trace_ids: [id], page: { 
 /** 받은 봉투에서 그 ID 의 것만 — 다른 흔적이 섞여 오면 엉뚱한 값을 보이는 것보다 없는 편이 낫다 */
 export function floodTraceItem(result: unknown, id: string): FloodTraceDetail | null {
   const items = (result as { items?: FloodTraceDetail[] } | null | undefined)?.items;
-  return items?.find((x) => x?.flood_trace_id === id) ?? null;
+  return items?.find((x) => x?.flood_trace_id === id || x?.same_source_trace_ids?.includes(id)) ?? null;
 }
 
 /** 상세 표의 한 줄. 값이 비어 오면 null — 화면이 「—」로 적는다 */

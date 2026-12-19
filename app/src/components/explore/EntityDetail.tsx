@@ -5,6 +5,8 @@ import {
   basicRows, basisRows, KIND_NAMES, manageRows, NO_GEOMETRY, NOT_PROVIDED, recordCaution, riskRows, riskStateOf, sectionsWithContent,
   summaryTiles, text, UNAVAILABLE, withoutPii, type RiskDocument, type RiskObject, type Row,
 } from "@/lib/riskObject";
+import { fmtValue } from "@/lib/format";
+import { readableRaw } from "@/lib/rawView";
 import { IcCalendar, IcCamp, IcFacility, IcGate, IcHouseFlood, IcMapPin, IcPump, IcRiver, IcSlope, IcUnderpass, IcWarning, type IconProps } from "../answer/infoIcons";
 import { useExplore } from "./ExploreCtx";
 import { Tree } from "./DetailPane";
@@ -47,7 +49,7 @@ export default function EntityDetail({ id, label, ctx, hasGeometry: known }: { i
       <header className="evd-hero">
         <span className="evd-hero-ic"><CategoryIcon label={`${category ?? ""} ${name}`} size={28} /></span>
         <div className="evd-hero-t">
-          <div className="evd-id">{[kindName, loaded?.object_id].filter(Boolean).join(" · ")}</div>
+          <div className="evd-id">{kindName}</div>
           <h2 className="evd-title">{name}</h2>
         </div>
         <div className="entity-head-actions">
@@ -85,7 +87,8 @@ export default function EntityDetail({ id, label, ctx, hasGeometry: known }: { i
           {has?.events && <Sec title="피해 이력" tone="t-c"><EventsSection events={loaded.basis?.past_events ?? []} /></Sec>}
           {has?.manage && <Sec title="관리정보" tone="t-b"><Rows rows={manageRows(loaded)} /></Sec>}
           {has?.basis && <Sec title="근거" secRef={basisRef}><BasisSection object={loaded} /></Sec>}
-          <RawView name="대상" v={withoutPii(loaded)} />
+          {/* 개인정보 연락처와 내부 DB 값(ID·코드·근거 번호·상태 코드)은 빼고 보인다(개발서버 ec68d8f) */}
+          <RawView name="대상" v={readableRaw(withoutPii(loaded), fmtValue)} />
         </>
       )}
     </div>
@@ -155,7 +158,7 @@ function RiskSection({ object }: { object: RiskObject }) {
   );
 }
 
-/** 피해 이력 — 사건명(없으면 근거번호) · 근거번호. 사례 상세로 가는 길은 아직 없다(개발서버와 같음) */
+/** 피해 이력 — 사건명만. 근거 번호는 내부 값이라 적지 않는다(개발서버 84ed189 · ec68d8f). 사례 상세로 가는 길은 아직 없다(개발서버와 같음) */
 function EventsSection({ events }: { events: RiskDocument[] }) {
   if (!events.length) return <p className="xs muted">{NOT_PROVIDED}</p>;
   return (
@@ -163,8 +166,7 @@ function EventsSection({ events }: { events: RiskDocument[] }) {
       <ul className="s ev-evd">
         {events.map((e, i) => (
           <li key={i}>
-            <b>{text(e.title) ?? e.evidence_ref ?? "—"}</b>
-            {text(e.title) && e.evidence_ref ? <span className="xs muted"> · {e.evidence_ref}</span> : null}
+            <b>{text(e.title) ?? "—"}</b>
           </li>
         ))}
       </ul>
@@ -196,7 +198,7 @@ export function Rows({ rows }: { rows: Row[] }) {
   );
 }
 
-/** 「대상 원본 항목 전체 보기」 — 받은 결과 전부(화면에 고른 항목 밖의 것 포함) */
+/** 「대상 원본 항목 전체 보기」 — 부르는 쪽이 준 값 전부(화면에 고른 항목 밖의 것 포함) */
 export function RawView({ name, v }: { name: string; v: unknown }) {
   const [open, setOpen] = useState(false);
   return (

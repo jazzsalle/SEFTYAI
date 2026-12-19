@@ -35,9 +35,10 @@ export function objectIdOf(r: RefLike): string | null {
 
 /**
  * 상세(T3Q-15) object_id — 실측 표(개발 서버 riskObjectId, 상류 dev165 2026-10-29·11-03).
- * underpass_id=614 → UP-614 · slope_no → SL- · hazard_zone_id → HZ-. 표에 없는 열쇠는 지어 맞추지 않는다(null).
+ * underpass_id=614 → UP-614 · slope_no → SL- · hazard_zone_id → HZ-. landslide_area_id → LS- · campsite_id → CP-(명세 v1.1 6.2절).
+ * spatial_object_id 는 값이 곧 객체 ID 다 — ID 꼴이 아니면(침수지도 구역 등) 상세가 없다. 표에 없는 열쇠는 지어 맞추지 않는다(null).
  */
-const DETAIL_PREFIX: Record<string, string> = { underpass_id: "UP-", slope_no: "SL-", hazard_zone_id: "HZ-" };
+const DETAIL_PREFIX: Record<string, string> = { underpass_id: "UP-", slope_no: "SL-", hazard_zone_id: "HZ-", landslide_area_id: "LS-", campsite_id: "CP-" };
 const OBJECT_ID = /^[A-Z]{2,3}-\S+$/;
 export function detailIdOf(r: RefLike): string | null {
   const given = r.entity_id?.trim();
@@ -45,6 +46,7 @@ export function detailIdOf(r: RefLike): string | null {
   const k = r.map?.key;
   const v = r.map?.value;
   if (!k || !v) return null;
+  if (k === "spatial_object_id") return OBJECT_ID.test(v) ? v : null;
   const p = DETAIL_PREFIX[k];
   return p ? p + v : null;
 }

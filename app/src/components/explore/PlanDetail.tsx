@@ -1,9 +1,10 @@
 "use client";
-import { Fragment, useState, type ReactNode } from "react";
+import { Fragment, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { MaskedText } from "../answer/PiiMask";
 import { useT3qData, type T3qEnvelope } from "@/lib/t3qData";
 import {
   detailLoadOf, isPlanRef, LINKED_RISK_AREA_LABEL, NO_PLAN_DETAIL, objectEvidenceBody, otherVersions, pageOf, PLAN_PAGE, planBasicRows, planDetailContent,
-  planEvidenceRows, planRelated, planSummary, planSummaryCells, relationsBody, text,
+  planEvidenceRows, planPassage, planRelated, planSourceCaption, planSummary, planSummaryCells, proseList, relationsBody, text,
   type KgResult, type PlanDetail as PlanDetailValue, type PlanEvidenceItem, type PlanRelated, type PlanRow,
 } from "@/lib/plan";
 import { isRiverRef } from "@/lib/river";
@@ -14,10 +15,10 @@ import "./detailPanel.css";
 
 /**
  * 계획지식 상세 패널 (SCR-UNE-206002 · Figma 「[확정] 206000」 · 개발반영요청 11-25 6번 · FUN-UFR-604002~604006)
- * — 개발서버 features/panel/components/PlanTab.tsx(05e69d7) 그대로, KRDS 부품은 우리 CSS(detailPanel.css)로.
+ * — 개발서버 features/panel/components/PlanTab.tsx(05e69d7 · be5a3f2 · 01e6422 · 283eafc · 2fb3a64) 그대로, KRDS 부품은 우리 CSS(detailPanel.css)로.
  * 위에서 아래로 머리(계획명 · 「계획유형 · 대상지역」) · 계획요약 상자 · 핵심 요약 칸 · 아코디언 넷(기본정보 · 상세내용 · 관련 객체 · 근거).
  * 아코디언은 모두 접힌 채로 선다(ECA 행 317). 값은 T3Q-17 · 18 · 19 가 준 것뿐이다 — 안 준 칸·줄·구역은 숨긴다(lib/plan).
- * features = 지금 지도에 실린 대상 — 관련 객체의 [지도에서 보기]는 지도에 실린 것에만 단다(ECA 행 322).
+ * features = 지금 지도에 실린 대상 — 관련 객체의 [지도에서 보기]는 지도에 실린 것과 T3Q-18 이 도형 열쇠를 준 것에 단다(ECA 행 322 · T3Q v1.1).
  */
 export default function PlanDetail({ id, label, features = [] }: { id: string; label: string; features?: MapFeature[] }) {
   const x = useExplore();
@@ -57,13 +58,15 @@ export default function PlanDetail({ id, label, features = [] }: { id: string; l
           {tail.map((r) => (
             <Fragment key={r.label}>
               <dt>{r.label}</dt>
-              <dd>{r.value}</dd>
+              <dd>
+                <MaskedText text={r.value} />
+              </dd>
             </Fragment>
           ))}
         </Rows>
       ),
     });
-    items.push({ id: "detail", title: "상세내용", content: <DetailSection content={planDetailContent(loaded)} /> });
+    items.push({ id: "detail", title: "상세내용", content: <DetailSection content={planDetailContent(loaded)} passage={planPassage(loaded)} caption={(l) => planSourceCaption(loaded, l)} /> });
     // 명시된 관계가 있을 때만 영역을 세운다(ECA 행 321).
     if (related.length > 0) items.push({ id: "related", title: "관련 객체", content: <RelatedSection items={related} features={features} /> });
     if (evidenceItems.length > 0) items.push({ id: "evidence", title: "근거", content: <EvidenceSection items={evidenceItems} /> });
@@ -90,7 +93,8 @@ export default function PlanDetail({ id, label, features = [] }: { id: string; l
         {summary && (
           <div className="dp-summary">
             <b>계획요약</b>
-            <p>{summary}</p>
+            <LongText text={summary} />
+            <SourceCaption text={loaded ? planSourceCaption(loaded, "계획요약") : null} />
           </div>
         )}
 
@@ -139,7 +143,9 @@ function Rows({ rows, children }: { rows: PlanRow[]; children?: ReactNode }) {
       {rows.map((r) => (
         <Fragment key={r.label}>
           <dt>{r.label}</dt>
-          <dd>{r.value}</dd>
+          <dd>
+            <MaskedText text={r.value} />
+          </dd>
         </Fragment>
       ))}
       {children}
@@ -147,26 +153,99 @@ function Rows({ rows, children }: { rows: PlanRow[]; children?: ReactNode }) {
   );
 }
 
-/** 상세내용 — 위험원인 · 저감대책 + 고유 항목 구역(소제목 아래 줄). 통째로 없으면 안내 한 줄(ECA 행 312). */
-function DetailSection({ content }: { content: ReturnType<typeof planDetailContent> }) {
-  if (!content) return <p className="plp-note">{NO_PLAN_DETAIL}</p>;
+/** 상세내용 — 위험원인 · 저감대책(칸마다 바로 아래 출처 캡션) + 고유 항목 구역(소제목 아래 줄) + 관련 구절. 통째로 없으면 안내 한 줄(ECA 행 312). */
+function DetailSection({ content, passage, caption }: { content: ReturnType<typeof planDetailContent>; passage: ReturnType<typeof planPassage>; caption: (label: string) => string | null }) {
+  if (!content && !passage) return <p className="plp-note">{NO_PLAN_DETAIL}</p>;
   return (
     <>
-      {content.rows.length > 0 && <Rows rows={content.rows} />}
-      {content.sections.map((s) => (
+      {content?.rows.map((r) => (
+        <section key={r.label} className="plp-group">
+          <h4 className="plp-group-h">{r.label}</h4>
+          <LongText text={r.value} />
+          <SourceCaption text={caption(r.label)} />
+        </section>
+      ))}
+      {content?.sections.map((s) => (
         <section key={s.title} className="plp-group">
           <h4 className="plp-group-h">{s.title}</h4>
           <Rows rows={s.rows} />
         </section>
       ))}
+      {passage && (
+        <section className="plp-group">
+          <h4 className="plp-group-h">관련 구절{passage.heading ? ` · ${passage.heading}` : ""}</h4>
+          <p className="plp-note plp-passage">
+            <MaskedText text={passage.text} />
+          </p>
+        </section>
+      )}
     </>
   );
 }
 
+/** 긴 글 접기 — 문단은 5줄에서 접고 [더보기], 기호 목록은 3줄 + [N건 더보기](개발서버 01e6422) */
+const LIST_FIRST = 3;
+function LongText({ text: value }: { text: string }) {
+  const items = useMemo(() => proseList(value), [value]);
+  const [open, setOpen] = useState(false);
+  const [over, setOver] = useState(false);
+  const ref = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || open) return;
+    const measure = () => setOver(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    // 접힌 아코디언 안에서는 크기가 0 이다 — 펼쳐지거나 패널 폭이 바뀌면 다시 잰다
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [value, open]);
+
+  if (items) {
+    const rest = items.length - LIST_FIRST;
+    return (
+      <>
+        <ul className="plp-prose-list">
+          {(open ? items : items.slice(0, LIST_FIRST)).map((line, i) => (
+            <li key={i}>
+              <MaskedText text={line} />
+            </li>
+          ))}
+        </ul>
+        {rest > 0 && !open && <MoreButton label={`${rest}건 더보기`} onClick={() => setOpen(true)} />}
+      </>
+    );
+  }
+  return (
+    <>
+      <p ref={ref} className={`plp-prose${open ? "" : " is-clamped"}`}>
+        <MaskedText text={value} />
+      </p>
+      {(over || open) && <MoreButton label={open ? "접기" : "더보기"} up={open} onClick={() => setOpen(!open)} />}
+    </>
+  );
+}
+
+function MoreButton({ label, up = false, onClick }: { label: string; up?: boolean; onClick: () => void }) {
+  return (
+    <div className="dp-after">
+      <button type="button" className="dp-tbtn" onClick={onClick}>
+        {label} <span aria-hidden="true">{up ? "▴" : "▾"}</span>
+      </button>
+    </div>
+  );
+}
+
+/** 칸 바로 아래 출처 캡션 — 「출처 · {문서명} · p.{쪽}」 */
+function SourceCaption({ text: value }: { text: string | null }) {
+  return value ? <p className="plp-source">{value}</p> : null;
+}
+
 /**
  * 관련 객체 — 처음 5곳, [{N}건 더보기]로 5곳씩(ECA 행 323).
- * 한 줄 = 객체 유형 배지 · 객체명 링크(상세) · [지도에서 보기]. 지도 단추는 T3Q 가 도형이 있다고 밝혔고 지금 지도에
- * 실린 객체일 때만 단다 — 눌렀는데 빈 지도가 뜨면 담당자가 제 조작을 의심한다(ECA 행 322).
+ * 한 줄 = 객체 유형 배지 · 객체명 링크(상세) · 시군구·관계 이름 · [지도에서 보기]. 지도 단추는 T3Q 가 도형이 있다고 밝혔고 지금 지도에
+ * 실렸거나 T3Q-18 이 도형 열쇠를 준 객체일 때만 단다(답에 없던 객체는 지도에 얹는다 · 개발서버 283eafc) — 눌렀는데 빈 지도가 뜨면 담당자가 제 조작을 의심한다(ECA 행 322).
  */
 function RelatedSection({ items, features }: { items: PlanRelated[]; features: MapFeature[] }) {
   const x = useExplore();
@@ -178,6 +257,9 @@ function RelatedSection({ items, features }: { items: PlanRelated[]; features: M
       <ul className="dp-list">
         {visible.map((item) => {
           const onMap = features.find((f) => f.geometry && f.t3qRef?.entity_id === item.id);
+          const place = x.showRefOnMap;
+          const asRef = item.map ? { ref: `kg:${item.id}`, entity_type: item.entityType, entity_id: item.id, display_name: item.name, map: item.map } : null;
+          const showOnMap = onMap ? () => x.showOnMap(onMap.jobId, onMap.ref) : asRef && place ? () => place(asRef) : null;
           return (
             <li key={item.id} className="dp-related">
               {item.typeLabel && <span className="dp-badge dp-badge--sec">{item.typeLabel}</span>}
@@ -185,9 +267,10 @@ function RelatedSection({ items, features }: { items: PlanRelated[]; features: M
                 <button type="button" className="dp-link" onClick={() => openObject(x, item, onMap)}>
                   {item.name}
                 </button>
+                {item.detail && <small className="dp-related-detail">{item.detail}</small>}
               </span>
-              {item.hasGeometry && onMap && (
-                <button type="button" className="dp-tbtn dp-related-map" onClick={() => x.showOnMap(onMap.jobId, onMap.ref)}>
+              {item.hasGeometry && showOnMap && (
+                <button type="button" className="dp-tbtn dp-related-map" onClick={showOnMap}>
                   지도에서 보기
                 </button>
               )}

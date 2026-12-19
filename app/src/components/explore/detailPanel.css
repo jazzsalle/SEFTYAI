@@ -81,6 +81,7 @@
 .dp-list > li { padding: 14px 8px; border-bottom: 1px solid var(--c-line); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .dp-related { display: flex; align-items: center; gap: 10px; }
 .dp-related-name { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; overflow-wrap: anywhere; text-align: left; }
+.dp-related-detail { font-size: var(--fs-2xs); color: var(--c-mute); }
 .dp-related-map { margin-left: auto; flex: none; }
 
 /* 배지 — 연한 채움(관련 객체 유형 · 위험구간 · 공개등급). 「비공개」만 주의 색 */
@@ -138,6 +139,15 @@
 .plp-versions { display: flex; flex-wrap: wrap; gap: 8px; }
 .plp-group { margin-top: 20px; }
 .plp-group-h { margin: 0; font-size: var(--fs-xs); font-weight: 700; color: #131416; }
+/* 긴 글 접기 · 칸 아래 출처 캡션(개발서버 plan.css 01e6422) */
+.plp-prose { margin: 0; white-space: pre-line; overflow-wrap: anywhere; color: var(--c-text); font-size: var(--fs-xs); line-height: 1.5; }
+.plp-prose.is-clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; line-clamp: 5; overflow: hidden; }
+.plp-prose-list { list-style: none; margin: 0; padding: 0; color: var(--c-text); font-size: var(--fs-xs); line-height: 1.5; }
+.plp-prose-list li { overflow-wrap: anywhere; }
+.plp-passage { white-space: pre-line; overflow-wrap: anywhere; }
+.plp-source { margin: 0; padding: 6px 0 4px; color: var(--c-mute); font-size: var(--fs-2xs); line-height: 1.5; overflow-wrap: anywhere; }
+/* 계획요약 상자에서 [더보기] 뒤에 오는 캡션은 위에 가는 구분선 */
+.dp-summary .dp-after + .plp-source { margin-top: 8px; padding-top: 16px; border-top: 1px solid var(--c-line); }
 .plp-evidence { list-style: none; margin: 0; padding: 0; }
 .plp-evidence-row { display: grid; gap: 8px; justify-items: start; }
 .plp-evidence-row + .plp-evidence-row { margin-top: 10px; }
@@ -161,3 +171,31 @@
 .rvp-site + .rvp-site { margin-top: 10px; }
 .rvp-site .plp-group-h { margin-bottom: 8px; }
 .rvp-risk + .rvp-risk { margin-top: 10px; }
+/* 위험구간 머리줄(배지 · 이름 · 구분·길이)은 한 줄로 — 넘치면 다음 줄(개발서버 22b5991) */
+.rvp-risk > .dp-related { flex-wrap: wrap; margin-bottom: 8px; }
+.rvp-risk > .dp-related .dp-related-name { flex: 0 1 auto; }
+
+/* ── 사건 상세 「보고서·근거」(FUN-UFR-503001, 개발서버 detail.css 66e0349) — 글자 크기는 사건 상세(.evp)에 맞춘다 ── */
+.rpt { display: grid; gap: 12px; min-width: 0; font-size: var(--fs-2xs); line-height: 1.6; color: var(--c-text); }
+.rpt p, .rpt h4 { margin: 0; }
+.rpt-h { font-size: var(--fs-xs); font-weight: 700; color: #131416; }
+.rpt-head { display: grid; gap: 4px; }
+.rpt-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.rpt-title strong { font-size: var(--fs-s); line-height: 1.45; color: #131416; }
+.rpt-meta { display: flex; flex-wrap: wrap; gap: 2px 20px; color: var(--c-mute); }
+.rpt .rpt-info { display: flex; gap: 8px; padding: 10px 12px; border: 1px solid #d6e0eb; border-radius: 8px; background: #eef2f7; color: #052b57; }
+.rpt-info svg { flex: none; width: 16px; height: 16px; margin-top: 1px; }
+.rpt-block { display: grid; gap: 4px; padding: 10px 0; border-bottom: 1px solid var(--c-line); }
+.rpt-block:first-child { padding-top: 0; }
+.rpt-block p { white-space: pre-line; overflow-wrap: anywhere; }
+.rpt .rpt-sub { font-weight: 700; color: var(--c-mute); }
+.rpt-prev { display: grid; justify-items: start; gap: 6px; }
+.rpt-prev ul { display: grid; gap: 6px; width: 100%; margin: 0; padding: 0; list-style: none; }
+.rpt-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; color: var(--c-mute); }
+.rpt-link { padding: 0; border: 0; background: none; font: inherit; text-align: left; text-decoration: underline; color: var(--c-primary-dk); cursor: pointer; }
+.rpt-open { padding: 8px 0 0 12px; }
+.rpt-doc { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--c-line); }
+.rpt-doc dt { color: var(--c-mute); }
+.rpt-doc dd { margin: 0; overflow-wrap: anywhere; }
+.rpt dl { margin: 0; }
+.rpt .rpt-btn { justify-self: start; font-size: var(--fs-2xs); }

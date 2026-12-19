@@ -1,6 +1,6 @@
 "use client";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
-import { api } from "@/lib/api";
+import { fetchShape, type ObjectShape } from "@/lib/objectShape";
 import { useT3qData, type T3qEnvelope } from "@/lib/t3qData";
 import { detailLoadOf, relationsBody, text, type KgResult } from "@/lib/plan";
 import {
@@ -77,38 +77,16 @@ export default function RiverDetail({ id, label }: { id: string; label: string }
   );
 }
 
-/** EXT-01 이 준 하천 도형 — 지도에 얹을 때 그대로 쓴다 */
-export interface RiverShape {
-  geometry: { type: string; coordinates: unknown };
-  precision: string | null;
-}
-
-/** 같은 하천 코드는 한 번만 묻는다. 실패는 담지 않는다(다음에 다시) */
-const shapeSeen = new Map<string, Promise<RiverShape | null>>();
-function fetchRiverShape(id: string, value: string): Promise<RiverShape | null> {
-  const hit = shapeSeen.get(value);
-  if (hit) return hit;
-  type Geo = { envelope?: { result?: { features?: { geometry?: RiverShape["geometry"] | null; properties?: { precision?: string | null } }[] } | null } };
-  const pending = api<Geo>("/api/t3q/geometry", { method: "POST", json: { items: [{ ref: `river:${id}`, key: "river_code", value }] } })
-    .then((r) => {
-      const f = (r?.envelope?.result?.features ?? []).find((ft) => ft?.geometry);
-      return f?.geometry ? { geometry: f.geometry, precision: f.properties?.precision ?? null } : null;
-    })
-    .catch(() => {
-      shapeSeen.delete(value);
-      return null;
-    });
-  shapeSeen.set(value, pending);
-  return pending;
-}
+/** 하천 도형(EXT-01). 못 받음은 「없음」과 같게 다룬다 — 다음에 열면 다시 묻는다 */
+const fetchRiverShape = (id: string, value: string): Promise<ObjectShape | null> => fetchShape(`river:${id}`, "river_code", value).catch(() => null);
 
 /**
  * 하천 도형이 있는가(EXT-01, 개발서버 usePlan.useRiverShape) — [지도에서 보기]는 도형을 받을 때만 단다.
  * 받는 중·못 받음은 「없음」과 같게 다룬다(단추를 달지 않는다). code 가 undefined 면(T3Q-16 을 받기 전) 묻지 않는다.
  */
-function useRiverShape(id: string, code: string | null | undefined): RiverShape | null {
+function useRiverShape(id: string, code: string | null | undefined): ObjectShape | null {
   const value = code === undefined ? null : riverCodeOf(id, code);
-  const [got, setGot] = useState<{ value: string; shape: RiverShape | null } | null>(null);
+  const [got, setGot] = useState<{ value: string; shape: ObjectShape | null } | null>(null);
   useEffect(() => {
     if (!value) return;
     let alive = true;
@@ -218,6 +196,7 @@ function sections(r: RiverKnowledge, related: RiverRelated[], open: Open): Item[
         <>
           <div className="rvp-table-wrap rvp-tall">
             <table className="rvp-table">
+              <caption className="sr-only">측점별 제원</caption>
               <thead>
                 <tr>
                   {st.cols.map((c) => (
@@ -310,6 +289,7 @@ function Rainfall({ table }: { table: NonNullable<ReturnType<typeof rainfallTabl
                 <h4 className="plp-group-h">{site.site}</h4>
                 <div className="rvp-table-wrap">
                   <table className="rvp-table">
+                    <caption className="sr-only">{`${site.site} 확률강우량`}</caption>
                     <thead>
                       <tr>
                         <th scope="col">지속시간 (mm)</th>

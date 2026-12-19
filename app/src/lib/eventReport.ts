@@ -1,13 +1,15 @@
-/**
- * 중대본·상황보고서 요약 — 개발서버 features/panel/lib/eventReport.ts(ab3ec91 · 727965a) 이식.
- * FUN-UFR-503001 · Figma SCR-UNE-204002 「보고서·근거」 · 화면설계서 v1.6 슬라이드 60 ⑫ — 화면 없이 시험하는 판정.
- * 재료는 T3Q-13 GET /v1/events/{id}/reports(size=50). 요약은 T3Q 가 보고서에서 그대로 뽑은 머리글·절 앞부분이라 고쳐 쓰지 않는다.
- */
+// 개발서버 features/panel/lib/eventReport.ts(ab3ec91 · 727965a · 66e0349) 이식.
+// 중대본·상황보고서 요약(FUN-UFR-503001 · Figma SCR-UNE-204002 「보고서·근거」 · 「중대본 보고서 화면 변경」 12-10) — 화면 없이 시험하는 판정.
+// 재료는 T3Q-13 GET /v1/events/{id}/reports. 요약은 T3Q 가 보고서에서 그대로 뽑은 머리글·절 앞부분이라 고쳐 쓰지 않는다.
 
-/** 화면설계서 문구 — 연결된 보고서가 없거나 받지 못한 사건. */
+/** 보고서를 받지 못했을 때의 문구. */
 export const NO_REPORT_TEXT = "연결된 보고서 요약이 없습니다.";
-/** T3Q 가 안내문(warnings.REPORT_EXTRACT)을 싣지 않았을 때의 처리 조건 안내. */
-export const REPORT_EXTRACT_TEXT = "요약은 보고서 원문 발췌이고, 수치는 보고 시각의 잠정 집계입니다.";
+/** 보고서가 없는 사건 — T3Q 는 NOT_IN_SOURCE(12-11 실측)나 빈 목록으로 답한다. */
+export const EMPTY_REPORT_TEXT = "보고서 없음";
+/** 보고서 내용 위의 안내(시안 고정 문구). */
+export const REPORT_NOTICE = "보고서 원문 일부이며, 숫자는 보고 시각 기준 잠정 집계입니다.";
+/** 「이전 보고서」 목록을 한 번에 펼치는 건수. */
+export const PREVIOUS_STEP = 5;
 /** 한 번에 받는 보고서 수(T3Q 상한) — 12/10 실측 한 사건 최대 38건. */
 export const REPORT_PAGE_SIZE = 50;
 
@@ -20,8 +22,6 @@ export interface EventReport {
   headlines?: (string | null)[] | null;
   sections?: { heading?: string | null; lines?: (string | null)[] | null }[] | null;
   disclosure_level?: string | null;
-  agency?: string | null;
-  link?: { selection_criteria?: string | null } | null;
 }
 
 export interface ReportsResult {
@@ -36,10 +36,10 @@ export interface ReportView {
   disclosure: string | null;
   /** 「비공개」만 주의 색. */
   nonPublic: boolean;
-  /** 기준 시각 · 보고 차수 · 발행기관 — 값이 있는 것만. */
-  meta: { label: string; value: string }[];
-  /** 사건에 이어 붙인 기준(T3Q link.selection_criteria) — 보고서가 이 사건의 것이라고 단정하지 않게 보인다. */
-  linkBasis: string | null;
+  /** 기준 시각 — 날짜까지만 알면 날짜만. */
+  asOf: string | null;
+  /** 보고 차수 — 「제41보」. 없으면 null. */
+  no: string | null;
   headlines: string[];
   sections: { heading: string | null; lines: string[] }[];
 }
@@ -66,23 +66,28 @@ export function asOfText(asOf: string | null | undefined, precision?: string | n
   return precision === "DATE" || !m[4] ? day : `${day} ${m[4]}`;
 }
 
+function reportNo(value: unknown): string | null {
+  const s = text(value);
+  return s !== null && /^\d+$/.test(s) ? `제${s}보` : s;
+}
+
+/** 가장 최근 것부터 — 기준 시각, 같으면 보고 차수. */
+function newestFirst(a: EventReport, b: EventReport): number {
+  const at = (text(b.as_of) ?? "").localeCompare(text(a.as_of) ?? "");
+  if (at !== 0) return at;
+  return (Number.parseInt(String(b.report_no ?? ""), 10) || 0) - (Number.parseInt(String(a.report_no ?? ""), 10) || 0);
+}
+
 export function reportViews(result: ReportsResult | null | undefined): ReportView[] {
-  return (result?.reports ?? []).map((r, i) => {
+  return [...(result?.reports ?? [])].sort(newestFirst).map((r, i) => {
     const disclosure = text(r.disclosure_level);
-    const asOf = asOfText(r.as_of, r.as_of_precision);
-    const no = text(r.report_no);
-    const agency = text(r.agency);
     return {
       key: text(r.report_id) ?? `r${i}`,
       title: text(r.title) ?? "—",
       disclosure,
       nonPublic: disclosure?.replace(/\s/g, "") === "비공개",
-      meta: [
-        ...(asOf ? [{ label: "기준 시각", value: asOf }] : []),
-        ...(no ? [{ label: "보고 차수", value: no }] : []),
-        ...(agency ? [{ label: "발행기관", value: agency }] : []),
-      ],
-      linkBasis: text(r.link?.selection_criteria),
+      asOf: asOfText(r.as_of, r.as_of_precision),
+      no: reportNo(r.report_no),
       headlines: (r.headlines ?? []).map(line).filter((s): s is string => s !== null),
       sections: (r.sections ?? [])
         .map((s) => ({ heading: text(s.heading), lines: (s.lines ?? []).map(line).filter((x): x is string => x !== null) }))
@@ -91,15 +96,19 @@ export function reportViews(result: ReportsResult | null | undefined): ReportVie
   });
 }
 
-/** 원문 발췌·잠정 집계 안내 — T3Q 안내문이 있으면 그대로. */
-export function reportNotice(warnings: unknown): string {
-  if (Array.isArray(warnings)) {
-    for (const w of warnings as { code?: unknown; message?: unknown }[]) {
-      const message = w?.code === "REPORT_EXTRACT" ? text(w.message) : null;
-      if (message) return message;
-    }
+/** 근거(T3Q-19)를 문서별로 묶는다 — 「근거 문서」 한 줄에 그 문서의 쪽들. */
+export function evidenceDocs<T extends { title?: string | null; page?: string | number | null }>(
+  items: T[],
+): { title: string; pages: string | null; items: T[] }[] {
+  const docs = new Map<string, T[]>();
+  for (const it of items) {
+    const title = text(it.title) ?? "—";
+    docs.set(title, [...(docs.get(title) ?? []), it]);
   }
-  return REPORT_EXTRACT_TEXT;
+  return [...docs].map(([title, list]) => {
+    const pages = [...new Set(list.map((it) => text(it.page)).filter((p): p is string => p !== null))];
+    return { title, pages: pages.length > 0 ? pages.join(", ") : null, items: list };
+  });
 }
 
 /** 한 쪽(50건, T3Q 상한)만 받는다 — 더 있으면 그렇다고 알린다. */
