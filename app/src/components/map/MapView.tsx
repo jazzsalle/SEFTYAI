@@ -727,9 +727,21 @@ export default function MapView(p: Props) {
       }
       tip.setPosition(at);
     };
+    /** 말풍선 내용이 아직 그려지지 않아(크기 0) 맞추지 못했다 — 그려지면 한 번 맞춘다(지도가 막 열리며 첫 대상을 고른 때) */
+    let panLater = false;
     const panPop = () => {
-      if (pop.getPosition()) pop.panIntoView({ animation: { duration: 250 }, margin: 16 });
+      panLater = false;
+      if (!pop.getPosition()) return;
+      if (!popBox.offsetWidth) {
+        panLater = true;
+        return;
+      }
+      pop.panIntoView({ animation: { duration: 250 }, margin: 16 });
     };
+    const popRo = new ResizeObserver(() => {
+      if (panLater && popBox.offsetWidth) panPop();
+    });
+    popRo.observe(popBox);
     const placePop = (pan = false) => {
       const P = propsRef.current;
       const fs = P.selectedKey ? byKey.get(P.selectedKey) : undefined;
@@ -1280,6 +1292,7 @@ export default function MapView(p: Props) {
     };
     const onWheel = () => {
       moved = true;
+      panLater = false;
       setNearKey(null);
     };
     vp.addEventListener("pointerleave", onLeave);
@@ -1406,6 +1419,7 @@ export default function MapView(p: Props) {
     return () => {
       offScale();
       ro.disconnect();
+      popRo.disconnect();
       window.removeEventListener("sa-map-zoom", onZoom);
       window.removeEventListener(MAP_FIND_EVENT, onDemoFind);
       window.removeEventListener(MAP_CLICK_EVENT, onDemoClick);
