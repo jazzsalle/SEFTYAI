@@ -3,6 +3,7 @@
  * 행동카드 본문 — 원문 순서대로 (번호 제목 · 글머리 · ※ 설명 · 표). 표준문안은 복사 버튼.
  * 대응절차 탭의 조치 펼침과 편집 화면 미리보기에서 함께 쓴다.
  */
+import { BlankHead } from "@/components/BlankHead";
 import { useState } from "react";
 import { useSession } from "@/lib/session";
 import { codeLabel, type SopCard, type SopCardBlock, type SopManual, type SopOrgs, type SopTemplate } from "@/lib/sop";
@@ -33,7 +34,7 @@ export function CardBlocks({ blocks }: { blocks: SopCardBlock[] }) {
                   <tr key={ri}>
                     {row.map((c, ci) =>
                       c.h ? (
-                        <th key={ci} rowSpan={c.rs} colSpan={c.cs}>{c.t}</th>
+                        <th key={ci} rowSpan={c.rs} colSpan={c.cs}>{c.t?.trim() ? c.t : <BlankHead />}</th>
                       ) : (
                         <td key={ci} rowSpan={c.rs} colSpan={c.cs}>{c.t}</td>
                       ),
