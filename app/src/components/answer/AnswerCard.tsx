@@ -12,11 +12,13 @@ import type { RefLike } from "@/lib/mapRef";
 import { useExplore } from "../explore/ExploreCtx";
 import { AnswerMarkdown, mdPlainText } from "./Markdown";
 import DataGroupTabs from "./DataGroupTabs";
-import { buildDataGroups, effectiveCondition, judgeSimilar, mismatchMarks, withoutDocumentGroups } from "@/lib/dataGroups";
+import { buildDataGroups, effectiveCondition, judgeSimilar, mismatchMarks, tabGroups } from "@/lib/dataGroups";
 import { copyPlain } from "@/lib/clipboard";
 import { PrivacyNote } from "./PiiMask";
 import { docRows } from "@/lib/docRefs";
 import DocRefs from "./DocRefs";
+import ActionItems from "./ActionItems";
+import { openTarget, type ActionData } from "@/lib/actionItems";
 import AnswerFeedback from "./AnswerFeedback";
 import FollowUps from "./FollowUps";
 import DemoInfoPanel, { hasDemoInfographic } from "./DemoInfographic";
@@ -35,7 +37,7 @@ export { entityLabel } from "./Markdown";
  * 에이전트 답 카드 — 개발서버 AnswerPanel DoneAnswer·TurnAnswer 와 같은 모양·순서(2026-11-19 「개발서버와 동일하게」). 답 글은 개발서버와 같은 화면 처리(lib/answerText).
  * 진행 중: 기다리는 한 줄(글·경과·단계·취소) + 흐르는 글 칸 /
  * 완료: 머리(아이콘 · 재난안전 AI · 「YYYY.MM.DD HH:mm 기준」 · 도구: 접기·답변 대상·답변 복사) → (시연 그림) → 한눈 요약 → 유사사례 요약 → 답 글 →
- * [전체 보기 ▼] → 근거 문서 → 답변 대상 N곳 → 「대상지역 N건」 → 경고 → 평가(response_id 있을 때만) → 이어서 물어보기.
+ * [전체 보기 ▼] → 근거 문서 → 답변 대상 N곳 → 「대상지역 N곳」 → 경고 → 평가(response_id 있을 때만) → 이어서 물어보기.
  * 받지 못한 답(실패·성공 아닌 응답)은 정해 둔 문구 한 덩이와 [다시 시도](개발서버 answer-error) — 기술 사유는 내지 않는다.
  * 유엔이가 센 값·설명 문구는 두지 않는다.
  */
@@ -354,10 +356,10 @@ function Card({ job, full, compact, noActions, brief, inStrip }: CardProps) {
       {/* 그림을 먼저(11/2 행안부 회의 코멘트, 사용자 승인 2026-11-02) — 시연 탭 항목은 미리 만든 시연 자료, 그 밖은 받은 대상·조회 값으로 그린 답변 그림. 답 글·대상은 그대로 */}
       {hasDemoInfographic(job) ? <DemoInfoPanel job={job} /> : <AutoInfoPanel job={job} full={full} noTargets={sm.kind !== "none"} />}
       {/* 한눈 요약(시안 1 압축형) — 대상이 먼저, 답 글은 그 아래(개발서버 CompactSummary) */}
-      {!brief && <CompactSummary refs={refs} summary={t3qSum} regionName={regionName} basisAt={basis} onEntity={(r) => x.openEntity(job.id, r)} onEvent={(ev) => x.openDetail("T3Q-10", ev.id, ev.label, similarCtx ?? null)} onExpand={() => x.showSummary(job.id)} />}
-      {/* 유사사례 답 — refs 가 없어 위 요약이 안 붙는다. 순위·1위 사건·답에 나온 수치(개발서버 SimilarSummary). 사건을 누르면 사건 상세 탭.
+      {!brief && <CompactSummary refs={refs} summary={t3qSum} regionName={regionName} basisAt={basis} onEntity={(r) => x.openEntity(job.id, r)} onEvent={(ev) => x.openEvent(job.id, { ...ev, ctx: similarCtx ?? null })} onExpand={() => x.showSummary(job.id)} />}
+      {/* 유사사례 답 — refs 가 없어 위 요약이 안 붙는다. 순위·1위 사건·답에 나온 수치(개발서버 SimilarSummary). 사건을 누르면 위치가 있으면 지도, 없으면 사건 상세 탭.
           T3Q summary 에 유사사례가 담겨 오면 위 카드가 그린다 — 20건에서 잘린 때만 T3Q-04 로 전체를 이어 보인다(개발서버 69175bf needsCaseCards) */}
-      {similarCtx && needsCaseCards(t3qSum) && <SimilarSummary ctx={similarCtx} answer={answer} regionName={regionName} onEvent={(ev) => x.openDetail("T3Q-10", ev.id, ev.label, ev.ctx)} />}
+      {similarCtx && needsCaseCards(t3qSum) && <SimilarSummary ctx={similarCtx} answer={answer} regionName={regionName} onEvent={(ev) => x.openEvent(job.id, ev)} />}
 
       {/* 개인정보 가림 안내 — T3Q 가 *** 로 가려 보낸 곳 수(없으면 그리지 않음) */}
       <PrivacyNote text={answer} />
@@ -376,6 +378,17 @@ function Card({ job, full, compact, noActions, brief, inStrip }: CardProps) {
         />
       </div>
       {folded && <button type="button" className="ans-lnk" onClick={() => setFolded(false)}>전체 보기 ▼</button>}
+      {/* 행동매뉴얼 대응절차(개발서버 ActionItems, 시안 1211) — 답 글 아래. 매뉴얼 없는 지역은 목록이 비어 그리지 않는다 */}
+      {!brief && (
+        <ActionItems
+          data={res as ActionData | null}
+          canOpen={(r) => openTarget(r, docList) !== null}
+          onOpenPage={(r) => {
+            const t = openTarget(r, docList);
+            if (t) x.openEvidence(job.id, t.row, t.rows);
+          }}
+        />
+      )}
       {/* 근거 표 · 그림 카드(개발서버 EvidenceTable · FigureCards, FUN-UFR-801007) — 쪽 단추·그림을 누르면 우측 「근거 문서」. 번호 없는 옛 꼴은 새 창 링크 */}
       <DocRefs refs={res?.doc_refs} text={answer} jobId={job.id} activeDoc={activeDoc} onOpen={(row, rows, view) => x.openEvidence(job.id, row, rows, view)} />
 
@@ -383,24 +396,24 @@ function Card({ job, full, compact, noActions, brief, inStrip }: CardProps) {
       {groups.length > 0 ? (
         <DataGroupTabs
           id={refsId}
-          groups={docList.length > 0 ? withoutDocumentGroups(groups) : groups}
+          groups={tabGroups(groups, docList.length > 0)}
           selected={groupKey}
           onSelect={setGroupKey}
           onEntity={(r) => x.openEntity(job.id, r as unknown as T3qRef)}
           // 사건은 어느 답에서든 사건 상세(T3Q-10)로 — 유사사례 답이면 유사도 조건도 넘긴다. 아니면 지역 단위 대상으로 열려 「객체 상세가 없습니다」가 떴다(11/24 운영 점검)
-          onEvent={(it) => x.openDetail("T3Q-10", it.key, it.name, similarCtx ?? null)}
+          onEvent={(it) => x.openEvent(job.id, { id: it.key, label: it.name, ctx: similarCtx ?? null })}
           onDoc={(d) => {
             const row = docList.find((r) => r.doc === d);
             if (row) x.openEvidence(job.id, row, docList);
           }}
         />
       ) : (
-        <AnswerTargets id={refsId} rows={targets.rows} kinds={targets.kinds} kind={kind} onKind={setKind} onEntity={(r) => x.openEntity(job.id, r)} />
+        <AnswerTargets id={refsId} rows={targets.rows} kinds={targets.kinds} kind={kind} onKind={setKind} onEntity={(r, detail) => x.openEntity(job.id, r, detail)} />
       )}
 
       {/* 지도에 보일 수 있는 것만 센다(개발서버 mappableRefs) — 하나도 없으면 줄을 내지 않는다 */}
       {onMap > 0 && (
-        <p className="answer-note"><strong>대상지역</strong> {onMap}건</p>
+        <p className="answer-note"><strong>대상지역</strong> {onMap}곳</p>
       )}
       {/* 경고 — T3Q 문구 그대로. 정보 부족(data_gaps)·한계(limitations)는 내지 않는다(개발서버 AnswerPanel, 사용자 지시 2026-11-03) */}
       {!!raw.warnings?.length && (
@@ -487,7 +500,8 @@ function AnswerTargets({ id, rows, kinds, kind, onKind, onEntity }: {
   kinds: string[];
   kind: string | null;
   onKind: (kind: string | null) => void;
-  onEntity: (ref: RefLike) => void;
+  /** detail — [상세 보기] 단추(지도를 거치지 않고 상세 탭) */
+  onEntity: (ref: RefLike, detail?: boolean) => void;
 }) {
   if (rows.length === 0) return null;
   const shown = kind === null ? rows : rows.filter((r) => r.kind === kind);
@@ -514,7 +528,7 @@ function AnswerTargets({ id, rows, kinds, kind, onKind, onEntity }: {
               <span>{r.name}</span>
             )}
             <span className="ans-refkind">{r.kind}</span>
-            {r.ref && <button type="button" className="ans-lnk ans-lnk--xs" onClick={() => onEntity(r.ref as RefLike)}>상세 보기</button>}
+            {r.ref && <button type="button" className="ans-lnk ans-lnk--xs" onClick={() => onEntity(r.ref as RefLike, true)}>상세 보기</button>}
           </li>
         ))}
       </ul>

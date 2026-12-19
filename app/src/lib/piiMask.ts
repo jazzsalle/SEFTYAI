@@ -23,6 +23,15 @@ const BOLD_ITALIC = /\*{3}(?=[^*\s])(?=[^*\n]*[가-힣A-Za-z])([^*\n]*?[^\s*])\*
 const BOLD = /\*\*(?=[^*\s])(?=[^*\n]*[가-힣A-Za-z])([^*\n]*?[^\s*])\*\*/g;
 /** 줄 앞 목록 점(「* 항목」) — 목록 표지 */
 const LEAD_BULLET = /^(\s*)\*(?=\s)/;
+/**
+ * 마크다운 이스케이프(「\*」)가 섞인 별표 줄 — T3Q 답 글이 가림 별표를 이렇게 보낸다(개발서버 실측 2026-12-14, 재난문자 「주민 \*\*\*(\*\*\*)를 찾습니다」).
+ * 이스케이프 별표로 시작하고 끝난다 — 앞뒤에 붙은 맨 별표는 굵게·기울임 표지일 수 있어 세지 않는다
+ */
+const ESCAPED_STARS = /\\\*(?:\**\\\*)*/g;
+/** 성명 가림 「○○○」 — 별표와 같은 「가림」 표시로 그린다 */
+const NAME_MASK = "○{3,}";
+/** 그릴 때 가림 자리 — 가림 표지 또는 「○○○」 */
+export const MASK_SPOT = new RegExp(`${MASK_CHAR}|${NAME_MASK}`, "u");
 const ANY_STARS = /\*+/g;
 const HOLD = /(\d+)/g;
 
@@ -32,7 +41,7 @@ const HOLD = /(\d+)/g;
  * 줄 앞 목록 점 「* 」과 굵게 「**글**」 를 뺀 모든 별표를 가림으로 본다(실측: 「*(*)」 처럼 한 개짜리도 온다).
  */
 export function markMasks(text: string, strict = false): string {
-  if (!(strict ? text.includes("*") : text.includes("***"))) return text;
+  if (!(strict ? text.includes("*") : text.includes("***") || text.includes("\\*"))) return text;
   return text
     .split("\n")
     .map((line) => {
@@ -42,7 +51,9 @@ export function markMasks(text: string, strict = false): string {
         keep.push(m);
         return `${keep.length - 1}`;
       };
-      let held = line.replace(BOLD_ITALIC, hold);
+      // 이스케이프된 별표 줄 먼저 — 역빗금을 뺀 별표가 셋 이상(strict 는 하나 이상)이면 가림, 아니면 글자 별표라 그대로
+      const unescaped = line.replace(ESCAPED_STARS, (run) => (run.replace(/\\/g, "").length >= (strict ? 1 : 3) ? MASK_CHAR : run));
+      let held = unescaped.replace(BOLD_ITALIC, hold);
       if (strict) held = held.replace(LEAD_BULLET, (_, sp: string) => sp + hold("*")).replace(BOLD, hold).replace(ANY_STARS, MASK_CHAR);
       else held = held.replace(mask(), MASK_CHAR);
       return held.replace(HOLD, (_, i: string) => keep[Number(i)]);
@@ -52,14 +63,14 @@ export function markMasks(text: string, strict = false): string {
 
 /** 가린 곳 수 — 답 위 안내 「개인정보 N곳을 가리고 보여 드립니다」 */
 export function countMasks(text: string | null | undefined): number {
-  if (!text || !text.includes("***")) return 0;
+  if (!text) return 0;
   const before = text.split(MASK_CHAR).length;
-  return markMasks(text).split(MASK_CHAR).length - before;
+  return markMasks(text).split(MASK_SPOT).length - before;
 }
 
 /** 보통 글(마크다운 아님)을 가림 자리로 나눈다 — 칸과 칸 사이가 가림 자리 */
 export function splitMasks(text: string): string[] {
-  return markMasks(text).split(MASK_CHAR);
+  return markMasks(text).split(MASK_SPOT);
 }
 
 export const MASK_LABEL = "가림";

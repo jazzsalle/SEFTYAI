@@ -1,5 +1,5 @@
 import type { Advisory, WeatherResponse } from "./contract/agent";
-import { AIM_INTERVAL_MIN, AIM_GUIDE_MAX, AIM_PROMPT_ID, AIM_Q, type AimView } from "./aiMode";
+import { aimGuideExtra, AIM_INTERVAL_MIN, AIM_GUIDE_MAX, AIM_PROMPT_ID, AIM_Q, type AimView } from "./aiMode";
 
 /**
  * 자동 시연의 AI 모드 장면(R54) — 개발서버 DemoPinSeed AiModeItems(묶음 6)·DemoPinService.FetchAiModeAsync 와 같은 것.
@@ -70,13 +70,13 @@ export function aimDemoRequest(it: AimDemoItem, warningsPayload: (w: WeatherResp
 }
 
 /** 받아 둔 답 → AI 모드 창이 그리는 점검(개발서버 AiModeView). 답 글이 비었으면 안내 없이(창이 「별도 안내가 없습니다」) */
-export function aimDemoView(it: AimDemoItem, answer: unknown, noWarning?: unknown): AimView {
+export function aimDemoView(it: AimDemoItem, answer: unknown, noWarning?: unknown, raw?: unknown): AimView {
   const asOf = aimDemoAsOf(it);
   const msg = typeof answer === "string" ? answer.trim().slice(0, AIM_GUIDE_MAX) : "";
   return {
     checkId: `DEMO-${it.id}`, adminCode: it.adminCode, regionName: it.regionName, triggerType: "WARNING_CHANGED", status: "DONE",
     noWarningMessage: typeof noWarning === "string" && noWarning ? noWarning : null,
-    guides: msg ? [{ sortNo: 0, warningKey: it.warning.key, kind: it.warning.kind, level: it.warning.level, areaName: it.regionName, message: msg }] : [],
+    guides: msg ? [{ sortNo: 0, warningKey: it.warning.key, kind: it.warning.kind, level: it.warning.level, areaName: it.regionName, message: msg, ...aimGuideExtra(raw, it.warning.key) }] : [],
     warnings: [{ warningKey: it.warning.key, kind: it.warning.kind, level: it.warning.level, areaName: it.regionName, effectiveDe: aimDemoIssued(it), changeType: it.warning.changeType, scenario: true }],
     collectStatus: "SUCCESS", checkedDe: asOf, lastCheckDe: asOf,
     nextCheckDe: new Date(Date.parse(asOf) + AIM_INTERVAL_MIN * 60_000).toISOString(),

@@ -1,12 +1,14 @@
 "use client";
 import type { RefLike } from "@/lib/mapRef";
-import { BLOCK_COLUMNS, cell, districtCounts, districtLine, type AnswerSummary, type SummaryGroup, type SummaryRow } from "@/lib/summary";
+import { BLOCK_COLUMNS, cell, type AnswerSummary, type SummaryGroup, type SummaryRow } from "@/lib/summary";
+import { whereLine } from "@/lib/summaryWhere";
+import { groupUnit } from "@/lib/t3qSummary";
 
 /** 조건 줄 — 기준지역 · 대상 N곳 · 기준 시각(개발 서버 템플릿 ①). T3Q summary 가 준 조건이 있으면 그것을 그대로(69175bf) */
 export function ConditionLine({ summary, regionName, basisAt }: { summary: AnswerSummary; regionName?: string | null; basisAt: string }) {
   const parts = summary.conditions
     ? // T3Q 조건을 그대로 — 기준 시각을 주지 않으면 답을 받은 시각을 적는다
-      [...summary.conditions, `대상 ${summary.total}${summary.unit ?? "곳"}`, !summary.conditions.some((c) => c.endsWith("기준")) && basisAt && `${basisAt} 기준`]
+      [...summary.conditions, `대상 ${summary.total}곳`, !summary.conditions.some((c) => c.endsWith("기준")) && basisAt && `${basisAt} 기준`]
     : [regionName, `대상 ${summary.total}곳`, basisAt && `${basisAt} 기준`];
   return <p className="sm-cond">{parts.filter(Boolean).join(" · ")}</p>;
 }
@@ -32,9 +34,9 @@ export function CountChips({ summary }: { summary: AnswerSummary }) {
   );
 }
 
-/** 「어디 — 연제구 2 · 동래구 1」. 이름을 모르면 줄을 내지 않는다 */
+/** 「어디 — 연제구 2 · 동래구 1」. 개수의 합은 제목의 대상 수와 맞춘다(lib/summaryWhere). 이름을 모르면 줄을 내지 않는다 */
 export function WhereLine({ group, names }: { group: SummaryGroup; names: ReadonlyMap<string, string> }) {
-  const line = districtLine(districtCounts(group.rows), names);
+  const line = whereLine(group.rows, names, 4, { total: group.count, hidden: group.hidden });
   if (!line) return null;
   return (
     <p className="sm-where">
@@ -51,7 +53,7 @@ export function TableView({ summary, onEntity }: { summary: AnswerSummary; onEnt
       {summary.groups.map((g) => {
         // 구분마다 핵심 속성이 다르다 — T3Q summary 로 만든 구분은 그 칸(g.cols)
         const cols = g.cols ?? BLOCK_COLUMNS[g.block];
-        const unit = g.unit ?? "곳";
+        const unit = groupUnit(g);
         return (
           <div key={g.key} className="sm-table-wrap">
             <p className="sm-table-cap">
@@ -60,6 +62,7 @@ export function TableView({ summary, onEntity }: { summary: AnswerSummary; onEnt
             </p>
             <div className="sm-table-scroll">
               <table className="ig-table sm-table">
+                <caption className="sr-only">{`${g.name} 목록`}</caption>
                 <thead>
                   <tr>
                     <th scope="col">이름</th>
@@ -72,7 +75,7 @@ export function TableView({ summary, onEntity }: { summary: AnswerSummary; onEnt
                     <tr key={r.id}>
                       <th scope="row"><RowName row={r} onEntity={onEntity} /></th>
                       <td>{cell(r.grade)}</td>
-                      {cols.map((c) => <td key={c.key}>{cell(r.f[c.key])}</td>)}
+                      {cols.map((c) => <td key={c.key}>{cell(c.plain ? (r.f[c.key]?.toString() ?? null) : r.f[c.key])}</td>)}
                     </tr>
                   ))}
                 </tbody>

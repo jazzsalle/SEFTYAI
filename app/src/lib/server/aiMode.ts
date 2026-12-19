@@ -157,7 +157,7 @@ async function advanceCheck(c: CheckRow, now = Date.now()): Promise<CheckRow> {
       .filter((x) => x.warningKey)
       .map((x) => {
         const w = warnings.find((v) => v.warningKey === x.warningKey);
-        return { warning: { warningKey: x.warningKey!, kind: w?.kind ?? "", level: w?.level ?? "", areaName: w?.areaName ?? "" }, answer: answerOf(x.job) };
+        return { warning: { warningKey: x.warningKey!, kind: w?.kind ?? "", level: w?.level ?? "", areaName: w?.areaName ?? "" }, answer: answerOf(x.job), raw: x.job?.raw };
       }),
     AIM_GUIDE_MAX,
   );

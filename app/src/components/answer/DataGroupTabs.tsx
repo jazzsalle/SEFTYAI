@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { GROUP_PAGE, type DataGroup, type GroupItem, type GroupRef } from "@/lib/dataGroups";
+import { GROUP_PAGE, groupDisplayUnit, type DataGroup, type GroupItem, type GroupRef } from "@/lib/dataGroups";
 import { useT3qData, type T3qEnvelope } from "@/lib/t3qData";
 import { detailLoadOf, PLAN_GROUP_KEY, planListBody, planListById, planListRow, type PlanListItem } from "@/lib/plan";
 
@@ -54,7 +54,7 @@ export default function DataGroupTabs({ id, groups, selected, onSelect, onEntity
       ) : (
         <h4 className="dg-head">
           {group.label} {group.count}
-          {group.unit}
+          {groupDisplayUnit(group)}
         </h4>
       )}
       <ul className="dg-list" id={`${id}-panel`} role={groups.length > 1 ? "tabpanel" : undefined} aria-labelledby={groups.length > 1 ? tabId(group.key) : undefined}>
@@ -73,7 +73,7 @@ export default function DataGroupTabs({ id, groups, selected, onSelect, onEntity
       {rest > 0 && (
         <button type="button" className="ans-lnk dg-more" onClick={() => setShownBy((m) => ({ ...m, [group.key]: shown + GROUP_PAGE }))}>
           {rest}
-          {group.unit} 더보기
+          {groupDisplayUnit(group)} 더보기
         </button>
       )}
     </section>

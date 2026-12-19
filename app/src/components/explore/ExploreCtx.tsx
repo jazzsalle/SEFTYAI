@@ -26,9 +26,15 @@ export interface ExploreApi {
   showOnMap: (jobId: string, ref?: string) => void;
   /**
    * 답 속 이름·대상 목록·한눈 요약의 이름을 누름 — 개발서버 usePanel.openEntity 그대로:
-   * 대상 상세 탭(T3Q-15)을 만들되 보이는 것은 지도(그 대상으로 옮겨 감). 같은 대상이면 탭을 새로 만들지 않는다
+   * 위치가 있으면 탭을 만들지 않고 지도만 그 대상으로 옮긴다(상세는 말풍선 「상세 보기」). 위치가 없으면 상세 탭, 계획·하천은 늘 상세.
+   * detail — 목록의 [상세 보기] 단추: 지도를 거치지 않고 상세 탭을 바로 보인다
    */
-  openEntity: (jobId: string, ref: RefLike) => void;
+  openEntity: (jobId: string, ref: RefLike, detail?: boolean) => void;
+  /**
+   * 재난 사건을 누름 — 그 답의 refs 에 위치가 있으면 지도 먼저, 없거나 detail 이면 사건 상세(T3Q-10). 개발서버 usePanel.openEvent.
+   * ctx(유사도 비교 조건)는 지도를 거쳐 말풍선에서 열어도 같게 쓰이도록 기억한다
+   */
+  openEvent: (jobId: string, event: { id: string; label: string; ctx?: Record<string, unknown> | null; detail?: boolean }) => void;
   /** 지도에서 대상을 누름 — 고른 표시만(지도 맞춤 없음). key = `${jobId}:${ref}` */
   selectOnMap: (key: string) => void;
   /**

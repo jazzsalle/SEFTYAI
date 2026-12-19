@@ -216,7 +216,7 @@ const MapCluster = "@map:cluster"
 const MapArea = "@map:area"
 /** 지도 말풍선 [상세 보기] — 상세가 없으면(회색) 누르지 않고 다른 길로 */
 const PopDetail = ".sa-map-pop .mp-btn.pri:not(:disabled)"
-/** 답 글 속 이름(상세 탭을 만들고 지도로 옮겨 감 — 개발서버 .answer-md-entity) */
+/** 답 글 속 이름 — 누르면 지도로 옮겨 가 말풍선이 뜬다(상세 탭은 말풍선 「상세 보기」 — 개발서버 .answer-md-entity) */
 const Entity = `${LastTurn} .ref-link`
 /** 답변 대상 목록의 [상세 보기](개발서버 .ans-refbox .ans-lnk--xs) */
 const RefDetail = `${LastTurn} .ans-refbox .ans-lnk--xs`
@@ -239,6 +239,8 @@ const EventTimeline = ".evp-tl" // 개발서버 사건 상세 타임라인(Event
  * 이력 줄·피해 칸은 접혀 있으면 보이지 않는다 — 비추기 전에 말 없이 펼친다(접혀 있을 때만 눌러 닫히지 않게)
  */
 const SimFold = ".evp-fold--sim"
+/** 개발서버에 대응 장면이 없는 우리 장면 전용 — 위치가 있는 사건은 이름을 누르면 지도가 먼저다. 말풍선 「상세 보기」를 말없이 눌러 사건 상세로(위치가 없어 이미 열렸으면 지나간다) */
+const OpenEventFromMap: DemoStep = { silentClick: { sel: PopDetail, visible: true }, waitFor: EventTimeline }
 const OpenTimeline: DemoStep = { silentClick: { sel: ".evp-fold--tl:not([open]) > summary" }, wait: 300 }
 const OpenDamage: DemoStep = { silentClick: { sel: ".evp-fold--dmg:not([open]) > summary" }, wait: 300 }
 /** 사건 이력은 처음 5건만 보인다(개발서버 745c72c) — 예전처럼 12건 넘게 보이도록 [사건 이력 더보기]를 말 없이 두 번(5 → 15) */
@@ -359,7 +361,7 @@ export const AutoScript: AutoScene[] = [
         // 지도 말풍선이 없으면(다시 그려져 닫힘 등) 답에서 급경사지 이름을 눌러 같은 상세를 연다.
         orElse: [
           { click: { sel: Entity, text: "온천" }, wait: 600 },
-          { click: { sel: Tab, text: "온천" } },
+          { click: { sel: PopDetail } },
         ],
         focus: ["panel"],
         say: "위험등급뿐 아니라 어떤 이유로 위험지역에 지정되었는지, 관련 자료에는 어떤 내용이 담겨 있는지도 확인합니다.",
@@ -383,7 +385,7 @@ export const AutoScript: AutoScene[] = [
       // 「안락2」는 이름이 가리키는 대상 종류가 달라 누를 수 없는 이름이다(개발서버 규칙 — 11/19 점검) — 누를 수 있는 안락지하차도로
       { click: { sel: Entity, text: "안락지하차도" }, wait: 600 },
       {
-        click: { sel: Tab, text: "안락지하차도" },
+        click: { sel: PopDetail },
         orElse: [{ click: { sel: RefDetail } }],
         focus: ["panel"],
         say: "목록에서 안락지하차도처럼 이름을 누르면, 그 시설의 위치와 상세정보를 바로 확인할 수 있습니다.",
@@ -419,7 +421,7 @@ export const AutoScript: AutoScene[] = [
         // 지도에 그 점이 안 보이면(작은 화면 등) 답에서 같은 급경사지 이름을 눌러 상세를 연다.
         orElse: [
           { click: { sel: Entity, text: "동래문화회관" }, wait: 600 },
-          { click: { sel: Tab, text: "동래문화회관" } },
+          { click: { sel: PopDetail } },
         ],
         focus: ["panel"],
         say: "위치와 상세정보를 확인합니다.",
@@ -522,9 +524,9 @@ export const AutoScript: AutoScene[] = [
         focus: ["panel"],
         say: "특히 위험등급이 좋지 않은 급경사지는 과거 점검에서 어떤 문제가 있었는지도 중요합니다.",
       },
-      // 한눈 요약 표의 이름을 누르면 상세 탭은 생기되 보이는 것은 지도다(개발서버 openEntity) — 탭을 눌러 점검 기록까지 보인다(11/19 녹화 검수)
+      // 한눈 요약 표의 이름을 누르면 지도와 말풍선이 뜬다(개발서버 openEntity) — 「상세 보기」를 눌러 점검 기록까지 보인다
       { click: { sel: `${Panel} .sm-link` }, remember: true, focus: ["panel"], say: "이름을 누르면 지도에서 위치를 보여 주고,", wait: 400 },
-      { click: { sel: Tab, text: "$picked" }, wait: 700 },
+      { click: { sel: PopDetail }, wait: 700 },
       {
         scroll: { sel: DetailRecord },
         focus: [{ sel: DetailRecord }],
@@ -620,7 +622,7 @@ export const AutoScript: AutoScene[] = [
         wait: 600,
       },
       {
-        click: { sel: Tab, text: "초량제1" },
+        click: { sel: PopDetail },
         focus: ["panel"],
         say: "시설의 위치와 상세정보도 바로 확인할 수 있습니다.",
       },
@@ -763,7 +765,7 @@ export const AutoScript: AutoScene[] = [
       },
       { click: { sel: Entity, text: "진동6지구" }, wait: 600 },
       {
-        click: { sel: Tab, text: "진동6지구" },
+        click: { sel: PopDetail },
         orElse: [{ click: { sel: RefDetail } }],
         focus: ["panel"],
         say: "이름을 눌러 위험등급과 상세정보를 확인하고,",
@@ -906,7 +908,7 @@ export const AutoScript: AutoScene[] = [
         wait: 1000,
       },
       {
-        click: { sel: Tab, text: "문예지하차도" },
+        click: { sel: PopDetail },
         orElse: [{ click: { sel: RefDetail } }],
         focus: ["panel"],
         say: "문예지하차도의 상세를 열고,",
@@ -929,7 +931,7 @@ export const AutoScript: AutoScene[] = [
       { silentClick: { sel: `${Panel} .sm-map-toggle`, text: "지도 보기" }, wait: 300 },
       { click: { sel: Entity, text: "정림" }, wait: 600 },
       {
-        click: { sel: Tab, text: "정림" },
+        click: { sel: PopDetail },
         orElse: [{ click: { sel: RefDetail } }],
         focus: ["panel"],
         say: "답에서 정림 지구를 누르면, 위험등급과 지정 사유 같은 상세정보를 바로 확인할 수 있습니다.",
@@ -1087,12 +1089,7 @@ export const AutoScript: AutoScene[] = [
         say: "사건을 열면,",
         wait: 300,
       },
-      // 지도 좌표가 있는 사건은 탭만 생기고 지도에 머문다(개발서버 openEntity) — 생긴 사건 탭을 누른다(11/24 운영 점검)
-      {
-        click: { sel: Tab, text: "2020년 7.23" },
-        waitFor: EventTimeline,
-        focus: ["panel"],
-      },
+      OpenEventFromMap,
       OpenTimeline,
       {
         scroll: { sel: `${EventTimeline} > li` },
@@ -1234,11 +1231,11 @@ export const AutoScript: AutoScene[] = [
       {
         scroll: { sel: `${LastTurn} .dg-name`, text: "2020년 7.10." },
         click: { sel: `${LastTurn} .dg-name`, text: "2020년 7.10." },
-        waitFor: EventTimeline,
         focus: ["panel", { sel: `${LastTurn} .dg-name`, text: "2020년 7.10." }],
         say: "2위인 2020년 7월 10일 호우를 열어",
         wait: 400,
       },
+      OpenEventFromMap,
       {
         scroll: { sel: `${SimFold} > summary` },
         click: { sel: `${SimFold} > summary` },
@@ -1354,9 +1351,16 @@ export const AutoScript: AutoScene[] = [
       {
         scroll: { sel: `${LastTurn} .dg-name`, text: "2021년 08.25" },
         click: { sel: `${LastTurn} .dg-name`, text: "2021년 08.25" },
-        waitFor: EventTimeline,
         focus: ["panel", { sel: `${LastTurn} .dg-name`, text: "2021년 08.25" }],
-        say: "유사도 1위 사건의 상세정보를 열면,",
+        say: "유사도 1위 사건을 누르면 지도에서 위치를 먼저 보여 주고,",
+        wait: 800,
+      },
+      {
+        // 위치가 있는 사건은 지도가 먼저다 — 상세는 말풍선 「상세 보기」로 연다(개발서버 2026-12-14)
+        click: { sel: PopDetail },
+        waitFor: EventTimeline,
+        focus: ["panel"],
+        say: "말풍선의 상세 보기를 누르면,",
       },
       { silentClick: { sel: `${SimFold}:not([open]) > summary` }, wait: 300 },
       {
@@ -1502,7 +1506,6 @@ export const AutoScript: AutoScene[] = [
       },
       {
         click: { sel: PopDetail },
-        orElse: [{ click: { sel: Tab, text: "진동99" } }],
         focus: ["panel"],
         wait: 600,
       },
@@ -1629,11 +1632,11 @@ export const AutoScript: AutoScene[] = [
       {
         scroll: { sel: `${LastTurn} .dg-name`, text: "2022년 08.08." },
         click: { sel: `${LastTurn} .dg-name`, text: "2022년 08.08." },
-        waitFor: EventTimeline,
         focus: ["panel", { sel: `${LastTurn} .dg-name`, text: "2022년 08.08." }],
         say: "2022년 8월 사건을 누르면 상세가 열리고,",
         wait: 400,
       },
+      OpenEventFromMap,
       {
         scroll: { sel: `${SimFold} > summary` },
         click: { sel: `${SimFold} > summary` },

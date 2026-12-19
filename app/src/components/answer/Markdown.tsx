@@ -6,7 +6,7 @@ import remarkGfm from "remark-gfm";
 import remarkCjkFriendly from "remark-cjk-friendly/parseOnly";
 import type { T3qRef } from "@/lib/jobTypes";
 import { displayAnswer, isRefId, linkable, sameThing } from "@/lib/answerText";
-import { MASK_CHAR, MASK_LABEL, MASK_TIP, markMasks } from "@/lib/piiMask";
+import { MASK_LABEL, MASK_SPOT, MASK_TIP, markMasks } from "@/lib/piiMask";
 import { cleanT3qText } from "@/lib/t3qText";
 import "./answer.css";
 
@@ -120,7 +120,7 @@ function annotateTable(table: HNode, no: number) {
 }
 
 /**
- * 가림 표지(lib/piiMask MASK_CHAR — T3Q 가 `***` 로 가려 보낸 자리)를 「가림」 표시로 바꾼다. 글·표·목록 어디에 있어도 같다.
+ * 가림 표지(lib/piiMask MASK_SPOT — T3Q 가 `***`·`○○○` 로 가려 보낸 자리)를 「가림」 표시로 바꾼다. 글·표·목록 어디에 있어도 같다.
  * 표시는 글자(가림)와 자물쇠 그림(CSS)뿐 — 가려진 값은 우리에게도 오지 않는다.
  */
 export function rehypeMask() {
@@ -128,8 +128,8 @@ export function rehypeMask() {
     if (!p.children) return;
     const out: HNode[] = [];
     for (const c of p.children) {
-      if (c.type === "text" && typeof c.value === "string" && c.value.includes(MASK_CHAR)) {
-        c.value.split(MASK_CHAR).forEach((part, i) => {
+      if (c.type === "text" && typeof c.value === "string" && MASK_SPOT.test(c.value)) {
+        c.value.split(MASK_SPOT).forEach((part, i) => {
           if (i > 0) out.push({ type: "element", tagName: "span", properties: { className: ["pii-mask"], title: MASK_TIP }, children: [{ type: "text", value: MASK_LABEL }] });
           if (part) out.push({ type: "text", value: part });
         });

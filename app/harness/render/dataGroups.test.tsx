@@ -23,14 +23,14 @@ const GROUPS = [
 ];
 
 describe("데이터군(lib/dataGroups)", () => {
-  it("T3Q 가 준 군·이름·개수 그대로, 찾지 못한 ID·빈 군은 뺀다, 유사도는 반올림, 문서는 「제목 p.N」", () => {
+  it("T3Q 가 준 군·이름·개수 그대로, 찾지 못한 ID·빈 군은 뺀다, 유사도는 받은 값 그대로, 문서는 「제목 p.N」", () => {
     const g = buildDataGroups(GROUPS, REFS, DOCS);
     expect(g.map((x) => [x.key, x.label, x.count, x.unit, x.items.map((i) => i.name)])).toEqual([
       ["SIMILAR_EVENT", "유사재난 사례", 3, "건", ["2020 부산 호우", "2022 경기 태풍"]],
       ["DOCUMENT", "근거 문서", 1, "건", ["저감계획 p.32"]],
       ["RISK_AREA", "위험지역", 1, "건", ["범천2지구"]],
     ]);
-    expect(g[0].items[0].meta).toEqual(["유사도 92"]);
+    expect(g[0].items[0].meta).toEqual(["유사도 91.6"]);
     expect(g[1].items[0].doc).toBe("d1");
     expect(buildDataGroups(undefined, REFS, DOCS)).toEqual([]);
     // 근거 표가 문서를 보여 주면 문서만 든 군은 뺀다(차례 그대로)
@@ -54,7 +54,7 @@ describe("데이터군(lib/dataGroups)", () => {
 });
 
 describe("데이터군 탭(DataGroupTabs)", () => {
-  it("군이 여럿이면 탭(이름 + 개수), 5건씩 「N건 더보기」, 유사사례는 사건 상세 · 객체는 상세 · 구분 표시는 글자", () => {
+  it("군이 여럿이면 탭(이름 + 개수), 5건씩 「N곳 더보기」, 유사사례는 사건 상세 · 객체는 상세 · 구분 표시는 글자", () => {
     const many = Array.from({ length: 7 }, (_, i) => ({ ref: `e${i}`, entity_type: "RISK_AREA", entity_id: `HZ-${i}`, display_name: `지구 ${i}` }));
     const groups = buildDataGroups(
       [GROUPS[0], { group: "RISK_AREA", label: "위험지역", count: 7, object_ids: many.map((m) => m.entity_id) }],
@@ -74,7 +74,7 @@ describe("데이터군 탭(DataGroupTabs)", () => {
     expect(onSelect).toHaveBeenCalledWith("RISK_AREA");
     rerender(<DataGroupTabs id="g" groups={groups} selected="RISK_AREA" onSelect={onSelect} onEntity={onEntity} onEvent={onEvent} />);
     expect(container.querySelectorAll(".dg-list li").length).toBe(5);
-    fireEvent.click(screen.getByRole("button", { name: "2건 더보기" }));
+    fireEvent.click(screen.getByRole("button", { name: "2곳 더보기" }));
     expect(container.querySelectorAll(".dg-list li").length).toBe(7);
     fireEvent.click(screen.getByRole("button", { name: "지구 0" }));
     expect(onEntity.mock.calls[0][0].entity_id).toBe("HZ-0");

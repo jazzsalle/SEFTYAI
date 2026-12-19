@@ -54,7 +54,7 @@ import { fieldKo } from "@/lib/labels";
 import type { MapFeature } from "@/components/map/MapView";
 import type OlMap from "ol/Map";
 
-const mockExplore = (): ExploreApi => ({ openCitation: vi.fn(), openDetail: vi.fn(), showOnMap: vi.fn(), openEntity: vi.fn(), selectOnMap: vi.fn(), showSummary: vi.fn(), selectedKey: null, openEvidence: vi.fn(), activeEvidence: null, retry: vi.fn() });
+const mockExplore = (): ExploreApi => ({ openCitation: vi.fn(), openDetail: vi.fn(), showOnMap: vi.fn(), openEntity: vi.fn(), openEvent: vi.fn(), selectOnMap: vi.fn(), showSummary: vi.fn(), selectedKey: null, openEvidence: vi.fn(), activeEvidence: null, retry: vi.fn() });
 
 beforeAll(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
@@ -136,9 +136,9 @@ describe("① 유사사례 한눈 요약 — 개발서버 SimilarSummary·cases"
     expect(vals).toEqual(["90.9/100", "12.3억 원", "120명", "7건"]);
     expect(container.querySelector(".sim-sub-h")!.textContent).toBe("답에 나온 수치");
     fireEvent.click(rows[1].querySelector("button")!);
-    expect(onEvent).toHaveBeenLastCalledWith({ id: "EV-B", label: "2014년 8.25 호우", ctx });
+    expect(onEvent).toHaveBeenLastCalledWith({ id: "EV-B", label: "2014년 8.25 호우", ctx, detail: false });
     fireEvent.click(container.querySelector(".sim-open")!);
-    expect(onEvent).toHaveBeenLastCalledWith({ id: "EV-A", label: "2020년 7.23 호우", ctx });
+    expect(onEvent).toHaveBeenLastCalledWith({ id: "EV-A", label: "2020년 7.23 호우", ctx, detail: true });
   });
 
   it("금액은 억·만 원(개발서버 won)", () => {
@@ -150,7 +150,7 @@ describe("① 유사사례 한눈 요약 — 개발서버 SimilarSummary·cases"
 
 /* ── ② 답 속 이름 → 상세 탭 + 지도 ───────────────────────── */
 
-describe("② 답 속 이름 — 개발서버 openEntity(탭은 만들되 보이는 것은 지도)", () => {
+describe("② 답 속 이름 — 개발서버 openEntity(위치가 있으면 지도, 상세는 말풍선에서)", () => {
   const feats = [{ jobId: "j1", ref: "r1" }, { jobId: "j1", ref: "r2" }] as MapFeature[];
   it("상세 탭의 위치 유무 — 그 답의 대상에 있으면 true, 그 답을 그렸는데 없으면 false, 받는 중·다른 답이면 모름", () => {
     expect(geometryKnown({ features: feats, resultStatus: null }, { mapJob: "j1", mapRef: "r1" })).toBe(true);
@@ -178,9 +178,10 @@ describe("② 답 속 이름 — 개발서버 openEntity(탭은 만들되 보이
   it("자동 시연 대본 — R54 에 더한 「말풍선 [상세 보기]로 여는 걸음」이 없다(개발서버 걸음과 같음)", () => {
     const src = readFileSync(join(__dirname, "..", "..", "src", "components", "autodemo", "autoScript.ts"), "utf8");
     expect(src).not.toMatch(/sel: Tab, text: "[^"]+" \}, orElse/);
-    expect(src).not.toMatch(/orElse: \[\{ click: \{ sel: PopDetail \} \}\]/);
+    // 2026-12-14 뒤로는 이름을 누르면 지도가 먼저다 — 대상 이름이 붙은 탭을 누르는 걸음이 없다(개발서버 99820f7)
+    expect((src.match(/sel: Tab, text: "([^"]+)"/g) ?? []).filter((t) => !/"(지도|한눈 요약)"/.test(t))).toEqual([]);
     // 19 = 개발서버 걸음 + 3 = 2026-11-25 실장 보고 장면(답 속 이름·사건이 눌리지 않으면 [상세 보기]로 — 말풍선 걸음 아님)
-    expect((src.match(/orElse:/g) ?? []).length).toBe(26); // 부산 신천죽성지구3 말풍선 상세 보기는 넣었다 뺌(상세가 빈약 — 11/24) · -1 = 부산 송정동 지도 누르기 뺌(11/24) · -1 = 서울 노들길 상세 열기 뺌(11/24) · +1 = 인제 진동99 말풍선(11/24) · +1 = 브리핑 크게 보기 표 → 소제목, +2 = 강남 침수흔적 답 속 이름 → 지도 점, +1 = 15:05 창이 닫혀 있으면 [AI 모드]로(2026-11-24)
+    expect((src.match(/orElse:/g) ?? []).length).toBe(25); // -1 = 인제 진동99 — 대신 걸음이 같은 말풍선 단추라 뺌(2026-12-19) · 부산 신천죽성지구3 말풍선 상세 보기는 넣었다 뺌(상세가 빈약 — 11/24) · -1 = 부산 송정동 지도 누르기 뺌(11/24) · -1 = 서울 노들길 상세 열기 뺌(11/24) · +1 = 인제 진동99 말풍선(11/24) · +1 = 브리핑 크게 보기 표 → 소제목, +2 = 강남 침수흔적 답 속 이름 → 지도 점, +1 = 15:05 창이 닫혀 있으면 [AI 모드]로(2026-11-24)
     expect(src).toContain('const SimCard = `${LastTurn} .sim-card`');
   });
 });

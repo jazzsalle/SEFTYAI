@@ -15,7 +15,9 @@ import { Fill, Stroke, Style, Text } from "ol/style";
 import { api } from "@/lib/api";
 import { onScaleChange, scaledPx } from "@/lib/fontScale";
 import { entityKey } from "@/lib/mapRef";
-import { districtCounts, districtLine, shortDate, sigunguOf, type SummaryGroup, type Tone } from "@/lib/summary";
+import { districtCounts, shortDate, sigunguOf, type SummaryGroup, type Tone } from "@/lib/summary";
+import { whereLine } from "@/lib/summaryWhere";
+import { categoryLine, groupUnit } from "@/lib/t3qSummary";
 import type { SummarySource } from "./PosterSummary";
 import { useDistrictNames, useSummary } from "./useSummary";
 import "./summary.css";
@@ -145,7 +147,7 @@ export default function MapSummary({ map, source, onActive, onRegion, offToken }
         if (n > 0) out.push(new Style({
           geometry: ft.get("label"),
           text: new Text({
-            text: `${ft.get("name")} ${n}${group.unit ?? "곳"}`, font: `600 ${scaledPx(11)}px "Pretendard GOV", sans-serif`, fill: new Fill({ color: "#fff" }),
+            text: `${ft.get("name")} ${n}${groupUnit(group)}`, font: `600 ${scaledPx(11)}px "Pretendard GOV", sans-serif`, fill: new Fill({ color: "#fff" }),
             backgroundFill: new Fill({ color: "rgba(19,20,22,0.78)" }), padding: [2, 6, 2, 6], overflow: true,
           }),
         }));
@@ -161,7 +163,7 @@ export default function MapSummary({ map, source, onActive, onRegion, offToken }
         const sig = String(hit.get("sig"));
         const ids = group.rows.filter((r) => r.ref && sigunguOf(r.adminCode)?.slice(0, 5) === sig).map((r) => entityKey(r.ref!));
         setOn(false);
-        regionRef.current?.({ label: `${hit.get("name") ?? sig} · ${group.short} ${n}${group.unit ?? "곳"}`, ids });
+        regionRef.current?.({ label: `${hit.get("name") ?? sig} · ${group.short} ${n}${groupUnit(group)}`, ids });
       };
       const onMove = (e: { pixel: number[]; dragging?: boolean }) => {
         if (e.dragging) return;
@@ -201,7 +203,7 @@ export default function MapSummary({ map, source, onActive, onRegion, offToken }
             <p className="sm-map-list-h">{[source.regionName, source.basisAt && `${source.basisAt} 기준`].filter(Boolean).join(" · ")}</p>
             <div className="sm-map-cards" role="list">
               {groups.map((g) => (
-                <MapCard key={g.key} group={g} line={districtLine(districtCounts(g.rows), names, 3)} selected={g.key === chosen} onPick={() => setChosen((was) => (was === g.key ? null : g.key))} />
+                <MapCard key={g.key} group={g} line={whereLine(g.rows, names, 3, { total: g.count, hidden: g.hidden })} selected={g.key === chosen} onPick={() => setChosen((was) => (was === g.key ? null : g.key))} />
               ))}
             </div>
           </section>
@@ -220,7 +222,7 @@ export default function MapSummary({ map, source, onActive, onRegion, offToken }
               <i style={{ opacity: 0.35 }} />
               <i style={{ opacity: 0.65 }} />
               <i />
-              {group.short} — 진할수록 그 구에 많음 (최대 {max}{group.unit ?? "곳"})
+              {group.short} — 진할수록 그 구에 많음 (최대 {max}{groupUnit(group)})
             </span>
           ))}
           {hasRiver && <span className="sm-map-riverkey"><i aria-hidden="true" />하천 (공간객체 도형)</span>}
@@ -237,7 +239,7 @@ function MapCard({ group, line, selected, onPick }: { group: SummaryGroup; line:
       <span className="sm-map-card-head">
         <span className="sm-count-dot" aria-hidden="true" />
         {group.short}
-        <b>{group.count}{group.unit ?? "곳"}</b>
+        <b>{group.count}{groupUnit(group)}</b>
       </span>
       <small>{group.block === "river" ? "구에 묶이지 않음 · 지도에 하천 띠로 표시" : (line ?? (located ? "지역 이름을 불러오는 중" : "지도의 표식으로 보기"))}</small>
       <CardDetail group={group} />
@@ -275,10 +277,17 @@ export function CardDetail({ group }: { group: SummaryGroup }) {
     return <small>{[v(r.f.station) ?? r.name, v(r.f.l07) && v(r.f.l09) ? `대응수위 0.7 ${r.f.l07} / 0.9 ${r.f.l09}` : null].filter(Boolean).join(" · ")}</small>;
   }
   // 등급이 있는 구분 — 등급별 곳 수
+  // 분류별(T3Q by_category)은 둘 이상일 때만(개발서버 FUN-UFR-702006)
+  const categories = categoryLine(group.byCategory, groupUnit(group));
   const byGrade = new Map<string, number>();
   for (const r of rows) if (r.grade) byGrade.set(r.grade, (byGrade.get(r.grade) ?? 0) + 1);
-  if (!byGrade.size) return null;
-  return <small>{[...byGrade].sort((a, b) => a[0].localeCompare(b[0], "ko")).slice(0, 4).map(([g, n]) => `${gradeLabel(g)} · ${n}${group.unit ?? "곳"}`).join(" / ")}</small>;
+  if (!byGrade.size) return categories ? <small>{categories}</small> : null;
+  return (
+    <>
+      {categories && <small>{categories}</small>}
+      <small>{[...byGrade].sort((a, b) => a[0].localeCompare(b[0], "ko")).slice(0, 4).map(([g, n]) => `${gradeLabel(g)} · ${n}${groupUnit(group)}`).join(" / ")}</small>
+    </>
+  );
 }
 
 /** 「2」→「위험등급 2」, 「C」→「C등급」 — 숫자·글자 하나만 온 등급에 이름을 붙인다(개발 서버 그대로) */

@@ -49,7 +49,21 @@ const plainName = (raw: string) => raw.replace(/\[([^[\]]*)\]/g, "$1").replace(/
 
 /** 한 줄 → 조각. 굵게 → 대상 링크 → 근거 표지 → 문서 링크 → 줄바꿈 → 기울임 순서 */
 export function toSpans(line: string): Span[] {
-  return bold(line).flatMap(links).flatMap(docRefs).flatMap(docs).flatMap(breaks).flatMap(italic);
+  // 「\*」 는 마크다운 이스케이프 — 표지가 아니라 글자 별표다. 다른 글자에 잠시 맡겼다가 끝에 되돌린다(개발서버 answerMarkdown StarHold)
+  const held = line.includes(STAR_HOLD) ? line : line.replace(/\\\*/g, STAR_HOLD);
+  const spans = bold(held).flatMap(links).flatMap(docRefs).flatMap(docs).flatMap(breaks).flatMap(italic);
+  return held === line ? spans : spans.map(restoreStars);
+}
+
+/** 맡길 글자 — 사용자 정의 영역(가림 표지 U+E000·U+E001 과 다른 글자) */
+const STAR_HOLD = String.fromCharCode(0xe002);
+/** 맡겨 둔 「\*」 를 되돌린다 — 보이는 글은 글자 별표, 링크 주소·참조 번호는 원문 그대로 */
+function restoreStars(span: Span): Span {
+  const out = { ...span, text: span.text.replaceAll(STAR_HOLD, "*") };
+  if (out.ref !== undefined) out.ref = out.ref.replaceAll(STAR_HOLD, "\\*");
+  if (out.href !== undefined) out.href = out.href.replaceAll(STAR_HOLD, "\\*");
+  if (out.doc !== undefined) out.doc = out.doc.replaceAll(STAR_HOLD, "\\*");
+  return out;
 }
 
 function italic(span: Span): Span[] {

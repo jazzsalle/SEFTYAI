@@ -1,7 +1,9 @@
 "use client";
 // 개발 서버 features/search/summary/Blocks.tsx 그대로 옮김(2026-11-06) — 값은 받은 그대로, 그림은 크기·순서·기간만. 치수(rem)는 summary.css 에서 px 로.
-import { useState, type ReactNode } from 'react'
+import { createContext, useContext, useState, type ReactNode } from 'react'
 import { MAX_ROWS as MaxRows, cell, shortDate, text, type SummaryGroup, type SummaryRow } from '@/lib/summary'
+import { groupUnit, SIMILAR_GROUP_KEY as SimilarGroupKey } from '@/lib/t3qSummary'
+import { byPeople, floodMapBars, foldCounts, hasLevel, isDated, missingNotes, pageable, pageRows } from '@/lib/summaryBars'
 
 /**
  * 구분별 블록 — 템플릿 정의 ② 블록 카탈로그.
@@ -31,7 +33,7 @@ export function GroupBlocks(props: BlockProps): ReactNode {
     case 'trace':
       return <TraceBlocks {...props} />
     case 'gantt':
-      return <Module {...props} sub="사업기간" wide={props.variant === 'poster'}><Gantt {...props} /></Module>
+      return <Module {...props} sub="사업기간" wide={props.variant === 'poster'} size={pageable(props.group.rows.filter(isDated), props.group.rows)}><Gantt {...props} /></Module>
     case 'check':
       return props.variant === 'poster' ? <CheckPoster {...props} /> : (
         <>
@@ -40,16 +42,16 @@ export function GroupBlocks(props: BlockProps): ReactNode {
         </>
       )
     case 'gauge':
-      return <Module {...props} sub="대응수위" wide={props.variant === 'poster'}><Gauge {...props} /></Module>
+      return <Module {...props} sub="대응수위" wide={props.variant === 'poster'} size={props.group.rows.filter(hasLevel).length}><Gauge {...props} /></Module>
     case 'score':
-      return <Module {...props} sub="점수"><Score rows={props.group.rows} /></Module>
+      return <Module {...props} sub="점수" noMore><Score rows={props.group.rows} total={props.group.count} unit={groupUnit(props.group)} unlisted={props.group.unlisted} /></Module>
     case 'collapse':
       return <Module {...props} sub="위험도"><Collapse rows={props.group.rows} /></Module>
     case 'river':
       return <RiverBlock {...props} />
     case 'reservoir':
       return (
-        <Module {...props} sub="하류 거주인구" wide={props.variant === 'poster'}>
+        <Module {...props} sub="하류 거주인구" wide={props.variant === 'poster'} size={pageable(byPeople(props.group.rows), props.group.rows)}>
           <Reservoir rows={props.group.rows} />
         </Module>
       )
@@ -65,7 +67,21 @@ function Module({
   wide,
   children,
   title,
-}: BlockProps & { sub: string; wide?: boolean; children: ReactNode; title?: string; noMore?: boolean }) {
+  noMore,
+  size,
+}: BlockProps & {
+  sub: string
+  wide?: boolean
+  children: ReactNode
+  title?: string
+  noMore?: boolean
+  /** 펼치기로 나눌 줄 수 — 블록이 받은 줄 일부만 세울 때(값 있는 줄만 등). 없으면 받은 줄 수. */
+  size?: number
+}) {
+  const [all, setAll] = useState(false)
+  const unit = groupUnit(group)
+  // 받은 줄이 MaxRows 를 넘으면 펼친다. 받은 것보다 T3Q 대상 수가 많으면(요약은 군마다 20건까지) 펼친 뒤 그 수를 적는다.
+  const { rest, notSent } = foldCounts(group, size, noMore)
   /*
     「외 N곳 (표로 보기)」·보조 목록은 그리지 않는다(사용자 지시 46) — 아래 「표로 보기」가 받은 것
     전부를 들고 있고, 그림 밑 작은 회색 글은 무엇인지 읽히지 않았다. 제목의 「N곳」이 전체 수다.
@@ -81,19 +97,47 @@ function Module({
         )}
         <span className="sm-mod-sub">{sub}</span>
       </h4>
-      {children}
+      <ShowAll.Provider value={all}>{children}</ShowAll.Provider>
+      {rest > 0 && (
+        <button type="button" className="sim-more" aria-expanded={all} onClick={() => setAll((v) => !v)}>
+          {all ? '접기' : `외 ${rest}${unit} 더 보기`}
+        </button>
+      )}
+      {notSent > 0 && (all || rest <= 0) && (
+        <p className="sm-cards-by">
+          ({notSent}
+          {unit}은 요약에 담기지 않아 표시할 수 없습니다)
+        </p>
+      )}
     </article>
   )
 }
 
 const head = (rows: SummaryRow[]) => rows.slice(0, MaxRows)
 
-// ── T3Q 한눈 요약(result.summary) — 군별 대상 카드 (개발서버 69175bf, FUN-UFR-303010) ─────────
+/**
+ * 모듈의 「외 N곳 더 보기」를 펼쳤는가 — Module 이 정하고 안의 블록이 읽는다. 제목 「N곳」과 그린 줄 수가 어긋나지 않게
+ * 급경사지(감리 FC-010)와 같은 펼치기를 모든 막대·목록에 둔다(사용자 지시 2026-12-18).
+ */
+const ShowAll = createContext(false)
 
-/** 처음 8건, 「외 N건 더 보기」로 받은 것을 모두 편다. N 은 T3Q 전체 건수에서 보인 8을 뺀 값. */
+/** 처음 MaxRows 줄만 — 모듈을 펼쳤으면 받은 줄 전부. */
+function useHead(): <T>(rows: T[]) => T[] {
+  const all = useContext(ShowAll)
+  return <T,>(rows: T[]) => (all ? rows : rows.slice(0, MaxRows))
+}
+
+
+// ── T3Q 한눈 요약(result.summary) — 군별 대상 카드 (FUN-UFR-303010) ─────────
+
+/**
+ * 군 머리(이름 · 건수 · 분류별 · 등급별) + 그 아래 블록(점수 막대 · 사업기간 등)만 그린다.
+ * 대상별 목록(이름 · 속성 줄)은 확정 화면설계에 없어 그리지 않는다 — 대상 하나하나는 「표로 보기」와 지도가 들고 있다
+ * (Missions PR #153 디자인 검수 12-15). 유사재난 사례만 순위 목록이 블록이라 처음 8건 + 「외 N건 더 보기」로 둔다.
+ */
 function Cards({ group, variant, basisAt, canOpen, onOpen }: BlockProps) {
   const [all, setAll] = useState(false)
-  const unit = group.unit ?? '건'
+  const unit = groupUnit(group)
   // 막대·점검표 블록이 그리는 대상은 목록에서 뺀다 — 같은 것을 두 번 적지 않는다.
   const parts = group.parts ?? []
   const drawn = new Set(parts.flatMap((p) => p.rows.map((r) => r.id)))
@@ -103,65 +147,111 @@ function Cards({ group, variant, basisAt, canOpen, onOpen }: BlockProps) {
   const line = (list: [string, number][] | undefined) => (list ?? []).map(([n, c]) => `${n} (${c}${unit})`).join(' · ')
   const categories = line(group.byCategory)
   const grades = line(group.byGrade)
+  const showList = group.key === SimilarGroupKey
 
   return (
     <>
-      <article className={`sm-mod sm-mod--${variant} sm-tone--${group.tone} sm-mod--wide`}>
-        <h4 className="sm-mod-title">
-          {group.short} {group.count}
-          {unit}
-        </h4>
-        {categories && <p className="sm-cards-by">분류별 · {categories}</p>}
-        {grades && <p className="sm-cards-by">등급별 · {grades}</p>}
-        <ul className="sm-cards">
-          {rows.map((r) => (
-            <li key={r.id}>
-              <p className="sm-cards-name">
-                {r.rank != null && <b className="sm-cards-rank">{r.rank}</b>}
-                {onOpen && canOpen?.(r) ? (
-                  <button type="button" className="sm-link" onClick={() => onOpen(r)}>
-                    {r.name}
-                  </button>
-                ) : (
-                  <span>{r.name}</span>
-                )}
-                {r.score != null && <small>유사도 {r.score}</small>}
-              </p>
-              <p className="sm-cards-sub">{[r.category, r.grade && `등급 ${r.grade}`, r.area].filter(Boolean).join(' · ')}</p>
-              {r.attrs && r.attrs.length > 0 && (
-                <dl className="sm-cards-kv">
-                  {r.attrs.map((a) => (
-                    <div key={a.label}>
-                      <dt>{a.label}</dt>
-                      <dd>{a.value}</dd>
-                    </div>
-                  ))}
-                </dl>
+    <article className={`sm-mod sm-mod--${variant} sm-tone--${group.tone} sm-mod--wide`}>
+      <h4 className="sm-mod-title">
+        {group.short} {group.count}
+        {unit}
+      </h4>
+      {categories && <p className="sm-cards-by">분류별 · {categories}</p>}
+      {grades && <p className="sm-cards-by">등급별 · {grades}</p>}
+      {showList && (
+      <>
+      <ul className="sm-cards">
+        {rows.map((r) => (
+          <li key={r.id}>
+            <p className="sm-cards-name">
+              {r.rank != null && <b className="sm-cards-rank">{r.rank}</b>}
+              {onOpen && canOpen?.(r) ? (
+                <button type="button" className="sm-link" onClick={() => onOpen(r)}>
+                  {r.name}
+                </button>
+              ) : (
+                <span>{r.name}</span>
               )}
-            </li>
-          ))}
-        </ul>
-        {listed.length > MaxRows && (
-          <button type="button" className="sim-more" onClick={() => setAll((v) => !v)}>
-            {all ? '접기' : `외 ${rest}${unit} 더 보기`}
-          </button>
-        )}
-        {group.truncated && (all || listed.length <= MaxRows) && (
-          <p className="sm-cards-by">
-            요약에는 {group.rows.length}
-            {unit}까지 담겨 있습니다.
-          </p>
-        )}
-        {(group.hidden ?? 0) > 0 && (
-          <p className="sm-cards-by">
-            {group.hidden}
-            {unit}은 상세 정보가 제공되지 않습니다.
-          </p>
-        )}
-      </article>
+              {r.score != null && <small>유사도 {r.score}</small>}
+            </p>
+            <p className="sm-cards-sub">{[r.category, r.grade && `등급 ${r.grade}`, r.area].filter(Boolean).join(' · ')}</p>
+            {r.attrs && r.attrs.length > 0 && (
+              <dl className="sm-cards-kv">
+                {r.attrs.map((a) => (
+                  <div key={a.label}>
+                    <dt>{a.label}</dt>
+                    <dd>{a.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+          </li>
+        ))}
+      </ul>
+      {listed.length > MaxRows && (
+        <button type="button" className="sim-more" onClick={() => setAll((v) => !v)}>
+          {all ? '접기' : `외 ${rest}${unit} 더 보기`}
+        </button>
+      )}
+      {group.truncated && (all || listed.length <= MaxRows) && (
+        <p className="sm-cards-by">
+          요약에는 {group.rows.length}
+          {unit}까지 담겨 있습니다.
+        </p>
+      )}
+      {(group.hidden ?? 0) > 0 && (
+        <p className="sm-cards-by">
+          {group.hidden}
+          {unit}은 상세 정보가 제공되지 않습니다.
+        </p>
+      )}
+      </>
+      )}
+    </article>
+      {group.key === 'FLOOD_MAP' && <FloodMapBlocks group={group} variant={variant} />}
       {parts.map((p) => (
         <GroupBlocks key={p.key} group={p} variant={variant} basisAt={basisAt} />
       ))}
+    </>
+  )
+}
+
+/**
+ * 침수지도 — 침수심 구간(면적) · 침수심 등급(건수) 막대 두 칸(Figma 203001 4510:3846). 값이 없는 칸은 그리지 않는다.
+ * 면적 막대는 처음 MaxRows 곳, 나머지는 그림 줄 아래 「외 {N}건 더 보기」로 펼친다(Figma 4512:4876 · FUN-UFR-303010,
+ * Missions PR #175 디자인 검수).
+ */
+function FloodMapBlocks({ group, variant }: { group: SummaryGroup; variant: Variant }) {
+  const [all, setAll] = useState(false)
+  const { areas: allAreas, frequency, grades } = floodMapBars(group)
+  if (allAreas.length === 0 && grades.length === 0) return null
+  const areas = all ? allAreas : allAreas.slice(0, MaxRows)
+  const rest = allAreas.length - MaxRows
+  return (
+    <>
+    <div className="sm-pair">
+      {areas.length > 0 && (
+        <article className={`sm-mod sm-mod--${variant} sm-tone--${group.tone}`}>
+          <h4 className="sm-mod-title">
+            침수심 구간<span className="sm-mod-sub">면적{frequency && ` · ${frequency}년 빈도`}</span>
+          </h4>
+          <Bars rows={areas} />
+        </article>
+      )}
+      {grades.length > 0 && (
+        <article className={`sm-mod sm-mod--${variant} sm-tone--${group.tone}`}>
+          <h4 className="sm-mod-title">
+            침수심 등급<span className="sm-mod-sub">건수</span>
+          </h4>
+          <Bars rows={grades} />
+        </article>
+      )}
+    </div>
+    {rest > 0 && (
+      <button type="button" className="sim-more" aria-expanded={all} onClick={() => setAll((v) => !v)}>
+        {all ? '접기' : `외 ${rest}${groupUnit(group)} 더 보기`}
+      </button>
+    )}
     </>
   )
 }
@@ -179,6 +269,8 @@ function TraceBlocks({ group, variant, basisAt }: BlockProps) {
     .filter((r) => typeof r.f.area === 'number')
     .sort((a, b) => (b.f.area as number) - (a.f.area as number))
   const total = group.rows.length
+  // 값을 센 곳이 전체보다 적으면 「앞 N곳 중」이라고 적는다 — 전체에서 센 것처럼 보이지 않게.
+  const scope = group.count > total ? '앞' : '전체'
   // 침수심(FUN-UFR-303009, 개발서버 69175bf) — T3Q 가 준 값(m)을 길이로만, 깊은 순. summary 의 「침수심」, 없으면 T3Q-30 flood_depth_m
   const depths = group.rows
     .filter((r) => typeof r.f.depth === 'number')
@@ -210,7 +302,7 @@ function TraceBlocks({ group, variant, basisAt }: BlockProps) {
               </small>
             </span>
             <span className="sm-hero-foot">
-              {shortDate(peak[0])} · 전체 {total}곳 중
+              {shortDate(peak[0])} · {scope} {total}곳 중
             </span>
           </div>
         )}
@@ -432,10 +524,10 @@ function WaterBars({ rows, unit }: { rows: [string, number, string][]; unit: str
   )
 }
 
-/** 지하차도 통제 기준 수심(T3Q-15 control_depth_cm) — 응답 순서 그대로(위 점검표와 같은 줄 순서) */
+/** 지하차도 통제 기준 수심(T3Q-15 control_depth_cm) — 응답 순서 그대로(위 점검표와 같은 줄 순서). 요약에 담기지 않은 수는 위 점검표가 이미 알린다 */
 function ControlDepth(props: BlockProps) {
   const rows: [string, number, string][] = []
-  for (const r of head(props.group.rows)) {
+  for (const r of props.group.rows) {
     const raw = text(r.f.control_depth_cm)
     if (raw === null) continue
     const v = Number(raw.replace(/,/g, ''))
@@ -443,10 +535,15 @@ function ControlDepth(props: BlockProps) {
   }
   if (rows.length === 0) return null
   return (
-    <Module {...props} sub="물 높이 = 통제 수심" title="통제 기준 수심">
-      <WaterBars rows={rows} unit="cm" />
+    <Module {...props} group={{ ...props.group, count: props.group.rows.length }} sub="물 높이 = 통제 수심" title="통제 기준 수심" size={rows.length}>
+      <DepthRows rows={rows} />
     </Module>
   )
+}
+
+/** 통제 수심 줄 — 모듈을 펼치면 전부 */
+function DepthRows({ rows }: { rows: [string, number, string][] }) {
+  return <WaterBars rows={useHead()(rows)} unit="cm" />
 }
 
 /** 대응수위 두 눈금 — 물기둥 한 줄 위에 0.7 · 0.9 자리. 값은 받은 그대로 */
@@ -478,7 +575,7 @@ function LevelMarks({ l07, l09 }: { l07: string | number | null; l09: string | n
 // ── 개선지구·정비지구 — 사업기간 간트 ─────────────────────────────────────
 
 function Gantt({ group, variant, basisAt }: BlockProps) {
-  const rows = head(group.rows).filter((r) => typeof r.f.from === 'number' && typeof r.f.to === 'number')
+  const rows = useHead()(group.rows.filter(isDated))
   if (rows.length === 0) return <Names rows={group.rows} />
 
   const basis = /(\d{4})\.(\d{2})\.(\d{2})/.exec(basisAt)
@@ -564,10 +661,11 @@ const CheckCols = [
 ]
 
 function Checklist({ rows }: { rows: SummaryRow[] }) {
-  const shown = head(rows)
+  const shown = useHead()(rows)
   return (
     <>
       <table className="sm-check">
+        <caption className="sr-only">위험 요소 점검표</caption>
         <thead>
           <tr>
             <th scope="col">
@@ -610,9 +708,9 @@ function Dot({ value }: { value: string | null }) {
 
 /** 시안 2 — 등급 도넛 + 칸 색 = 예. */
 function CheckPoster({ group, basisAt }: BlockProps) {
-  const rows = head(group.rows)
-  const grades = new Map<string, number>()
-  for (const r of group.rows) if (r.grade) grades.set(r.grade, (grades.get(r.grade) ?? 0) + 1)
+  // 등급별 개수는 T3Q 가 준 것을 쓴다(FUN-UFR-303010). 없을 때만 받은 줄에서 센다.
+  const grades = new Map<string, number>(group.byGrade ?? [])
+  if (grades.size === 0) for (const r of group.rows) if (r.grade) grades.set(r.grade, (grades.get(r.grade) ?? 0) + 1)
   const list = [...grades.entries()].sort((a, b) => b[1] - a[1])
   const total = list.reduce((s, [, n]) => s + n, 0)
   let acc = 0
@@ -647,56 +745,65 @@ function CheckPoster({ group, basisAt }: BlockProps) {
         </article>
       )}
       <Module group={group} variant="poster" basisAt={basisAt} sub="" title="위험 요소 (칸 색 = 예)">
-        <table className="sm-grid">
-          <thead>
-            <tr>
-              <th scope="col">
-                <span className="sr-only">이름</span>
-              </th>
-              {CheckCols.map((c) => (
-                <th key={c.key} scope="col">
-                  {c.label}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.id}>
-                <th scope="row">{r.name}</th>
-                {CheckCols.map((c) => {
-                  const v = text(r.f[c.key])
-                  return (
-                    <td key={c.key}>
-                      <span className={`sm-grid-cell${v === '예' ? ' is-yes' : v === null ? ' is-none' : ''}`} role="img" aria-label={v ?? '값 없음'} />
-                    </td>
-                  )
-                })}
-              </tr>
-            ))}
-          </tbody>
-          <tfoot>
-            <tr>
-              <td />
-              {CheckCols.map((c) => {
-                const known = rows.filter((r) => text(r.f[c.key]) !== null)
-                const yes = known.filter((r) => text(r.f[c.key]) === '예').length
-                return <td key={c.key}>{known.length > 0 ? `예 ${yes}/${known.length}` : '—'}</td>
-              })}
-            </tr>
-          </tfoot>
-        </table>
+        <CheckGrid rows={group.rows} />
       </Module>
       <ControlDepth group={group} variant="poster" basisAt={basisAt} />
     </>
   )
 }
 
+/** 시안 2 점검표 칸 — 처음 MaxRows 줄, 모듈을 펼치면 받은 줄 전부(useHead). */
+function CheckGrid({ rows: all }: { rows: SummaryRow[] }) {
+  const rows = useHead()(all)
+  return (
+    <table className="sm-grid">
+      <caption className="sr-only">위험 요소 점검표</caption>
+      <thead>
+        <tr>
+          <th scope="col">
+            <span className="sr-only">이름</span>
+          </th>
+          {CheckCols.map((c) => (
+            <th key={c.key} scope="col">
+              {c.label}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((r) => (
+          <tr key={r.id}>
+            <th scope="row">{r.name}</th>
+            {CheckCols.map((c) => {
+              const v = text(r.f[c.key])
+              return (
+                <td key={c.key}>
+                  <span className={`sm-grid-cell${v === '예' ? ' is-yes' : v === null ? ' is-none' : ''}`} role="img" aria-label={v ?? '값 없음'} />
+                </td>
+              )
+            })}
+          </tr>
+        ))}
+      </tbody>
+      <tfoot>
+        <tr>
+          <td />
+          {CheckCols.map((c) => {
+            const known = rows.filter((r) => text(r.f[c.key]) !== null)
+            const yes = known.filter((r) => text(r.f[c.key]) === '예').length
+            return <td key={c.key}>{known.length > 0 ? `예 ${yes}/${known.length}` : '—'}</td>
+          })}
+        </tr>
+      </tfoot>
+    </table>
+  )
+}
+
 // ── 홍수취약지구 — 대응수위 ───────────────────────────────────────────────
 
 function Gauge({ group }: BlockProps) {
-  const withValue = head(group.rows).filter((r) => r.f.l07 !== null || r.f.l09 !== null)
-  const without = group.rows.length - withValue.length
+  const withValue = useHead()(group.rows.filter(hasLevel))
+  const without = group.rows.filter((r) => !hasLevel(r)).length
   return (
     <>
       {withValue.map((r) => (
@@ -726,18 +833,45 @@ function Value({ value, unit, label }: { value: string | number | null; unit: st
 
 // ── 급경사지 — 점수 막대 ─────────────────────────────────────────────────
 
-function Score({ rows }: { rows: SummaryRow[] }) {
-  const scored = head(rows).filter((r) => typeof r.f.score === 'number')
+function Score({ rows, total, unit, unlisted = [] }: { rows: SummaryRow[]; total: number; unit: string; unlisted?: string[] }) {
+  const [all, setAll] = useState(false)
+  const scored = rows.filter((r) => typeof r.f.score === 'number')
   if (scored.length === 0) return <Names rows={rows} />
+  // 처음 MaxRows 곳만 그리고, 나머지는 「외 N곳 더 보기」로 펼친다(감리 FC-010).
+  const { shown, rest } = pageRows(scored, all)
+  const notes = missingNotes(total, rows.length, scored.length, unit, unlisted.length)
+  const more = rest + unlisted.length
   return (
     <>
       <Bars
-        rows={scored.map((r) => [
+        rows={shown.map((r) => [
           `${r.name}${r.grade ? ` (${r.grade})` : ''}`,
           r.f.score as number,
           `${cell(r.f.score)}점`,
         ])}
       />
+      {all && unlisted.length > 0 && (
+        <>
+          <p className="sm-cards-by">점수 정보 없음 ({unlisted.length}{unit})</p>
+          <ul className="sm-names">
+            {unlisted.map((n, i) => (
+              <li key={`${n}-${i}`}>
+                <b>{n}</b>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {more > 0 && (
+        <button type="button" className="sim-more" aria-expanded={all} onClick={() => setAll((v) => !v)}>
+          {all ? '접기' : `외 ${more}${unit} 더 보기`}
+        </button>
+      )}
+      {notes.map((n) => (
+        <p key={n} className="sm-cards-by">
+          {n}
+        </p>
+      ))}
     </>
   )
 }
@@ -745,9 +879,10 @@ function Score({ rows }: { rows: SummaryRow[] }) {
 // ── 붕괴위험지역 — 값 카드 ───────────────────────────────────────────────
 
 function Collapse({ rows }: { rows: SummaryRow[] }) {
+  const shown = useHead()(rows)
   return (
     <>
-      {head(rows).map((r) => (
+      {shown.map((r) => (
         <div key={r.id} className="sm-gauge">
           <p className="sm-gauge-name">
             <b>{r.name}</b>
@@ -800,7 +935,7 @@ function RiverBlock({ group, variant, basisAt }: BlockProps) {
     )
   }
   return (
-    <Module group={group} variant={variant} basisAt={basisAt} sub="" title={`하천 ${group.count}곳`}>
+    <Module group={group} variant={variant} basisAt={basisAt} sub="" title={`하천 ${group.count}곳`} noMore>
       {body}
     </Module>
   )
@@ -810,9 +945,7 @@ function RiverBlock({ group, variant, basisAt }: BlockProps) {
 
 /** 하류 거주인구 큰 순 막대. 막대 옆 글에 안전등급·하류 주택 거리(받은 값 그대로). */
 function Reservoir({ rows }: { rows: SummaryRow[] }) {
-  const known = head(rows)
-    .filter((r) => typeof r.f.people === 'number')
-    .sort((a, b) => (b.f.people as number) - (a.f.people as number))
+  const known = useHead()(byPeople(rows))
   if (known.length === 0) return <Names rows={rows} />
   return (
     <>
@@ -841,11 +974,12 @@ function GradeLine({ rows }: { rows: SummaryRow[] }) {
 }
 
 function Names({ rows }: { rows: SummaryRow[] }) {
+  const shown = useHead()(rows)
   return (
     <>
     <GradeLine rows={rows} />
     <ul className="sm-names">
-      {head(rows).map((r) => (
+      {shown.map((r) => (
         <li key={r.id}>
           <b>{r.name}</b>
           {[r.grade && `등급 ${r.grade}`, text(r.f.type)].filter(Boolean).map((s) => ` · ${s}`)}

@@ -43,6 +43,13 @@ export interface DataGroup {
   items: GroupItem[];
 }
 
+/** 사건·문서 군(T3Q SIMILAR_EVENT · DOCUMENT) — 장소가 아니라 단위를 T3Q 값(건) 그대로 적는다 */
+const COUNTED_AS_CASES = new Set(["SIMILAR_EVENT", "DOCUMENT"]);
+/** 머리글·「N곳 더보기」에 적는 개수 단위 — 한눈 요약(lib/t3qSummary groupUnit)과 같은 규칙(감리 FC-011). 대상은 「곳」, 데이터의 unit 은 받은 그대로 둔다 */
+export function groupDisplayUnit(g: Pick<DataGroup, "key" | "unit">): string {
+  return COUNTED_AS_CASES.has(g.key) ? g.unit : "곳";
+}
+
 /** 탭은 최대 4개(설계 9번 ②) */
 export const MAX_GROUP_TABS = 4;
 /** 처음 보이는 건수와 「N건 더보기」 한 번에 펼치는 건수(설계 12번 ⑥) */
@@ -52,9 +59,10 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 const safeUrl = (u: unknown): string | undefined =>
   typeof u === "string" && (/^https?:\/\//i.test(u) || /^\/v1\/agent\/query\/[^/\s]+\/doc-refs\/[^/\s]+$/.test(u)) ? u : undefined;
 
+/** 유사도 점수 — 받은 값 그대로(반올림하지 않는다 — 83.8 은 「유사도 83.8」) */
 function similarityMeta(ref: GroupRef): string[] {
   const score = ref.similarity?.score;
-  return typeof score === "number" && Number.isFinite(score) ? [`유사도 ${Math.round(score)}`] : [];
+  return typeof score === "number" && Number.isFinite(score) ? [`유사도 ${score}`] : [];
 }
 
 interface DocLike {
@@ -108,7 +116,7 @@ export function buildDataGroups(resultGroups: unknown, refs: unknown, docRefs: u
     const unit = typeof g.unit === "string" && g.unit.trim() ? g.unit.trim() : "건";
     out.push({ key, label, count, unit, items });
   }
-  return out.slice(0, MAX_GROUP_TABS);
+  return out;
 }
 
 /**
@@ -117,6 +125,14 @@ export function buildDataGroups(resultGroups: unknown, refs: unknown, docRefs: u
  */
 export function withoutDocumentGroups(groups: DataGroup[]): DataGroup[] {
   return groups.filter((g) => g.items.some((it) => it.ref !== undefined));
+}
+
+/**
+ * 탭으로 그릴 군 — 「근거 문서」 군을 먼저 빼고(hideDocuments) 4개로 자른다.
+ * 먼저 자르면 뺀 자리만큼 뒤의 하천·계획 군이 말없이 사라진다
+ */
+export function tabGroups(groups: DataGroup[], hideDocuments: boolean): DataGroup[] {
+  return (hideDocuments ? withoutDocumentGroups(groups) : groups).slice(0, MAX_GROUP_TABS);
 }
 
 // ── 지역·재난유형 불일치 구분 표시(FUN-UFR-302003) — 둘 다 알 때만 견준다 ──

@@ -18,6 +18,7 @@ import type { WxBulletin, WxInfo } from "@/lib/wxBulletin";
 import { baseKey, baseName, basePilot, baseTarget, type BaseRegion } from "@/lib/baseRegion";
 import { detailIdOf, entityKey, objectIdOf, type RefLike } from "@/lib/mapRef";
 import { capDetailTabs, isClosable } from "@/lib/panelTabs";
+import { eventIdOf, eventMapRef, onMap } from "@/lib/eventRef";
 import { isFloodTrace } from "@/lib/floodTrace";
 import { isPlanRef, planIdOf } from "@/lib/plan";
 import { riverIdOf, riverRef } from "@/lib/river";
@@ -579,7 +580,7 @@ function Explore() {
       aimMem.warnings = referenced;
       setAiTag(referenced.length > 0 ? referenced : null);
       setAiLink(link);
-      if (had) sRef.current.toast(NewConversationNotice);
+      if (had) sRef.current.toast(NewConversationNotice, "header");
       run(payload);
     });
   };
@@ -871,6 +872,8 @@ function Explore() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [summary?.jobId]);
 
+  /** 사건마다 마지막으로 연 유사도 비교 조건 — 지도 말풍선에서 열어도 같은 조건으로 */
+  const lastEventCtx = useRef(new Map<string, Record<string, unknown> | null>());
   const showOnMap = (jobId: string, ref?: string) => {
     setMapJob(jobId);
     setSelectedKey(ref ? `${jobId}:${ref}` : null);
@@ -884,12 +887,38 @@ function Explore() {
     setActive(t.key);
     setPanelOpen(true);
   };
+  /** 위치가 있는 대상인가 — 지도 열쇠가 있고 도형 없음으로 짚히지 않았고, 도형을 이미 받았으면 그 안에 있을 때만(없는 자리로 보내지 않는다) */
+  const located = (jobId: string, r: RefLike) => {
+    if (!onMap(r)) return false;
+    const geo = s.full[jobId]?.geo;
+    if (geo?.status !== "SUCCESS" && geo?.status !== "PARTIAL_SUCCESS") return true;
+    return (geo.result?.features ?? []).some((f) => f.properties.key === r.map?.key && f.properties.value === r.map?.value);
+  };
+  /** 사건 상세 탭 — 열려 있는 사건을 다른 답에서 다시 누르면 비교 조건만 그 답의 것으로 바꾼다(ctx 가 없으면 지도를 거쳐 온 것 — 마지막에 누른 답의 조건) */
+  const openEventTab = (id: string, label: string, ctx?: Record<string, unknown> | null) => {
+    if (ctx) lastEventCtx.current.set(id, ctx);
+    const tab: PanelTab = { key: `d:T3Q-10:${id}`, kind: "detail", title: label, detail: { api: "T3Q-10", id, label, ctx: lastEventCtx.current.get(id) ?? null } };
+    setTabs((p) => (p.some((t) => t.key === tab.key) ? p.map((t) => (t.key === tab.key ? { ...t, detail: tab.detail } : t)) : capDetailTabs([...p, tab], tab.key)));
+    setActive(tab.key);
+    setPanelOpen(true);
+  };
   const x: ExploreApi = {
     openCitation: (c: Citation) => openTab({ key: `doc:${c.docId}:${c.page ?? ""}`, kind: "doc", title: c.title, citation: c }),
-    openDetail: (api, id, label, ctx) => openTab({ key: `d:${api}:${id}`, kind: "detail", title: label, detail: { api, id, label, ctx } }),
+    openDetail: (api, id, label, ctx) => api === "T3Q-10" ? openEventTab(id, label, ctx) : openTab({ key: `d:${api}:${id}`, kind: "detail", title: label, detail: { api, id, label, ctx } }),
     showOnMap: (jobId, ref) => showOnMap(jobId, ref),
-    openEntity: (jobId, r) => {
+    openEvent: (jobId, ev) => {
+      // 조건 없는 답에서 눌렀으면 앞 답의 조건을 걷는다
+      lastEventCtx.current.set(ev.id, ev.ctx ?? null);
+      const refs = (s.full[jobId]?.raw?.result?.refs ?? []) as T3qRef[];
+      const at = ev.detail ? null : eventMapRef(ev.id, refs.filter((r) => located(jobId, r)));
+      if (at) return showOnMap(jobId, at.ref);
+      openEventTab(ev.id, ev.label, ev.ctx);
+    },
+    openEntity: (jobId, r, detail = false) => {
       const label = r.display_name ?? r.ref;
+      // 재난 사건 — 객체 상세가 아니라 사건 상세 탭이다(개발서버 eventIdOf)
+      const eventId = eventIdOf(r);
+      if (eventId) return x.openEvent(jobId, { id: eventId, label, detail });
       // 계획지식은 지도 도형이 없다 — 지도 대신 계획지식 상세 탭(SCR-UNE-206002)을 바로 보인다(개발서버 usePanel.openEntity · 05e69d7)
       const planId = isPlanRef(r) ? planIdOf(r) : null;
       if (planId) return openTab({ key: `d:T3Q-17:${planId}`, kind: "detail", title: label, detail: { api: "T3Q-17", id: planId, label, entityType: "PLAN" } });
@@ -904,14 +933,15 @@ function Explore() {
         }
         return openTab({ key: `d:T3Q-16:${riverId}`, kind: "detail", title: label, detail: { api: "T3Q-16", id: riverId, label, ctx: { mapJob: jobId, mapRef: r.ref }, entityType: r.entity_type ?? "RIVER" } });
       }
-      // 개발서버 usePanel.openEntity — 탭은 만들되(열쇠가 없어도 — 상세 탭이 「지역 단위로 가리킨 것」을 알린다) 보이는 것은 지도
+      // 위치가 있으면 지도만 — 상세 탭은 말풍선 「상세 보기」를 눌러야 선다(개발서버 usePanel.openEntity, 점검 의견 2026-12-14)
+      if (!detail && located(jobId, r)) return showOnMap(jobId, r.ref);
+      // 위치가 없거나 [상세 보기] — 상세 탭을 바로(열쇠가 없어도 상세 탭이 「지역 단위로 가리킨 것」을 알린다)
       const id = detailIdOf(r);
       // 침수흔적은 T3Q-15 에 없다 — 침수흔적 조회(T3Q-30)로(개발서버 a4cb228)
       const apiId = isFloodTrace(r) ? "T3Q-30" : "T3Q-15";
       const key = `d:${apiId}:${id ?? `${jobId}:${r.ref}`}`;
       const tab: PanelTab = { key, kind: "detail", title: label, detail: { api: apiId, id: id ?? "", label, ctx: { mapJob: jobId, mapRef: r.ref }, entityType: r.entity_type ?? null } };
-      setTabs((p) => (p.some((t) => t.key === key) ? p : capDetailTabs([...p, tab], key)));
-      showOnMap(jobId, r.ref);
+      openTab(tab);
     },
     showRiverOnMap: (river) => {
       // 지금 지도가 그리는 답에 그 하천이 있으면 그것을 짚는다(같은 열쇠 river_code — lib/river riverRef)

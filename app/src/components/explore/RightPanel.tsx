@@ -5,6 +5,7 @@ import type OlMap from "ol/Map";
 import { useSession } from "@/lib/session";
 import { baseKey } from "@/lib/baseRegion";
 import { api } from "@/lib/api";
+import { eventIdOf } from "@/lib/eventRef";
 import { detailIdOf, hasDetail, sameObject, type RefLike } from "@/lib/mapRef";
 import { fetchT3qData } from "@/lib/t3qData";
 import { floodTraceBody, floodTraceId, floodTraceItem, isFloodTrace } from "@/lib/floodTrace";
@@ -64,7 +65,7 @@ interface Props {
 export default function RightPanel(p: Props) {
   const x = useExplore();
   const tab = p.tabs.find((t) => t.key === p.active) ?? p.tabs[0];
-  // 요약 이름을 누르면 상세 탭을 만들고 지도에서 그 자리로(개발 서버 openEntity)
+  // 요약 이름을 누르면 지도에서 그 자리로, 위치가 없으면 상세 탭(개발 서버 openEntity)
   const onEntity = (r: RefLike) => p.summary && x.openEntity(p.summary.jobId, r);
   // 고른 탭이 탭 목록 밖으로 밀려 있으면 보이게 민다 — 상세 탭이 많아진 뒤 [지도]·[한눈 요약]으로 돌아와도 그 탭이 보이게
   const list = useRef<HTMLDivElement>(null);
@@ -118,8 +119,8 @@ export default function RightPanel(p: Props) {
       </div>
       {tab && tab.kind !== "map" && (
         <div className={`rbody ${tab.kind === "summary" ? "summary" : ""}`} key={tab.key}>
-          {/* 한눈 요약의 재난 사건을 누르면 사건 상세 탭(개발서버 SidePanel onEvent, 69175bf) */}
-          {tab.kind === "summary" && <PosterSummary source={p.summary ?? null} onEntity={onEntity} onEvent={(ev) => x.openDetail("T3Q-10", ev.id, ev.label, null)} />}
+          {/* 한눈 요약의 재난 사건을 누르면 위치가 있으면 지도, 없으면 사건 상세 탭(개발서버 SidePanel onEvent) */}
+          {tab.kind === "summary" && <PosterSummary source={p.summary ?? null} onEntity={onEntity} onEvent={(ev) => p.summary && x.openEvent(p.summary.jobId, ev)} />}
           {tab.kind === "sop" && <SopPane focus={p.sopFocus} />}
           {tab.kind === "doc" && tab.citation && <DocPane c={tab.citation} />}
           {tab.kind === "evidence" && tab.evidence && (
@@ -167,6 +168,8 @@ const detailSeen = new Map<string, Promise<boolean>>();
 function riskHasDetail(r: RefLike | undefined): Promise<boolean> {
   // 하천은 하천 상세(T3Q-16)로 늘 연다 — 없으면 탭이 「하천 정보를 찾을 수 없습니다.」라 적는다(개발서버 usePanel · FUN-UFR-606001)
   if (r && isRiverRef(r)) return Promise.resolve(true);
+  // 재난 사건은 사건 상세(T3Q-10)로 연다
+  if (r && eventIdOf(r)) return Promise.resolve(true);
   const id = r ? detailIdOf(r) : null;
   if (!id) return Promise.resolve(false);
   // 침수흔적은 T3Q-30 결과로 가린다(개발서버 usePanel.selectFromMap · a4cb228) — 상세 탭과 같은 조회라 받은 것을 탭이 다시 쓴다
@@ -224,6 +227,9 @@ function MapPanel(p: Props) {
     // 하천 — 하천 상세 탭(T3Q-16). 지도에서 연 하천이라 지도 대상(mapJob·mapRef)을 함께 둔다
     const river = f.t3qRef ? riverIdOf(f.t3qRef) : null;
     if (river) return x.openDetail("T3Q-16", river, f.displayName ?? river, { mapJob: f.jobId, mapRef: f.ref, entityType: f.entityType ?? "RIVER" });
+    // 재난 사건 — 사건 상세(ctx 를 주지 않아 답에서 누를 때의 유사도 비교 조건을 그대로 쓴다)
+    const eventId = f.t3qRef ? eventIdOf(f.t3qRef) : null;
+    if (eventId) return x.openDetail("T3Q-10", eventId, f.displayName ?? eventId);
     const id = f.t3qRef ? detailIdOf(f.t3qRef) : null;
     // 지도에서 연 대상 — 상세 머리 [지도에서 보기]가 이 점으로 돌아온다(개발서버 EntityTab onShowMap). 침수흔적은 T3Q-30(개발서버 a4cb228)
     const apiId = f.t3qRef && isFloodTrace(f.t3qRef) ? "T3Q-30" : "T3Q-15";

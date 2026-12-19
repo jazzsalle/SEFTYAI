@@ -44,3 +44,8 @@ export function Toast({ message, durationMs = 3000, onDone }: ToastProps) {
 export function ToastHost({ children }: { children: React.ReactNode }) {
   return <ToastProvider position="bottom-center">{children}</ToastProvider>;
 }
+
+/** 헤더 아래 가운데에 뜨는 알림(Figma 「토스트 · …」, 개발서버 HeaderToast) — 판은 늘 두고 알림만 넣고 뺀다(판이 사라지면 보조기기가 알림을 놓친다) */
+export function HeaderToast({ message, onDone }: { message: string | null; onDone: () => void }) {
+  return <ToastProvider position="top-center">{message !== null && <Toast message={message} onDone={onDone} />}</ToastProvider>;
+}

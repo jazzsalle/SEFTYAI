@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CompactSummary from "@/components/summary/CompactSummary";
 import PosterSummary from "@/components/summary/PosterSummary";
 import { gradeLabel } from "@/components/summary/MapSummary";
-import { basisTime, catalog, clearSummaryCache, districtCounts, districtLine, keyRefs, loadSummary, shortDate, sigunguOf } from "@/lib/summary";
+import { basisTime, catalog, clearSummaryCache, districtCounts, keyRefs, loadSummary, shortDate, sigunguOf } from "@/lib/summary";
 
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const calls: { api?: string; id?: string; body?: unknown; url: string }[] = [];
@@ -49,8 +49,6 @@ describe("요약 모형(lib/summary)", () => {
     expect(sigunguOf("12")).toBeNull();
     const counts = districtCounts(rows);
     expect(counts).toEqual([["26260", 2], ["26470", 1]]);
-    expect(districtLine(counts, new Map([["26260", "동래구"]]))).toBe("동래구 2");
-    expect(districtLine(counts, new Map())).toBeNull();
   });
   it("날짜·기준 시각은 받은 값으로만(한국 시각)", () => {
     expect(shortDate("2024-09-21")).toBe("24.09.21");

@@ -41,6 +41,8 @@ export interface CaseSet {
 const clean = (s: string) =>
   s
     .replace(/<br\s*\/?>/gi, " ")
+    // 표 칸에 든 링크 「[이름](#ref:r1)」 은 이름만 남긴다 — 카드 막대에 표식이 그대로 비쳤다(개발서버)
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\*\*/g, "")
     .replace(/`/g, "")
     .replace(/\s+/g, " ")

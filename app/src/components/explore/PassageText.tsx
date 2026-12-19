@@ -5,7 +5,7 @@ import {
   blankHeadLines, dropBlankColumns, groupLoose, headOnlyLine, isBlankCell, isLonePair, markWords, singleColumnList, splitFences, splitShortLineRuns,
   stripPageFooter, toDescList, withHeadingRanks, type DescRow, type HeadingRank,
 } from "@/lib/evidence/rules";
-import { MASK_CHAR, MASK_LABEL, MASK_TIP, markMasks } from "@/lib/piiMask";
+import { MASK_LABEL, MASK_SPOT, MASK_TIP, markMasks } from "@/lib/piiMask";
 import { cleanT3qText } from "@/lib/t3qText";
 import "../answer/answer.css";
 
@@ -217,10 +217,10 @@ function DescList({ rows, highlight }: { rows: DescRow[]; highlight?: string[] |
 
 /** 글자에서 가림 표지를 「가림」 표시로 */
 function Masked({ text }: { text: string }) {
-  if (!text.includes(MASK_CHAR)) return <>{text}</>;
+  if (!MASK_SPOT.test(text)) return <>{text}</>;
   return (
     <>
-      {text.split(MASK_CHAR).map((part, i) => (
+      {text.split(MASK_SPOT).map((part, i) => (
         <Fragment key={i}>
           {i > 0 && <span className="pii-mask" title={MASK_TIP}>{MASK_LABEL}</span>}
           {part}

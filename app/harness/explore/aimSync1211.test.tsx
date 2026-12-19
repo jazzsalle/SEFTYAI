@@ -261,3 +261,28 @@ describe("재난상황 조건 — 피해 현황 · 특보 단계(개발서버 a6
     ]);
   });
 });
+
+describe("AI 안내에 곁들이는 값(개발서버 AiModeModal b624f4d — FUN-UFR-203002 · 303010)", () => {
+  it("정보 부족 · 근거 · 한눈 요약을 받은 것만 그린다", async () => {
+    const view = viewOf([A2], [{ key: A2.id, message: "호우 안내" }]);
+    view.guides[0] = {
+      ...view.guides[0],
+      infoGaps: ["현재 강우량 — 제공되지 않아 추정하지 않았습니다."],
+      evidence: ["초량 제1지하차도", "EV-DMG-1"],
+      summary: { groups: [{ group: "RISK_AREA", label: "위험·취약지역", count: 1, items: [{ object_id: "HZ-1", name: "범천2지구", category: "기타" }] }] } as never,
+    };
+    render(<Host demo={view} />);
+    act(() => setOpenOut(true));
+    await act(async () => {});
+    const card = document.querySelector(".modal.aim .aimx-slide")!;
+    expect(card.querySelector(".aimx-why")!.getAttribute("title")).toBe("근거 · 초량 제1지하차도, EV-DMG-1");
+    expect(card.querySelector(".aimx-gaps")!.textContent).toBe("정보 부족현재 강우량 — 제공되지 않아 추정하지 않았습니다.");
+    expect(card.querySelector(".sm-card .sm-table")!.textContent).toContain("범천2지구");
+  });
+  it("받지 않았으면 단추·줄·요약이 없다", async () => {
+    render(<Host demo={viewOf([A2], [{ key: A2.id, message: "호우 안내" }])} />);
+    act(() => setOpenOut(true));
+    await act(async () => {});
+    expect(document.querySelector(".aimx-why, .aimx-gaps, .aimx-slide .sm-card")).toBeNull();
+  });
+});

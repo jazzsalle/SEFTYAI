@@ -107,7 +107,7 @@ export default function BasePicker() {
     s.setBase(next);
     // 통합 탐색 화면의 「새 대화」와 같게 — 빈 대화(시작 화면)로. 다른 화면이면 옮기지 않는다(개발서버도 그 자리에서 대화만 비운다 — 통합 탐색은 열 때 빈 대화)
     if (path?.startsWith("/explore")) window.dispatchEvent(new CustomEvent("sa:new-conv"));
-    if (hadConversation) s.toast(regionNewConversationNotice(baseName(next)));
+    if (hadConversation) s.toast(regionNewConversationNotice(baseName(next)), "header");
   };
   // 개발서버 requestRegionChange(planRegionChange) — 전국 변경 확인 · 같은 시·도 안 그대로 · 진행 중인 질문이 있으면 기준지역 변경 확인 · 그 밖에는 바로
   const request = (next: BaseRegion | null) => {
