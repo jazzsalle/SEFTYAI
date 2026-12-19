@@ -18,7 +18,10 @@ import type { WxBulletin, WxInfo } from "@/lib/wxBulletin";
 import { baseKey, baseName, basePilot, baseTarget, type BaseRegion } from "@/lib/baseRegion";
 import { detailIdOf, entityKey, objectIdOf, type RefLike } from "@/lib/mapRef";
 import { capDetailTabs, isClosable } from "@/lib/panelTabs";
-import { isFloodTrace } from "@/lib/floodTrace";
+import { floodTraceId, isFloodTrace } from "@/lib/floodTrace";
+import { eventIdOf, eventMapRef, mapPlace } from "@/lib/eventRef";
+import { nextFocusRequest } from "@/lib/mapMemory";
+import { useHeavyGeometry } from "@/components/map/useMapDecor";
 import { isPlanRef, planIdOf } from "@/lib/plan";
 import { riverIdOf, riverRef } from "@/lib/river";
 import { WX_ASK_EVENT, takeWxAsk, wxAskQuestion, type WxAskRequest } from "@/lib/wxAsk";
@@ -804,6 +807,8 @@ function Explore() {
   const answerKey = mapAnswerKey(mapScope, answered);
   // 바뀌면 지도에서 잰 것을 모두 지운다 — 새 대화 · 기준지역 · 고른 답(lib/measure measureResetKey)
   const measureKey = measureResetKey(convRound, baseK, mapScope.key);
+  // 큰 면만 못 받은 답은 그 묶음을 다시 받아 합친다(개발서버 useMapLayers — 무거운 묶음은 긴 제한시간)
+  const geoOf = useHeavyGeometry(mapScope.jobs, s.full);
   const mapData = useMemo(() => {
     const out: MapFeature[] = [];
     const seen = new Set<string>();
@@ -818,11 +823,12 @@ function Explore() {
         continue;
       }
       const refs = (f.raw?.result?.refs ?? []) as T3qRef[];
-      const feats = f.geo?.result?.features ?? [];
+      const geo = geoOf(jobId);
+      const feats = geo?.result?.features ?? [];
       // 도형을 아직 받는 중(geo 없음 — 서버가 답 직후 받아 저장한다)이면 실패가 아니라 불러오는 중
       if (refs.some((r) => r.map?.value)) {
-        if (!f.geo) loading = true;
-        else if (f.geo.status !== "SUCCESS" && f.geo.status !== "PARTIAL_SUCCESS") failed = true;
+        if (!geo || geo.heavy_failed) loading = true;
+        else if (geo.status !== "SUCCESS" && geo.status !== "PARTIAL_SUCCESS") failed = true;
       }
       // EXT-01 은 같은 key·value 를 한 번만 돌려준다(마지막 ref 로) — 같은 대상을 가리키는 ref 모두에 그 도형을 쓴다
       const byKV = new Map(feats.map((ft) => [`${ft.properties.key}|${ft.properties.value}`, ft]));
@@ -841,7 +847,7 @@ function Explore() {
       }
     }
     return { features: out, missing, missingItems, status: failed ? ("failed" as const) : loading ? ("loading" as const) : null };
-  }, [mapScope, s.full, s.jobs]);
+  }, [mapScope, s.full, s.jobs, geoOf]);
   const features = mapData.features;
   /*
    * 하천 상세의 [지도에서 보기]로 지도에 얹은 하천(개발서버 SidePanel extra · FUN-UFR-606001). 답이 가리킨 객체가 아니어도
@@ -874,7 +880,7 @@ function Explore() {
   const showOnMap = (jobId: string, ref?: string) => {
     setMapJob(jobId);
     setSelectedKey(ref ? `${jobId}:${ref}` : null);
-    setFocusToken((n) => n + 1);
+    setFocusToken(nextFocusRequest());
     setActive("map");
     setPanelOpen(true);
   };
@@ -884,12 +890,43 @@ function Explore() {
     setActive(t.key);
     setPanelOpen(true);
   };
+  /** 사건마다 마지막으로 눌렀을 때의 비교 조건 — 지도를 거쳐 말풍선에서 열어도 같은 비교 대상으로(개발서버 usePanel eventAsked) */
+  const eventCtx = useRef(new Map<string, Record<string, unknown> | null>());
+  /** 지도로 옮겨 갔으나 도형을 아직 못 받은 대상 — 끝내 없으면 상세를 연다 */
+  const [placing, setPlacing] = useState<{ jobId: string; ref: RefLike } | null>(null);
+  /** 위치가 있으면(받는 중 포함) 지도로 옮기고 true. 지도에 보일 수 없으면 아무것도 하지 않고 false */
+  const placeOnMap = (jobId: string, r: RefLike): boolean => {
+    const place = mapPlace(r, geoOf(jobId));
+    if (place === "no") return false;
+    // 같은 대상을 여러 ref 가 가리키면 지도에는 첫 ref 하나만 선다
+    const eid = entityKey(r);
+    const first = ((s.full[jobId]?.raw?.result?.refs ?? []) as T3qRef[]).find((q) => entityKey(q) === eid) ?? r;
+    showOnMap(jobId, first.ref);
+    setPlacing(place === "wait" ? { jobId, ref: r } : null);
+    return true;
+  };
   const x: ExploreApi = {
     openCitation: (c: Citation) => openTab({ key: `doc:${c.docId}:${c.page ?? ""}`, kind: "doc", title: c.title, citation: c }),
-    openDetail: (api, id, label, ctx) => openTab({ key: `d:${api}:${id}`, kind: "detail", title: label, detail: { api, id, label, ctx } }),
+    openDetail: (api, id, label, ctx, mapJob) => {
+      if (api !== "T3Q-10") return openTab({ key: `d:${api}:${id}`, kind: "detail", title: label, detail: { api, id, label, ctx } });
+      // 재난 사건 — 이름을 누른 것(mapJob)은 위치가 있으면 지도가 먼저다(개발서버 usePanel.openEvent)
+      if (ctx !== undefined) eventCtx.current.set(id, ctx);
+      const at = mapJob ? eventMapRef(id, (s.full[mapJob]?.raw?.result?.refs ?? []) as T3qRef[]) : null;
+      if (mapJob && at && placeOnMap(mapJob, at)) return;
+      const tab: PanelTab = { key: `d:${api}:${id}`, kind: "detail", title: label, detail: { api, id, label, ctx: eventCtx.current.get(id) ?? null } };
+      // 열려 있는 사건을 다른 답에서 다시 누르면 비교 조건만 그 답의 것으로 바꾼다
+      setTabs((p) => p.map((t) => (t.key === tab.key ? { ...t, detail: tab.detail } : t)));
+      openTab(tab);
+    },
     showOnMap: (jobId, ref) => showOnMap(jobId, ref),
-    openEntity: (jobId, r) => {
+    openEntity: (jobId, r, detail = false) => {
       const label = r.display_name ?? r.ref;
+      // 재난 사건 — 객체 상세가 아니라 사건 상세 탭이다
+      const eventId = eventIdOf(r);
+      if (eventId) {
+        if (!detail && placeOnMap(jobId, r)) return;
+        return x.openDetail("T3Q-10", eventId, r.display_name ?? eventId);
+      }
       // 계획지식은 지도 도형이 없다 — 지도 대신 계획지식 상세 탭(SCR-UNE-206002)을 바로 보인다(개발서버 usePanel.openEntity · 05e69d7)
       const planId = isPlanRef(r) ? planIdOf(r) : null;
       if (planId) return openTab({ key: `d:T3Q-17:${planId}`, kind: "detail", title: label, detail: { api: "T3Q-17", id: planId, label, entityType: "PLAN" } });
@@ -904,14 +941,13 @@ function Explore() {
         }
         return openTab({ key: `d:T3Q-16:${riverId}`, kind: "detail", title: label, detail: { api: "T3Q-16", id: riverId, label, ctx: { mapJob: jobId, mapRef: r.ref }, entityType: r.entity_type ?? "RIVER" } });
       }
-      // 개발서버 usePanel.openEntity — 탭은 만들되(열쇠가 없어도 — 상세 탭이 「지역 단위로 가리킨 것」을 알린다) 보이는 것은 지도
-      const id = detailIdOf(r);
-      // 침수흔적은 T3Q-15 에 없다 — 침수흔적 조회(T3Q-30)로(개발서버 a4cb228)
-      const apiId = isFloodTrace(r) ? "T3Q-30" : "T3Q-15";
-      const key = `d:${apiId}:${id ?? `${jobId}:${r.ref}`}`;
-      const tab: PanelTab = { key, kind: "detail", title: label, detail: { api: apiId, id: id ?? "", label, ctx: { mapJob: jobId, mapRef: r.ref }, entityType: r.entity_type ?? null } };
-      setTabs((p) => (p.some((t) => t.key === key) ? p : capDetailTabs([...p, tab], key)));
-      showOnMap(jobId, r.ref);
+      // 위치가 있으면 지도만 옮긴다 — 속성은 말풍선의 「상세 보기」를 눌러야 탭으로 선다(개발서버 usePanel.openEntity)
+      if (!detail && placeOnMap(jobId, r)) return;
+      // 침수흔적은 T3Q-15 에 없다 — 침수흔적 조회(T3Q-30)로(개발서버 a4cb228). 열쇠가 없어도 탭은 연다(상세 탭이 「지역 단위로 가리킨 것」을 알린다)
+      const trace = isFloodTrace(r);
+      const id = (trace ? floodTraceId(r) : null) ?? detailIdOf(r);
+      const apiId = trace ? "T3Q-30" : "T3Q-15";
+      openTab({ key: `d:${apiId}:${id ?? `${jobId}:${r.ref}`}`, kind: "detail", title: label, detail: { api: apiId, id: id ?? "", label, ctx: { mapJob: jobId, mapRef: r.ref }, entityType: r.entity_type ?? null } });
     },
     showRiverOnMap: (river) => {
       // 지금 지도가 그리는 답에 그 하천이 있으면 그것을 짚는다(같은 열쇠 river_code — lib/river riverRef)
@@ -924,7 +960,7 @@ function Explore() {
       const feature: MapFeature = { key: `${scope}:${ref.ref}`, ref: ref.ref, jobId: scope, entityType: "RIVER", displayName: ref.display_name, draw: null, precision: river.precision, geometry: river.geometry, eid, mapValue: ref.map.value, t3qRef: ref };
       setExtraRiver({ scope, feature });
       setSelectedKey(feature.key);
-      setFocusToken((n) => n + 1);
+      setFocusToken(nextFocusRequest());
       setActive("map");
       setPanelOpen(true);
     },
@@ -960,6 +996,17 @@ function Explore() {
     },
     askSuggested,
   };
+
+  // 지도로 옮겨 간 대상의 도형이 끝내 없으면 지도에 보일 것이 없다 — 상세를 연다(개발서버 MapPane noGeometryOpened). 그새 다른 탭·답으로 갔으면 빼앗지 않는다
+  const openEntityRef = useRef(x.openEntity);
+  openEntityRef.current = x.openEntity;
+  useEffect(() => {
+    if (!placing) return;
+    const place = mapPlace(placing.ref, geoOf(placing.jobId));
+    if (place === "wait") return;
+    setPlacing(null);
+    if (place === "no" && active === "map" && mapJob === placing.jobId) openEntityRef.current(placing.jobId, placing.ref, true);
+  }, [placing, geoOf, active, mapJob]);
 
   /**
    * 질문 현황에서 고름 — 그 질문 위치로(답변 생성 중인 대화 질문도 · 개발서버 selectAsk · FUN-UFR-301010). 브리핑 항목이면 그 항목(없으면 브리핑 묶음)으로.

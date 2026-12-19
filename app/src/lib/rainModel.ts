@@ -22,7 +22,7 @@ export interface RainWindow {
   scale: number[];
   basis: string;
   marks: { mm: number; text: string; kind: "adv" | "warn" }[];
-  /** 값이 오는가. 24시간은 T3Q-37 이 아직 주지 않아(T3Q 회신 대기) 탭을 비워 둔다 — 사용자 지시 2026-12-04. */
+  /** 값이 오는가 — 거짓이면 탭을 비워 둔다. */
   ready: boolean;
 }
 
@@ -60,11 +60,12 @@ export const RainWindows: Record<WinId, RainWindow> = {
     label: "24시간 누적",
     short: "24시간",
     key: "v24",
-    cap: 200,
-    scale: [0, 50, 100, 150, 200],
-    basis: "24시간 누적 강우는 준비 중입니다(T3Q 자료 대기)",
+    cap: 300,
+    scale: [0, 75, 150, 225, 300],
+    basis: "가장 가까운 관측소의 24시간 누적 강우 기준",
+    // 기상청 호우특보 기준은 3시간·12시간뿐이라 24시간에는 특보 눈금이 없다.
     marks: [],
-    ready: false,
+    ready: true,
   },
 };
 
@@ -112,7 +113,7 @@ export function viewPoints(points: RainPoint[], showPrv: boolean, win: RainWindo
     if (!recs.some(hasRain)) {
       nodata = noDataText(recs[0]);
     } else if (weakest(recs, win.key) == null) {
-      const r = recs.find((x) => x.v3 != null || x.v12 != null) ?? recs[0];
+      const r = recs.find(hasRain) ?? recs[0];
       nodata = noDataText(r, win);
     }
     out.push({ ...p, recs, kind: kindOf(recs), nodata });
@@ -245,7 +246,7 @@ export function fitBox(
   };
 }
 
-/** 119 신고 = 파랑, 공공시설 피해 = 갈색, 사유재산 피해 = 옅은 갈색, 자료 없음 = 무채색(그래프 빨강 금지 — 경보 눈금만 빨강) */
+/** 119 신고 = 파랑, 공공시설 피해 = 갈색, 사유재산 피해 = 옅은 갈색, 자료 없음 = 무채색 */
 export const KindColor: Record<RainKind, string> = { dmg: "#8a5a2b", prv: "#c4904f", "119": "#256ef4" };
 export const KindLabel: Record<RainKind, string> = { dmg: "공공시설 피해", prv: "사유재산 피해", "119": "119 신고" };
 

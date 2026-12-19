@@ -73,6 +73,13 @@
 .mp-bd { padding: 12px 14px 4px; }
 .mp-name { display: block; font-size: calc(16px * var(--fs-scale)); font-weight: 800; line-height: 1.4; color: #032a55; }
 .mp-name.none { color: #6d7882; font-weight: 600; }
+/* 이름 아래 덧줄 — 침수지도 구역의 빈도 · 면적(T3Q 값 그대로) */
+.mp-attrs { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 10px 0 2px; padding: 8px 10px; border-radius: 8px; background: #f4f6f9; font-size: calc(12.5px * var(--fs-scale)); }
+.mp-attrs > div { display: contents; }
+.mp-attrs dt { color: #58616a; font-weight: 600; }
+.mp-attrs dd { margin: 0; font-weight: 700; color: #1e2124; font-variant-numeric: tabular-nums; }
+/* 값이 아닌 상태 안내(정상 0건 · 미제공) — 이름 미제공과 같은 흐린 글 */
+.mp-attrs dd.none { color: #6d7882; font-weight: 500; }
 .mp-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .mp-bdg {
   display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 6px;
@@ -157,7 +164,6 @@
 .sw-pin { width: 11px; height: 15px; background: center / contain no-repeat; }
 .sw-line { width: 16px; height: 4px; border-radius: 2px; background: var(--s); box-shadow: 0 0 0 1.5px #fff, 0 0 0 2.5px rgba(30, 33, 36, 0.14); }
 .sw-area { width: 14px; height: 11px; border: 1.5px solid var(--s); border-radius: 2px; background: var(--f); }
-.sw-area.p-hatch { background: repeating-linear-gradient(135deg, var(--s) 0 1.2px, transparent 1.2px 4px); }
 .sw-area.p-dots { background: radial-gradient(circle, var(--s) 0.9px, transparent 1.1px) 0 0 / 4px 4px, var(--f); }
 .mlp-cnt { grid-row: span 2; font-size: calc(11.5px * var(--fs-scale)); color: #58616a; white-space: nowrap; }
 .mlp-cnt b { font-size: var(--fs-m); font-weight: 800; color: var(--c); margin-right: 1px; font-variant-numeric: tabular-nums; }
@@ -193,6 +199,10 @@
 .mlp-keys i { flex: none; display: inline-block; }
 .k-ring { width: 13px; height: 13px; border: 2px dashed #00b7f1; border-radius: 50%; }
 .k-box { width: 14px; height: 10px; border: 1.5px dashed #58616a; }
+/* 질의 위치 표식(행정구역 중심 · 위경도 지점) — 대상 목록 밖, 표식 설명에 둔다 */
+.k-mark { width: 11px; height: 15px; background: center / contain no-repeat; }
+/* 침수심 칸 — 지도의 등급 경계와 같은 검은 테. 연노랑 칸이 흰 바탕에 묻히지 않는다 */
+.k-depth { width: 14px; height: 10px; border-radius: 2px; border: 1px solid #000; box-sizing: border-box; }
 .k-bnd { width: 16px; height: 0; border-top: 2px dashed #5d6c8c; }
 .k-dim { width: 10px; height: 10px; border-radius: 50%; background: #063a74; opacity: 0.4; }
 /* 갈래가 하나뿐인 범례 줄 — 누를 수 없으니 손가락 모양·흐림을 거둔다(개발서버 e9f6fd2) */
@@ -209,20 +219,6 @@
 
 /* 범례 (지도 아래 · 읽기 전용 · 표시된 종류만 · 넘치면 줄바꿈)
    바탕·테두리·여백은 감싸는 쪽(지도 아래 띠)이 정한다 — 여기서는 줄 배치만. */
-.sa-map-legend { display: flex; align-items: center; gap: 6px 16px; min-width: 0; font-size: calc(14px * var(--fs-scale)); color: #1e2124; }
-.sa-map-legend > b { flex: none; font-size: var(--fs-s); font-weight: 700; }
-.sa-map-legend ul { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin: 0; padding: 0; list-style: none; }
-.sa-lg-item { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-.sa-lg-item > i { flex: none; display: inline-block; }
-.sa-lg-pin { width: 15px; height: 20px; background: center / contain no-repeat; }
-.sa-lg-line { width: 20px; height: 4px; border-radius: 2px; background: var(--c); box-shadow: 0 0 0 1.5px #fff, 0 0 0 2.5px rgba(30, 33, 36, 0.16); }
-.sa-lg-area { width: 16px; height: 12px; border: 2px solid var(--c); border-radius: 2px; background: var(--f); }
-.sa-lg-area.hatch { background: repeating-linear-gradient(135deg, var(--c) 0 1.5px, transparent 1.5px 5px); }
-.sa-lg-ring { width: 16px; height: 16px; border: 2px dashed #00b7f1; border-radius: 50%; background: rgba(255, 255, 255, 0.6); }
-.sa-lg-box { width: 16px; height: 12px; border: 1.5px dashed #464c53; }
-.sa-lg-bnd { width: 20px; height: 0; border-top: 2px dashed #5d6c8c; }
-.sa-lg-dim { opacity: 0.45; }
-.sa-lg-note { color: #464c53; font-size: var(--fs-xs); }
 
 
 /* ── 개발 서버 MapPane 이식(2026-11-06) — 치수는 개발 서버 rem × 10 = px ── */
@@ -536,6 +532,8 @@
 .rain-fmk { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; font-size: var(--fs-xs); }
 .rain-fmk span { display: inline-flex; align-items: center; gap: 4px; }
 .rain-fmk i { display: inline-block; width: 14px; height: 12px; border-radius: 2px; }
+/* 침수심 칸 — 지도의 등급 경계와 같은 검은 테(lib/floodDepth) */
+.rain-fm-k { border: 1px solid #000; box-sizing: border-box; }
 .rain-rk { display: flex; flex-direction: column; gap: 2px; }
 .rain-rk span { color: #464c53; font-size: var(--fs-xs); }
 .rain-rk small { margin-left: 4px; font-size: inherit; color: #6d7580; }

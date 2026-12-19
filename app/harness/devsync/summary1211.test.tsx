@@ -437,7 +437,7 @@ describe("답 카드(AnswerCard) — summary 연결", () => {
     expect(container.querySelector(".sm-card")).not.toBeNull();
     expect(screen.queryByTestId("case-cards")).toBeNull();
     fireEvent.click(screen.getAllByRole("button", { name: "2020년 7.23.~25. 호우, 강풍, 풍랑" })[0]);
-    expect(x.openDetail).toHaveBeenCalledWith("T3Q-10", "T10107-20200723-0001", "2020년 7.23.~25. 호우, 강풍, 풍랑", QC);
+    expect(x.openDetail).toHaveBeenCalledWith("T3Q-10", "T10107-20200723-0001", "2020년 7.23.~25. 호우, 강풍, 풍랑", QC, "job-s");
     await waitFor(() => expect(calls.some((c) => c.api === "T3Q-15")).toBe(true));
   });
 

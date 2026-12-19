@@ -184,14 +184,13 @@ describe("RainSlider — 단추 · 요청 · 안내 창", () => {
 });
 
 describe("RainSlider — 막대", () => {
-  it("3시간 탭·특보 눈금, 올리면 켜진 곳·119 신고 · 24시간 탭은 「준비 중」으로 막힘 · 화면 글은 한국어만", async () => {
+  it("3시간 탭·특보 눈금, 올리면 켜진 곳·119 신고 · 24시간 탭도 열림 · 화면 글은 한국어만", async () => {
     const { container } = await openYc();
     const sum = () => container.querySelector(".rain-sum")!.textContent!;
     expect(screen.getByRole("button", { name: "3시간" }).getAttribute("aria-pressed")).toBe("true");
     const d24 = screen.getByRole("button", { name: /^24시간/ }) as HTMLButtonElement;
-    expect(d24.disabled).toBe(true);
-    expect(d24.textContent).toContain("준비 중");
-    expect(d24.title).toBe("24시간 누적 강우는 T3Q 자료가 오면 엽니다.");
+    expect(d24.disabled).toBe(false);
+    expect(d24.textContent).not.toContain("준비 중");
     expect(container.textContent).toContain("호우주의보 60mm");
     expect(container.textContent).toContain("호우경보 90mm");
     expect(sum()).toContain("켜진 곳 0곳");
@@ -257,7 +256,7 @@ describe("RainSlider — 점 카드(①~⑤) · 과거 피해 상세", () => {
     expect(pick()).toContain("재난 기간 합계 281mm");
     expect(pick()).toContain("119 신고 1건");
     expect(pick()).toContain("공공시설 피해 1건 — 망정우로지 구거");
-    expect(pick()).toContain("준비 중"); // 최대 24시간
+    expect(pick()).not.toContain("준비 중"); // 최대 24시간 — T3Q v1.1
     // [과거 피해 상세] — 첫 기록(2024.7)
     fireEvent.click(screen.getAllByRole("button", { name: "과거 피해 상세" })[0]);
     expect(screen.getByRole("heading", { name: "과거 피해 상세" })).toBeTruthy();

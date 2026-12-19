@@ -3,8 +3,8 @@
  * 지도 — VWorld 배경지도 + VWorld 행정경계(WMS) + T3Q 공간정보만 그린다.
  *
  * - 그리는 도형은 T3Q `POST /spatial-objects/geometry`(EXT-01) 응답 geometry 그대로(EPSG:4326 → 3857 투영만).
- *   좌표 추정·ID 파싱은 하지 않는다. 선·면이 화면에서 너무 작으면 그 도형 위의 대표점(선 중간·면 안쪽 점)에
- *   핀을 함께 그려 보이게 한다 — 받은 도형에서 구한 점이다.
+ *   좌표 추정은 하지 않는다. 상세 보기가 있는 선·면은 그 도형 위의 대표점(선 중간·면 안쪽 점)에
+ *   핀을 함께 세운다(mapStyle pinOnShape) — 받은 도형에서 구한 점이다.
  * - 이름은 T3Q display_name 그대로. 위치 정밀도(precision)가 행정구역 중심이면 점선 원으로 «근사 위치» 표시.
  * - 행정경계는 VWorld WMS. 실패하면 경계 없이 배경지도만 보인다.
  * - 배경지도 VWorld WMTS 가 연속 실패하면 개발서버 MapPane 처럼 대체 지도 없이 회색 바탕에 알림 「배경지도를 불러오지 못했습니다.」
@@ -25,7 +25,7 @@
  */
 import "./map.css";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { keepView, keptView } from "@/lib/mapMemory";
+import { keepView, keptView, takeFocusRequest } from "@/lib/mapMemory";
 import { createPortal } from "react-dom";
 import OlMap from "ol/Map";
 import View from "ol/View";
@@ -58,9 +58,12 @@ import type { RegionId } from "@/lib/contract/agent";
 import { REGIONS } from "@/lib/config";
 import { CLUSTER_UNTIL_ZOOM, SYMBOL_NAMES, type RefLike, centerLabel, clusterPoints, coreIndices, focusZoomOf, pointZoom, symbolOf } from "@/lib/mapRef";
 import {
-  MAP_COLOR, PIN, approxLevel, entityTypeKo, isRangePrecision, lookOf, matchFilter, pinDataUri, precisionKo, rgba, shade,
-  type LegendEntry, type Look,
+  MARKER, approxLevel, isRangePrecision, lookOf, markerRefOf, matchFilter, pinOnShape, precisionKo, rgba, typeLabelOf,
+  type LegendEntry, type Look, type MarkerIcon, type MarkerState,
 } from "./mapStyle";
+import { MARKER_ART_SCALE, markerUrl } from "./markerArt";
+import { DepthLineColor, DepthLineWeight } from "@/lib/floodDepth";
+import type { MapFact } from "@/lib/floodMapFacts";
 import MapPopup from "./MapPopup";
 import { sigunguShapes } from "../summary/MapSummary";
 import MapBrowserEvent from "ol/MapBrowserEvent";
@@ -113,6 +116,10 @@ export interface MapFeature {
   mapValue?: string | null;
   /** 받은 ref 그대로 — 말풍선 상세 유무(T3Q-15)·요약 이름 누르기가 쓴다 */
   t3qRef?: RefLike;
+  /** T3Q 분류(한눈 요약 · T3Q-05) — 세부 종류·표식 기호. 없으면 대분류 표식 */
+  category?: string | null;
+  /** 침수심 칠 색(침수지도 등급 · 침수흔적 단계 — lib/floodDepth). 없으면 갈래 색 */
+  depthColor?: string | null;
 }
 export interface MapLayers { boundary: boolean; features: boolean }
 export const DEFAULT_LAYERS: MapLayers = { boundary: true, features: true };
@@ -151,6 +158,8 @@ interface Props {
   /** 말풍선 「상세 보기」 — detailOf 가 참일 때만 눌린다(상세 없음이면 회색) */
   detailOf?: (f: MapFeature) => Promise<boolean>;
   onDetail?: (f: MapFeature) => void;
+  /** 말풍선 이름 아래 덧줄(침수지도 구역의 빈도 · 면적) */
+  facts?: readonly MapFact[] | null;
   /** 답이 가리켰으나 도형을 못 받은 대상 수(지도 대체정보에 적는다) */
   missing?: number;
   /** 그 대상들(이름·종류) — 지도 대체정보에 「· 공간정보 없음」으로 적는다(개발서버 MapAlt) */
@@ -193,12 +202,10 @@ interface Rec {
   mf: MapFeature;
   kind: Kind;
   entry: LegendEntry;
-  /** 범례 항목 + 이름 낱말로 고른 세부 종류·기호 */
+  /** 범례 항목 + T3Q 분류로 고른 세부 종류·기호 */
   look: Look;
   /** 대표점 — 점이면 그 점, 선은 길이 중간, 면은 안쪽 점 (라벨·축소 핀 자리) */
   anchor: Point;
-  /** 도형 범위의 긴 변 (지도 단위) */
-  size: number;
   approx: 0 | 1 | 2;
   /** bbox 계열 — 범위 사각형 */
   range: boolean;
@@ -207,11 +214,14 @@ interface Rec {
 }
 
 const FONT = `"Pretendard GOV", "Noto Sans KR", "Malgun Gothic", sans-serif`;
-/** 핀 폭(px) — 기본 · 호버 · 선택(커진 핀) · 흐림 */
-const PIN_W: Record<St, number> = { dim: 24, base: 30, hover: 32, sel: 40 };
+/** 상태별 표식 그림 — 흐림은 기본 그림을 옅게 */
+const ART: Record<St, MarkerState> = { dim: "default", base: "default", hover: "hover", sel: "selected" };
+/** 배지 가운데 — 꼬리 끝에서 위로(px) · 집은 표시 고리의 반지름(px) */
+const BADGE_UP = 22;
+const HELD_R = 19;
+const RING = "#00B7F1";
+const LABEL_INK = "#032A55";
 const Z: Record<St, number> = { dim: 10, base: 20, hover: 30, sel: 40 };
-/** 선·면이 이 픽셀보다 작게 보이면 대표점에 핀을 함께 그림 */
-const SMALL_PX = 22;
 /** 이 해상도(m/px)보다 확대됐을 때만 상시 이름표 (≈ 줌 12.6) */
 const LABEL_MAX_RES = 25;
 /** 맞출 대상 도형이 아직 없을 때 기다리는 시간 */
@@ -240,21 +250,6 @@ function pattern(k: string, size: number, draw: (g: CanvasRenderingContext2D) =>
   return out;
 }
 
-/** 빗금 채움 (Figma map_area — 위험·취약지역). strong = 호버·선택 */
-function hatch(color: string, strong = false): CanvasPattern | string {
-  return pattern(`h|${color}|${strong ? 1 : 0}`, 10, (g) => {
-    g.fillStyle = rgba(color, strong ? 0.16 : 0.08);
-    g.fillRect(0, 0, 10, 10);
-    g.strokeStyle = rgba(color, strong ? 0.75 : 0.55);
-    g.lineWidth = 1.5;
-    g.beginPath();
-    g.moveTo(-2, 12); g.lineTo(12, -2);
-    g.moveTo(-2, 2); g.lineTo(2, -2);
-    g.moveTo(8, 12); g.lineTo(12, 8);
-    g.stroke();
-  }, rgba(color, 0.14));
-}
-
 /** 점무늬 채움 (침수지도 구역) */
 function dots(color: string, strong = false): CanvasPattern | string {
   return pattern(`d|${color}|${strong ? 1 : 0}`, 10, (g) => {
@@ -269,16 +264,14 @@ function dots(color: string, strong = false): CanvasPattern | string {
   }, rgba(color, 0.14));
 }
 
-/** 핀 (+ 근사 위치 점선 원 · 호버/선택 후광 · 선택 바닥 고리). onAnchor = 선·면의 대표점에 그림 */
 /** 집어 둔 대상의 색 — 개발 서버 map-pin--held(#0b50d0) */
 const HELD = "#0b50d0";
 
-function pinStyles(look: Look, st: St, approx: 0 | 1 | 2, onAnchor: boolean, held = false): Style[] {
-  const e = look.entry;
-  const k = `p|${e.id}|${look.glyph}|${st}|${approx}|${onAnchor ? 1 : 0}|${held ? 1 : 0}`;
+/** 표식(+ 근사 위치 점선 원 · 집은 표시 고리). 고른 링·바닥 그림자는 선택 그림 안에 있다. onAnchor = 선·면의 대표점에 그림 */
+function pinStyles(icon: MarkerIcon, st: St, approx: 0 | 1 | 2, onAnchor: boolean, held = false): Style[] {
+  const k = `p|${icon}|${st}|${approx}|${onAnchor ? 1 : 0}|${held ? 1 : 0}`;
   const hit = styleCache.get(k);
   if (hit) return hit;
-  const w = PIN_W[st];
   const z = Z[st];
   const geometry = onAnchor ? anchorOf : undefined;
   const out: Style[] = [];
@@ -288,46 +281,26 @@ function pinStyles(look: Look, st: St, approx: 0 | 1 | 2, onAnchor: boolean, hel
       zIndex: z,
       image: new CircleStyle({
         radius: approx === 2 ? 28 : 20,
-        fill: new Fill({ color: st === "dim" ? "rgba(255,255,255,0.18)" : rgba(MAP_COLOR.ring, 0.1) }),
-        stroke: new Stroke({ color: st === "dim" ? rgba(MAP_COLOR.ring, 0.45) : MAP_COLOR.ring, width: 2.5, lineDash: [5, 4] }),
-      }),
-    }));
-  }
-  if (st === "sel") {
-    // 바닥 고리 — 핀 끝이 가리키는 자리
-    out.push(new Style({
-      geometry,
-      zIndex: z,
-      image: new CircleStyle({ radius: 9, fill: new Fill({ color: rgba(e.pin, 0.22) }), stroke: new Stroke({ color: "#fff", width: 2 }) }),
-    }));
-  }
-  if (st === "hover" || st === "sel") {
-    out.push(new Style({
-      geometry,
-      zIndex: z + 1,
-      image: new CircleStyle({
-        radius: st === "sel" ? 27 : 21,
-        displacement: [0, w * PIN.headK],
-        fill: new Fill({ color: rgba(e.pin, st === "sel" ? 0.2 : 0.14) }),
-        stroke: st === "sel" ? new Stroke({ color: rgba(e.pin, 0.5), width: 1.5 }) : undefined,
+        fill: new Fill({ color: st === "dim" ? "rgba(255,255,255,0.18)" : rgba(RING, 0.1) }),
+        stroke: new Stroke({ color: st === "dim" ? rgba(RING, 0.45) : RING, width: 2.5, lineDash: [5, 4] }),
       }),
     }));
   }
   if (held) {
-    // 집은 것 — 핀 머리에 파랑 고리. 고름은 하나(지금 보는 것), 집음은 여럿(질문에 딸려 갈 것)이라 얼굴을 달리한다
+    // 집은 것 — 배지에 파랑 고리. 고름은 하나(지금 보는 것), 집음은 여럿(질문에 딸려 갈 것)이라 얼굴을 달리한다
     out.push(new Style({
       geometry,
       zIndex: z + 3,
-      image: new CircleStyle({ radius: Math.round(w * 0.62), displacement: [0, w * PIN.headK], stroke: new Stroke({ color: HELD, width: 3 }) }),
+      image: new CircleStyle({ radius: HELD_R, displacement: [0, BADGE_UP], stroke: new Stroke({ color: HELD, width: 3 }) }),
     }));
   }
   out.push(new Style({
     geometry,
     zIndex: z + 2,
     image: new Icon({
-      src: pinDataUri({ pin: e.pin, glyph: look.glyph, shape: e.shape }),
-      anchor: [0.5, PIN.tipY],
-      scale: w / PIN.srcW,
+      src: markerUrl(icon, ART[st]),
+      anchor: [MARKER.tipX / MARKER.w, MARKER.tipY / MARKER.h],
+      scale: 1 / MARKER_ART_SCALE,
       opacity: st === "dim" ? 0.5 : 1,
     }),
   }));
@@ -335,11 +308,12 @@ function pinStyles(look: Look, st: St, approx: 0 | 1 | 2, onAnchor: boolean, hel
   return out;
 }
 
+/** 선 — 화면설계 map_line(1.5px + 흰 띠 5px, 고르면 2.5px) */
 function lineStyles(e: LegendEntry, st: St, range: boolean, held = false): Style[] {
   const k = `l|${e.id}|${st}|${range ? 1 : 0}|${held ? 1 : 0}`;
   const hit = styleCache.get(k);
   if (hit) return hit;
-  const w = st === "dim" ? 2.5 : st === "base" ? 4 : st === "hover" ? 5 : 6;
+  const w = st === "sel" ? 2.5 : st === "hover" ? 2 : 1.5;
   const z = Z[st];
   const cap = { lineCap: "round", lineJoin: "round" } as const;
   const out: Style[] = [];
@@ -353,42 +327,37 @@ function lineStyles(e: LegendEntry, st: St, range: boolean, held = false): Style
     zIndex: z + 2,
     stroke: new Stroke({ color: st === "dim" ? rgba(c, 0.5) : c, width: w, lineDash: range || held ? [8, 6] : undefined, ...cap }),
   }));
-  // 물길은 가운데 밝은 줄 — 흐르는 물처럼
-  if (st !== "dim" && !range && (e.id === "river" || e.id === "floodTrace")) {
-    out.push(new Style({ zIndex: z + 3, stroke: new Stroke({ color: rgba(shade(e.stroke, 0.55), 0.9), width: Math.max(1, w * 0.3), lineDash: [10, 8], ...cap }) }));
-  }
   styleCache.set(k, out);
   return out;
 }
 
 function areaFill(e: LegendEntry, st: St): CanvasPattern | string {
   if (st === "dim") return rgba(e.stroke, 0.05);
-  const strong = st !== "base";
-  const pat = e.pattern ?? (e.hatch ? "hatch" : "soft");
-  if (pat === "hatch") return hatch(e.stroke, strong);
-  if (pat === "dots") return dots(e.stroke, strong);
-  return e.fill;
+  return e.pattern === "dots" ? dots(e.stroke, st !== "base") : e.fill;
 }
 
-function areaStyles(e: LegendEntry, st: St, range: boolean, held = false): Style[] {
-  const k = `a|${e.id}|${st}|${range ? 1 : 0}|${held ? 1 : 0}`;
+/** 면 — depth 를 주면 침수심 색으로 칠하고 등급 경계를 검은 가는 선으로(행정안전부 고시). 흰 띠는 고른 때만 — 이웃 등급과 맞닿은 경계가 벌어지지 않게 */
+function areaStyles(e: LegendEntry, st: St, range: boolean, held = false, depth?: string | null): Style[] {
+  const k = `a|${e.id}|${st}|${range ? 1 : 0}|${held ? 1 : 0}|${depth ?? ""}`;
   const hit = styleCache.get(k);
   if (hit) return hit;
-  const w = st === "dim" ? 1.5 : st === "base" ? 2.2 : st === "hover" ? 3 : 3.5;
+  const sel = st === "sel";
+  const w = depth ? (sel ? 2.5 : DepthLineWeight) : st === "dim" ? 1.5 : st === "base" ? 2.2 : st === "hover" ? 3 : 3.5;
   const z = Z[st];
   const dash = range || held ? [8, 6] : undefined;
   const out: Style[] = [];
+  const line = depth ? DepthLineColor : e.stroke;
   if (held) out.push(new Style({ zIndex: z, stroke: new Stroke({ color: rgba(HELD, 0.28), width: w + 10, lineJoin: "round" }) }));
-  if (st === "sel") out.push(new Style({ zIndex: z, stroke: new Stroke({ color: rgba(e.stroke, 0.26), width: w + 10, lineJoin: "round" }) }));
-  if (st !== "dim") out.push(new Style({ zIndex: z + 1, stroke: new Stroke({ color: "rgba(255,255,255,0.9)", width: w + 3, lineJoin: "round" }) }));
+  if (sel) out.push(new Style({ zIndex: z, stroke: new Stroke({ color: rgba(line, 0.26), width: w + 10, lineJoin: "round" }) }));
+  if (depth ? sel || held : st !== "dim") out.push(new Style({ zIndex: z + 1, stroke: new Stroke({ color: "rgba(255,255,255,0.9)", width: w + 3, lineJoin: "round" }) }));
   // 무늬 없는 면은 호버·선택 때 한 겹 더 채워 진하게
-  if ((st === "sel" || st === "hover") && !(e.pattern ?? (e.hatch ? "hatch" : ""))) {
-    out.push(new Style({ zIndex: z + 1, fill: new Fill({ color: rgba(e.stroke, st === "sel" ? 0.14 : 0.08) }) }));
+  if (!depth && (sel || st === "hover") && e.pattern !== "dots") {
+    out.push(new Style({ zIndex: z + 1, fill: new Fill({ color: rgba(e.stroke, sel ? 0.14 : 0.08) }) }));
   }
   out.push(new Style({
     zIndex: z + 2,
-    fill: new Fill({ color: areaFill(e, st) }),
-    stroke: new Stroke({ color: held ? HELD : st === "dim" ? rgba(e.stroke, 0.45) : e.stroke, width: w, lineDash: dash, lineJoin: "round" }),
+    fill: new Fill({ color: depth ? rgba(depth, sel ? 0.75 : st === "dim" ? 0.25 : 0.6) : areaFill(e, st) }),
+    stroke: new Stroke({ color: held ? HELD : st === "dim" ? rgba(line, 0.45) : line, width: w, lineDash: dash, lineJoin: "round" }),
   }));
   styleCache.set(k, out);
   return out;
@@ -407,7 +376,7 @@ function labelStyle(text: string): Style {
     text: new Text({
       text,
       font: `700 ${scaledPx(12, sc)}px ${FONT}`,
-      fill: new Fill({ color: MAP_COLOR.navyDk }),
+      fill: new Fill({ color: LABEL_INK }),
       stroke: new Stroke({ color: "rgba(255,255,255,0.96)", width: 4 }),
       textBaseline: "top",
       offsetY: 7,
@@ -472,7 +441,7 @@ function toOlFeatures(mf: MapFeature): Feature[] {
   } catch {
     return []; // 읽을 수 없는 도형은 그리지 않는다
   }
-  const look = lookOf(mf.entityType, mf.displayName);
+  const look = lookOf(mf.entityType, mf.category, mf.t3qRef ? markerRefOf(mf.t3qRef) : null);
   const entry = look.entry;
   const approx = approxLevel(mf.precision);
   const range = isRangePrecision(mf.precision);
@@ -490,7 +459,7 @@ function toOlFeatures(mf: MapFeature): Feature[] {
     }
     const f = new Feature({ geometry: part });
     f.setId(`${mf.key}#${out.length}`);
-    recs.set(f, { mf, kind, entry, look, anchor, size: Math.max(getWidth(ext), getHeight(ext)), approx, range, primary: out.length === 0 });
+    recs.set(f, { mf, kind, entry, look, anchor, approx, range, primary: out.length === 0 });
     out.push(f);
   }
   return out;
@@ -567,7 +536,8 @@ export default function MapView(p: Props) {
     const P0 = propsRef.current;
     const r0 = REGIONS[P0.region] ?? REGIONS.national;
     // 패널을 접었다 편 것 — 같은 답이면 보던 자리 그대로(lib/mapMemory)
-    const kept = keptView(viewKey(P0));
+    // 접어 둔 동안 이름·[지도에서 보기]를 눌렀으면 그 이동이 먼저다 — 적어 둔 자리를 되살리지 않는다
+    const kept = takeFocusRequest(P0.focusToken) ? null : keptView(viewKey(P0));
     restored.current = !!kept;
 
     // ── 배경지도: VWorld WMTS (일반·영상+하이브리드) · 실패하면 대체 없이 회색 바탕 + 알림(개발서버)
@@ -662,14 +632,14 @@ export default function MapView(p: Props) {
     const clustered = new Set<string>();
     /** 이름표 글 — 행정구역 중심점이면 그 지역 이름 */
     const nameOf = (r: Rec) => centerLabel(r.mf.displayName, r.mf.precision, r.mf.mapValue, propsRef.current.adminNames ?? EMPTY_NAMES);
-    /** 선·면의 대표점에 핀을 세우는가 — 선택·draw=pin·화면에서 너무 작음 */
-    const anchorPinned = (r: Rec, st: St, res: number) => r.primary && (st === "sel" || r.mf.draw === "pin" || r.size / res < SMALL_PX);
+    /** 선·면의 대표점에 핀을 세우는가 — 상세 보기가 있는 대상에만(개발서버 12-15 결정). 침수흔적 묶음·침수지도 구역·추정 구역은 면만 */
+    const anchorPinned = (r: Rec) => r.primary && pinOnShape(r.mf.entityType, r.mf.t3qRef ? markerRefOf(r.mf.t3qRef) : null);
     const area = new VectorLayer({
       source: src,
       zIndex: 20,
       style: (f) => {
         const r = recs.get(f);
-        return r?.kind === "area" && shownRec(r) ? areaStyles(r.entry, stateOf(r), r.range, heldRec(r)) : undefined;
+        return r?.kind === "area" && shownRec(r) ? areaStyles(r.entry, stateOf(r), r.range, heldRec(r), r.mf.depthColor) : undefined;
       },
     });
     const line = new VectorLayer({
@@ -683,13 +653,13 @@ export default function MapView(p: Props) {
     const pin = new VectorLayer({
       source: src,
       zIndex: 22,
-      style: (f, res) => {
+      style: (f) => {
         const r = recs.get(f);
         // 요약 보기 중에는 핀 없이 도형(하천 띠)만
         if (!r || !shownRec(r) || propsRef.current.summaryOn || clustered.has(r.mf.key)) return undefined;
         const st = stateOf(r);
-        if (r.kind === "point") return pinStyles(r.look, st, r.approx, false, heldRec(r));
-        if (anchorPinned(r, st, res)) return pinStyles(r.look, st, r.approx, true, heldRec(r));
+        if (r.kind === "point") return pinStyles(r.look.icon, st, r.approx, false, heldRec(r));
+        if (anchorPinned(r)) return pinStyles(r.look.icon, st, r.approx, true, heldRec(r));
         return undefined;
       },
     });
@@ -724,7 +694,7 @@ export default function MapView(p: Props) {
     const tip = new Overlay({ element: tipEl, positioning: "bottom-center", offset: [0, -16], stopEvent: false });
     const popBox = document.createElement("div");
     popBox.className = "sa-map-pop";
-    const pop = new Overlay({ element: popBox, positioning: "bottom-center", offset: [0, -Math.round(PIN_W.sel * PIN.topK + 8)], stopEvent: true });
+    const pop = new Overlay({ element: popBox, positioning: "bottom-center", offset: [0, -(MARKER.tipY - MARKER.topSelected + 8)], stopEvent: true });
     m.addOverlay(tip);
     m.addOverlay(pop);
 
@@ -744,8 +714,8 @@ export default function MapView(p: Props) {
         meta.className = "meta";
         const dot = document.createElement("i");
         dot.setAttribute("aria-hidden", "true");
-        // 세부 종류(지하차도 등 — 받은 이름 낱말)가 있으면 그것, 없으면 받은 유형(개발 서버 툴팁)
-        meta.append(dot, r.look.sub?.label ?? entityTypeKo(r.mf.entityType));
+        // 세부 종류(지하차도 등 — T3Q 분류)가 있으면 그것, 없으면 받은 유형(개발 서버 툴팁)
+        meta.append(dot, r.look.sub?.label ?? typeLabelOf(r.mf.entityType, r.look));
         const pk = precisionKo(r.mf.precision);
         if (pk) {
           const s = document.createElement("span");
@@ -1045,7 +1015,7 @@ export default function MapView(p: Props) {
         byKey.forEach((fs, key) => {
           const r = recs.get(fs[0]);
           if (!r || !shownRec(r) || key === P.selectedKey || heldRec(r)) return;
-          if (r.kind !== "point" && !anchorPinned(r, stateOf(r), res)) return;
+          if (r.kind !== "point" && !anchorPinned(r)) return;
           free.push({ key, c: r.anchor.getCoordinates() });
         });
         for (const g of clusterPoints(free.map((p) => ({ x: p.c[0] / res, y: p.c[1] / res })))) {
@@ -1079,9 +1049,10 @@ export default function MapView(p: Props) {
         next.set(mf.key, fs);
         all.push(...fs);
       }
+      const same = next.size === byKey.size && [...next.keys()].every((k) => byKey.has(k));
       byKey = next;
-      // 답이 바뀌면 「가까이 보는 중」을 푼다(개발서버 layers.objects → setNearId(null))
-      setNearKey(null);
+      // 답이 바뀌면 「가까이 보는 중」을 푼다(개발서버 layers.objects → setNearId(null)). 같은 대상에 분류·침수심 색만 늦게 온 것이면 그대로
+      if (!same) setNearKey(null);
       src.clear(true);
       src.addFeatures(all);
       if (hoverKey && !next.has(hoverKey)) hoverKey = null;
@@ -1502,6 +1473,7 @@ export default function MapView(p: Props) {
     if (!first && focusSeen.current?.token === p.focusToken) return;
     focusSeen.current = { token: p.focusToken };
     if (p.focusToken === undefined || (first && restored.current)) return;
+    takeFocusRequest(p.focusToken);
     // 같은 대상을 다시 보여 달라고 하면 닫아 둔 말풍선도 다시 연다
     closedRef.current = null;
     setClosedKey(null);
@@ -1659,6 +1631,7 @@ export default function MapView(p: Props) {
               onZoom={() => (nearKey === selFeature.key ? api.current?.fitAll() : api.current?.zoomTo(selFeature.key))}
               onDetail={p.onDetail && p.detailOf ? () => p.onDetail?.(selFeature) : undefined}
               detail={detail?.key === selFeature.key ? detail.v : "checking"}
+              facts={p.facts}
             />,
             popEl,
           )}

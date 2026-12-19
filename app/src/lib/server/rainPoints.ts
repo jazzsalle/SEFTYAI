@@ -77,6 +77,8 @@ interface Acc {
   v1: number | null;
   v3: number | null;
   v12: number | null;
+  v24: number | null;
+  v24Gaps: number | null;
   total: number | null;
   nullReason: string | null;
   pub: RainPub[];
@@ -122,7 +124,8 @@ function addRain(rec: Acc, item: Json, stations: Map<string, RainStation>) {
 
   const v3 = num(rain?.max_3h_mm);
   const v12 = num(rain?.max_12h_mm);
-  if (v3 == null && v12 == null) {
+  const v24 = num(rain?.max_24h_mm);
+  if (v3 == null && v12 == null && v24 == null) {
     rec.nullReason ??= str(rain?.null_reason) ?? "NO_OBSERVATION";
     return;
   }
@@ -136,6 +139,11 @@ function addRain(rec: Acc, item: Json, stations: Map<string, RainStation>) {
   rec.v1 = minOf(rec.v1, num(rain?.max_1h_mm));
   rec.v3 = minOf(rec.v3, v3);
   rec.v12 = minOf(rec.v12, v12);
+  // 빈 시간 수는 고른 24시간 값의 것을 함께 둔다 — 다른 기록의 것을 붙이지 않는다
+  if (v24 != null && (rec.v24 == null || v24 < rec.v24)) {
+    rec.v24 = v24;
+    rec.v24Gaps = long(rain?.max_24h_missing_hours);
+  }
   rec.total = minOf(rec.total, num(rain?.total_mm));
 }
 
@@ -159,8 +167,8 @@ function toRec(a: Acc): RainRec {
     v1: a.hasRain ? a.v1 : null,
     v3: a.hasRain ? a.v3 : null,
     v12: a.hasRain ? a.v12 : null,
-    // T3Q-37 이 아직 주지 않는다 — 비워 둔다(T3Q 회신 대기)
-    v24: null,
+    v24: a.hasRain ? a.v24 : null,
+    v24Gaps: a.hasRain ? a.v24Gaps : null,
     total: a.hasRain ? a.total : null,
     // 값이 하나라도 있으면 까닭을 비운다 — 「강우 자료 없음」이 아니다
     nullReason: a.hasRain ? null : a.nullReason,
@@ -202,7 +210,7 @@ export function buildRainPoints(items: readonly unknown[], region: RainRegion, t
     if (!rec) {
       rec = {
         eventId, event: str(ev?.name) ?? "재난 이름 없음", from: str(ev?.started_on), to: str(ev?.ended_on),
-        stationId: null, station: null, hasRain: false, v1: null, v3: null, v12: null, total: null, nullReason: null,
+        stationId: null, station: null, hasRain: false, v1: null, v3: null, v12: null, v24: null, v24Gaps: null, total: null, nullReason: null,
         pub: [], hasPrv: false, prvN: 0, prvKinds: new Map(), fire: [],
       };
       place.recs.set(key, rec);

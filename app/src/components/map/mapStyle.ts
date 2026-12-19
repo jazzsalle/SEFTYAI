@@ -1,147 +1,346 @@
 /**
- * 지도 표식 정의 — 범례(LEGEND) · 핀 그림 · T3Q 코드의 한글 이름.
+ * 지도 표식 정의 — 범례(LEGEND) · 표식 종류 고르기 · T3Q 코드의 한글 이름.
  *
- * - DOM·OpenLayers 를 쓰지 않는다 → 범례 컴포넌트(서버 렌더 가능)와 MapView 가 함께 쓴다.
- * - 색: 남색 중심 · 외수(하천·침수흔적) 파랑 · 내수(침수지도 구역) 보라 · 계획 청록 · 위험·취약 초록(사용자 지시 2026-11-02).
- *   빨강 계열은 쓰지 않는다.
- * - 표식 모양: 물방울 핀(장소) · 말풍선 배지(사례) + 흰 기호. 기호는 받은 entity_type 과
- *   받은 display_name 에 들어 있는 낱말(지하차도·펌프·수문 …)로만 고른다. 모르면 유형 기본 기호.
+ * - 표식 그림은 화면설계(Figma 「지도 표식 11-27 정리」 map_marker)에서 내보낸 SVG 를 그대로 쓴다
+ *   (그림 파일 public/map-marker, 주소는 markerArt.ts).
+ * - 표식은 19종(대분류 5 + 세부 종류 9 + 위치 정보 5)에 대피시설(12-15 확정)을 더한 20종이다.
+ *   계획지식 색은 information/60 파랑(12-15 확정).
+ * - 어느 표식인지는 T3Q 가 준 값으로만 고른다 — 객체 ID 접두어 · 지도 열쇠(map.key) · entity_type · 분류(category).
+ *   객체 이름(display_name)의 낱말로 짐작하지 않는다.
+ * - 침수지도·침수흔적 면 색은 여기 두지 않는다 — lib/floodDepth(생활안전지도 5단계 · 행정안전부 고시 6단계).
+ * - 단위 테스트가 이 파일을 그대로 읽으므로 다른 모듈을 불러오지 않는다.
  */
 
-export const MAP_COLOR = {
-  primary: "#256EF4",
-  navy: "#063A74",
-  navyDk: "#032A55",
-  text: "#1E2124",
-  sub: "#464C53",
-  mute: "#6D7882",
-  gray60: "#58616A",
-  gray40: "#8A949E",
-  ochre: "#9E6A00",
-  ochreDk: "#8A5C00",
-  amber: "#C98A00",
-  // 위험·취약지역·잠재 위험요소 핀 — 지도 위에서 잘 보이게 초록(사용자 지시 2026-11-02)
-  hazard: "#12A150",
-  hazardDk: "#0B7A3B",
-  // 근사 위치 점선 원 — 하늘색(사용자 지시 2026-11-02)
-  ring: "#00B7F1",
-  info: "#0B78CB",
-  danger: "#DE3412",
-  purple: "#6F4BD8",
-  teal: "#0F9D8A",
-  river: "#0A7FA3",
-} as const;
+/** 표식 기호 — Figma 아이콘 이름(`icon/` 뒤). 그림 파일 이름과 같다. */
+export type MarkerIcon =
+  | "document" | "map_warning" | "map" | "scrap" | "ellipsis_horizontal"
+  | "map_reduction" | "map_improvement" | "map_steep_slope" | "map_flood" | "map_landslide" | "map_storm_flood" | "map_reservoir"
+  | "map_underpass" | "map_camping" | "map_evacuation"
+  | "map_parcel" | "map_admin_office" | "map_coordinate" | "map_emergency_119" | "map_water_level";
 
-/** 핀 머리 안의 흰 기호 */
-export type Glyph =
-  | "doc" | "warn" | "drop" | "wave" | "dot" | "square" | "flag"
-  | "floodzone" | "underpass" | "pump" | "gate" | "slope" | "camp" | "house" | "building" | "basin";
+/** 그림 파일이 있어야 하는 기호 전부 — 테스트가 파일과 견준다. */
+export const MARKER_ICONS: readonly MarkerIcon[] = [
+  "document", "map_warning", "map", "scrap", "ellipsis_horizontal",
+  "map_reduction", "map_improvement", "map_steep_slope", "map_flood", "map_landslide", "map_storm_flood", "map_reservoir",
+  "map_underpass", "map_camping", "map_evacuation",
+  "map_parcel", "map_admin_office", "map_coordinate", "map_emergency_119", "map_water_level",
+];
 
-/** 핀 바깥 모양 — 물방울(장소) · 말풍선 배지(사례 문서) */
-export type PinShape = "drop" | "badge";
+/** 표식 상태 — Figma 기본 · 호버 · 선택. 포커스 그림은 두지 않는다(우리 핀은 캔버스라 초점을 받지 않고, 키보드는 지도 대체정보 목록이 맡는다) */
+export type MarkerState = "default" | "hover" | "selected";
+export const MARKER_STATES: readonly MarkerState[] = ["default", "hover", "selected"];
 
-/** 면 채움 무늬 */
-export type AreaPattern = "hatch" | "dots" | "soft";
+/**
+ * 표식 그림 한 칸(px) — Figma map_marker 48×56. 꼬리 끝 (24, 45)이 지도 위치다.
+ * 배지 위 끝은 기본 8 · 선택(링) 3 — 이름 말풍선을 그 위에 띄운다.
+ */
+export const MARKER = { w: 48, h: 56, tipX: 24, tipY: 45, top: 8, topSelected: 3 } as const;
+
+/** 면 채움 무늬(범례 견본) */
+export type AreaPattern = "dots" | "soft";
 
 export interface LegendEntry {
   id: string;
   /** 범례 이름 */
   label: string;
-  /** 이 항목에 들어가는 T3Q entity_type */
+  /** 이 항목에 들어가는 T3Q entity_type (접두어·지도 열쇠로 고르는 항목은 비어 있다) */
   types: readonly string[];
-  /** 핀 머리 색 */
+  /** 표식 배지 색(Figma map_marker) */
   pin: string;
   /** 선 · 면 테두리 색 */
   stroke: string;
-  /** 면 채움(반투명) */
+  /** 면 채움(반투명, 범례 견본) */
   fill: string;
-  glyph: Glyph;
-  shape?: PinShape;
-  /** 면 채움 무늬 (없으면 soft) */
+  /** 세부 종류를 고르지 못했을 때의 표식 기호(대분류 표식) */
+  icon: MarkerIcon;
   pattern?: AreaPattern;
-  /** 면을 빗금으로 채움 (Figma map_area — 위험·취약지역). pattern 이 우선 */
-  hatch?: boolean;
 }
 
-const C = MAP_COLOR;
+/** Figma map_marker · map_area 색(KRDS 토큰) */
+const C = {
+  danger: "#F05F42", // danger/40 — 위험·취약지역 표식 · 면 채움
+  dangerLine: "#DE3412", // danger/50 — 위험·취약지역 면 테두리
+  warning: "#9E6A00", // warning/50 — 잠재 위험요소·취약시설
+  warningDk: "#8A5C00",
+  navy: "#063A74", // secondary/70 — 유사재난 사례
+  plan: "#096AB3", // information/60 — 계획지식(12-15 확정)
+  evacuation: "#228738", // success/50 — 대피시설(12-15 확정)
+  info: "#0B78CB", // information/50 — 침수흔적 면 · 수위 관측소
+  purple: "#6F4BD8", // 침수지도 구역(등급이 없을 때)
+  river: "#0A7FA3",
+  parcel: "#61758F",
+  admin: "#464C53", // 행정구역 중심 · 위경도 지점
+  gray: "#6D7882", // gray/50 — 그 밖의 대상
+  grayLine: "#8A949E",
+  emergency: "#8A240F", // 119 긴급구조
+} as const;
 
-/** 범례 — 순서가 곧 범례 표시 순서. 마지막 `other` 는 정의에 없는 유형을 받는다. */
+/**
+ * 범례 — 순서가 곧 범례 표시 순서. 마지막 `other` 는 정의에 없는 대상을 받는다.
+ *
+ * - 침수흔적 · 침수지도 · 하천은 Figma 에 표식이 없고 면만 있다. 면 가운데 핀은 「그 밖의 대상」 표식으로 둔다(12-15 사용자 결정).
+ * - 사건 · 하천기본계획 면(T3Q v1.1 부터 도형이 옴)은 침수흔적 · 하천 면 색을 빌린다(12-15 사용자 결정).
+ */
 export const LEGEND: readonly LegendEntry[] = [
-  { id: "event", label: "유사재난 사례", types: ["EVENT"], pin: C.navy, stroke: C.navy, fill: "rgba(6,58,116,0.14)", glyph: "doc", shape: "badge" },
-  { id: "riskArea", label: "위험·취약지역", types: ["RISK_AREA"], pin: C.hazard, stroke: C.hazardDk, fill: "rgba(18,161,80,0.12)", glyph: "warn", pattern: "hatch", hatch: true },
-  { id: "facility", label: "잠재 위험요소·취약시설", types: ["FACILITY", "RISK_FACTOR"], pin: C.hazard, stroke: C.hazardDk, fill: "rgba(18,161,80,0.14)", glyph: "warn" },
-  { id: "floodTrace", label: "침수흔적", types: ["FLOOD_TRACE"], pin: C.info, stroke: C.info, fill: "rgba(11,120,203,0.24)", glyph: "drop" },
-  { id: "floodMap", label: "침수지도 구역", types: ["FLOOD_MAP"], pin: C.purple, stroke: C.purple, fill: "rgba(111,75,216,0.14)", glyph: "floodzone", pattern: "dots" },
-  { id: "river", label: "하천", types: ["RIVER"], pin: C.river, stroke: C.river, fill: "rgba(10,127,163,0.2)", glyph: "wave" },
-  { id: "plan", label: "계획 대상", types: ["PLAN"], pin: C.teal, stroke: C.teal, fill: "rgba(15,157,138,0.14)", glyph: "flag" },
-  { id: "parcel", label: "필지", types: ["PARCEL"], pin: C.gray60, stroke: C.gray60, fill: "rgba(88,97,106,0.12)", glyph: "square" },
-  { id: "region", label: "행정구역·지점", types: ["REGION", "POINT"], pin: C.mute, stroke: C.gray60, fill: "rgba(109,120,130,0.1)", glyph: "dot" },
-  { id: "other", label: "기타 대상", types: [], pin: C.gray40, stroke: C.gray40, fill: "rgba(138,148,158,0.12)", glyph: "dot" },
+  { id: "event", label: "유사재난 사례", types: ["EVENT"], pin: C.navy, stroke: C.info, fill: "rgba(11,120,203,0.18)", icon: "document" },
+  { id: "riskArea", label: "위험·취약지역", types: ["RISK_AREA"], pin: C.danger, stroke: C.dangerLine, fill: "rgba(18,161,80,0.16)", icon: "map" },
+  { id: "facility", label: "잠재 위험요소·취약시설", types: ["FACILITY", "RISK_FACTOR"], pin: C.warning, stroke: C.warningDk, fill: "rgba(158,106,0,0.14)", icon: "map_warning" },
+  { id: "evacuation", label: "대피시설", types: [], pin: C.evacuation, stroke: C.evacuation, fill: "rgba(34,135,56,0.14)", icon: "map_evacuation" },
+  { id: "floodTrace", label: "침수흔적", types: ["FLOOD_TRACE", "FLOOD_TRACE_BUNDLE"], pin: C.gray, stroke: C.info, fill: "rgba(11,120,203,0.18)", icon: "ellipsis_horizontal" },
+  { id: "floodMap", label: "침수지도 구역", types: ["FLOOD_MAP"], pin: C.gray, stroke: C.purple, fill: "rgba(111,75,216,0.14)", icon: "ellipsis_horizontal", pattern: "dots" },
+  { id: "river", label: "하천", types: ["RIVER"], pin: C.gray, stroke: C.river, fill: "rgba(10,127,163,0.2)", icon: "ellipsis_horizontal" },
+  { id: "plan", label: "계획지식", types: ["PLAN"], pin: C.plan, stroke: C.river, fill: "rgba(10,127,163,0.2)", icon: "scrap" },
+  { id: "waterLevel", label: "수위 관측소", types: [], pin: C.info, stroke: C.info, fill: "rgba(11,120,203,0.12)", icon: "map_water_level" },
+  { id: "emergency", label: "119 긴급구조", types: [], pin: C.emergency, stroke: C.emergency, fill: "rgba(37,110,244,0.12)", icon: "map_emergency_119" },
+  { id: "parcel", label: "필지·건축물", types: ["PARCEL"], pin: C.parcel, stroke: C.parcel, fill: "rgba(97,117,143,0.12)", icon: "map_parcel" },
+  { id: "region", label: "행정구역 중심", types: ["REGION"], pin: C.admin, stroke: C.admin, fill: "rgba(70,76,83,0.1)", icon: "map_admin_office" },
+  { id: "point", label: "위경도 지점", types: ["POINT"], pin: C.admin, stroke: C.admin, fill: "rgba(70,76,83,0.1)", icon: "map_coordinate" },
+  { id: "other", label: "그 밖의 대상", types: [], pin: C.gray, stroke: C.grayLine, fill: "rgba(138,148,158,0.12)", icon: "ellipsis_horizontal" },
 ];
 
 const OTHER = LEGEND[LEGEND.length - 1];
 const BY_TYPE = new Map<string, LegendEntry>(LEGEND.flatMap((e) => e.types.map((t) => [t, e] as const)));
 
-/** entity_type → 범례 항목 (모르는 유형은 `other`) */
+/** entity_type → 범례 항목 (모르는 유형은 `other`). 접두어·지도 열쇠까지 보려면 lookOf. */
 export function legendOf(entityType: string | null | undefined): LegendEntry {
   return (entityType && BY_TYPE.get(entityType)) || OTHER;
 }
 
 export const legendById = (id: string): LegendEntry | undefined => LEGEND.find((e) => e.id === id);
 
-/* ─── 세부 종류 — 받은 이름에 든 낱말로만 고른다 ─────────────────────────── */
+/* ─── 표식 종류 고르기 ──────────────────────────────────────────────────── */
+
+/** 대상을 가리키는 열쇠 — 객체 ID(접두어로 갈래를 안다)와 지도 열쇠 이름 */
+export interface MarkerRef {
+  /** entity_id → spatial_object_id → map.value 순으로 처음 있는 값 */
+  id?: string | null;
+  /** map.key (underpass_id · evacuation_site_id …) */
+  key?: string | null;
+}
+
+/** 답의 참조(AgentRef)에서 표식 고르기에 쓰는 열쇠만 */
+export function markerRefOf(e: {
+  entity_id?: string | null;
+  spatial_object_id?: string | null;
+  map?: { key?: string | null; value?: string | null } | null;
+}): MarkerRef {
+  return { id: e.entity_id || e.spatial_object_id || e.map?.value || null, key: e.map?.key ?? null };
+}
+
+interface Kind {
+  /** 범례 항목 id */
+  entry: string;
+  icon: MarkerIcon;
+}
+
+/**
+ * 객체 ID 접두어 · 지도 열쇠 → 표식(T3Q 명세 v1.1 6.2.1 · 6.2.2 표). 접두어가 없는 열쇠는 prefix 를 비운다.
+ * 급경사지(SL-)는 T3Q v1.1 부터 점으로 와서 급경사 표식을 쓴다(12-15 사용자 결정).
+ */
+const ID_KINDS: readonly (Kind & { prefix: string | null; key: string })[] = [
+  { prefix: "ES-", key: "evacuation_site_id", entry: "evacuation", icon: "map_evacuation" },
+  { prefix: "FR-", key: "emergency_case_no", entry: "emergency", icon: "map_emergency_119" },
+  { prefix: null, key: "hydro_station_id", entry: "waterLevel", icon: "map_water_level" },
+  { prefix: "CP-", key: "campsite_id", entry: "facility", icon: "map_camping" },
+  { prefix: "UP-", key: "underpass_id", entry: "facility", icon: "map_underpass" },
+  { prefix: "LS-", key: "landslide_area_id", entry: "riskArea", icon: "map_landslide" },
+  { prefix: "SL-", key: "slope_no", entry: "riskArea", icon: "map_steep_slope" },
+  { prefix: null, key: "pnu", entry: "parcel", icon: "map_parcel" },
+  { prefix: null, key: "bdst_ldgr_unq_no", entry: "parcel", icon: "map_parcel" },
+];
+
+/** 그 밖의 지도 열쇠 — 갈래(entity_type)를 모를 때만 쓴다(면 대상의 가운데 핀은 범례 항목의 표식) */
+const KEY_KINDS: Readonly<Record<string, string>> = {
+  legal_dong_code: "region",
+  sigungu_code: "region",
+  latlon: "point",
+  event_master_id: "event",
+  event_id: "event",
+  plan_id: "plan",
+  trace_code: "floodTrace",
+  flood_polygon_id: "floodTrace",
+  event_flood_trace: "floodTrace",
+  flood_map_id: "floodMap",
+  river_code: "river",
+};
+
+/**
+ * T3Q 분류(category) 값 → 세부 종류 표식. 값은 띄어쓰기와 끝의 괄호 덧말을 떼고 견준다
+ * (「지하차도(취약시설)」 = 「지하차도」, 「자연재해저감 종합계획 위험지구」 = 「자연재해저감종합계획위험지구」).
+ */
+const CATEGORY_KINDS: Readonly<Record<string, Kind>> = {
+  자연재해저감종합계획위험지구: { entry: "riskArea", icon: "map_reduction" },
+  자연재해위험개선지구: { entry: "riskArea", icon: "map_improvement" },
+  급경사지붕괴위험지역: { entry: "riskArea", icon: "map_steep_slope" },
+  붕괴위험지역: { entry: "riskArea", icon: "map_steep_slope" },
+  급경사지: { entry: "riskArea", icon: "map_steep_slope" },
+  홍수취약지구: { entry: "riskArea", icon: "map_flood" },
+  산사태취약지역: { entry: "riskArea", icon: "map_landslide" },
+  풍수해생활권종합정비지구: { entry: "riskArea", icon: "map_storm_flood" },
+  // 재해위험저수지는 T3Q 가 「잠재 위험요소·취약시설」로 준다(유형 RISK_FACTOR, 12-18 실측) — 한눈 요약과 같은 갈래로 둔다(감리 FC-013).
+  재해위험저수지: { entry: "facility", icon: "map_reservoir" },
+  지하차도: { entry: "facility", icon: "map_underpass" },
+  캠핑장: { entry: "facility", icon: "map_camping" },
+  야영장: { entry: "facility", icon: "map_camping" },
+};
+
+const categoryKey = (c: string) => c.replace(/\s+/g, "").replace(/\([^)]*\)$/, "");
+
+/** 위험·취약 갈래 — 분류로 세부 종류 표식을 고른다 */
+const RISK_TYPES = new Set(["RISK_AREA", "FACILITY", "RISK_FACTOR"]);
+
+/**
+ * 대상 하나의 표식 — 앞에서부터 처음 맞는 것.
+ *
+ * 1. 객체 ID 접두어 · 지도 열쇠(대피시설 · 119 · 수위 관측소 · 캠핑장 · 지하차도 · 산사태 · 급경사지 · 필지·건축물)
+ * 2. 위험·취약 갈래와 법정 위험지구(HZ-)는 분류 값 → 세부 종류. 분류가 없으면 대분류 표식
+ *    (HZ- 이면서 FACILITY 는 재해위험저수지뿐이다 — 명세 부록 B-4. 갈래는 T3Q 가 주는 대로 잠재 위험요소·취약시설)
+ * 3. 그 밖의 갈래(사건 · 계획 · 침수 · 하천 · 행정구역 · 지점 · 필지)는 범례 항목의 표식
+ * 4. 갈래를 모르면 지도 열쇠(법정동 · 시군구 → 행정구역 중심, 위경도 → 위경도 지점, 하천 · 침수 · 사건 · 계획 열쇠),
+ *    그래도 없으면 「그 밖의 대상」(GeoAI 침수 추정 구역 등 — 12-15 사용자 결정)
+ */
+export function kindOf(
+  entityType: string | null | undefined,
+  category: string | null | undefined,
+  ref?: MarkerRef | null,
+): Kind {
+  const id = ref?.id ?? "";
+  const key = ref?.key ?? "";
+  const byId = ID_KINDS.find((k) => (k.prefix && id.startsWith(k.prefix)) || k.key === key);
+  if (byId) return { entry: byId.entry, icon: byId.icon };
+
+  const hazard = id.startsWith("HZ-") || key === "hazard_zone_id";
+  if (hazard || (entityType && RISK_TYPES.has(entityType))) {
+    const byCategory = category ? CATEGORY_KINDS[categoryKey(category)] : undefined;
+    if (byCategory) return byCategory;
+    if (hazard && entityType === "FACILITY") return { entry: "facility", icon: "map_reservoir" };
+    const e = entityType === "FACILITY" || entityType === "RISK_FACTOR" ? legendById("facility")! : legendById("riskArea")!;
+    return { entry: e.id, icon: e.icon };
+  }
+
+  const byType = entityType ? BY_TYPE.get(entityType) : undefined;
+  if (byType) return { entry: byType.id, icon: byType.icon };
+  const byKey = KEY_KINDS[key] ? legendById(KEY_KINDS[key]) : undefined;
+  if (byKey) return { entry: byKey.id, icon: byKey.icon };
+  return { entry: OTHER.id, icon: OTHER.icon };
+}
+
+/** 선·면 가운데 핀을 꽂는 범례 항목 — 상세 보기가 있는 갈래 */
+const SHAPE_PIN_ENTRIES = new Set(["event", "riskArea", "facility", "plan", "river", "floodTrace"]);
+
+/**
+ * 선·면 대상의 가운데에 핀을 꽂는가 — 상세 보기가 있는 대상에만 꽂는다(12-15 사용자 결정).
+ *
+ * - 상세가 있다: 사건(T3Q-10) · 위험·취약 대상(T3Q-15) · 계획(T3Q-17) · 하천(T3Q-16) · 침수흔적 낱개(T3Q-30).
+ * - 상세가 없다: 침수흔적 묶음(FTB- — 묶음 하나를 여는 API 가 없다) · GeoAI 침수 추정 구역(도형만) ·
+ *   침수지도 구역(T3Q-36 으로 구역 속성은 받지만 UNE 상세 화면이 아직 없다) · 모르는 대상 → 면만.
+ * 점 대상은 늘 핀이다(이 함수를 쓰지 않는다).
+ */
+export function pinOnShape(entityType: string | null | undefined, ref?: MarkerRef | null): boolean {
+  const id = ref?.id ?? "";
+  const bundle = entityType === "FLOOD_TRACE_BUNDLE" || id.startsWith("FTB-") || ref?.key === "event_flood_trace";
+  if (bundle && entityType !== "EVENT") return false;
+  return SHAPE_PIN_ENTRIES.has(kindOf(entityType, null, ref).entry);
+}
+
+/* ─── 세부 종류 — T3Q 가 준 분류(category) 그대로. 이름으로 짐작하지 않는다 ─── */
 
 export interface SubKind {
   id: string;
-  /** 범례·말풍선에 보이는 이름 */
+  /** 범례·말풍선에 보이는 이름 — T3Q 분류 값 그대로 */
   label: string;
-  glyph: Glyph;
-  /** display_name 에 이 낱말이 있으면 */
-  re: RegExp;
+  icon: MarkerIcon;
 }
 
-/** 순서대로 먼저 맞는 것 하나 */
-export const SUB_KINDS: readonly SubKind[] = [
-  { id: "underpass", label: "지하차도", glyph: "underpass", re: /지하보?차도|지하도로|지하보도|언더패스/ },
-  { id: "pump", label: "펌프장", glyph: "pump", re: /펌프|배수장/ },
-  { id: "gate", label: "수문", glyph: "gate", re: /수문|배수문|갑문|통문/ },
-  { id: "slope", label: "급경사지", glyph: "slope", re: /급경사|사면|산사태|절개지|옹벽/ },
-  { id: "camp", label: "캠핑장", glyph: "camp", re: /캠핑|야영/ },
-  { id: "basin", label: "저수지·저류지", glyph: "basin", re: /저수지|저류지|유수지|댐/ },
-  { id: "river", label: "하천", glyph: "wave", re: /하천|천변|강변|계곡|하구/ },
-  { id: "house", label: "주택", glyph: "house", re: /주택|반지하|아파트|빌라/ },
-  { id: "building", label: "건축물·시설", glyph: "building", re: /학교|병원|요양|복지|어린이집|경로당|센터/ },
-];
+/** 세부 종류를 나누는 유형 (사례·행정구역·필지·침수 도면류는 나누지 않는다) */
+const SUB_TYPES = new Set(["RISK_AREA", "RISK_FACTOR", "FACILITY", "PLAN", "POINT", "FLOOD_MAP"]);
 
-/** 세부 종류를 이름으로 고르는 유형 (사례·행정구역·필지·침수 도면류는 유형 기호를 그대로 쓴다) */
-const SUB_TYPES = new Set(["RISK_AREA", "RISK_FACTOR", "FACILITY", "PLAN", "POINT"]);
-/** 세부 종류가 없을 때 유형별 기본 기호 (범례 항목 기호와 다를 때만) */
-const TYPE_GLYPH: Readonly<Record<string, Glyph>> = { FACILITY: "building" };
-
-export function subKindOf(entityType: string | null | undefined, name: string | null | undefined): SubKind | null {
-  if (!name) return null;
+export function subKindOf(
+  entityType: string | null | undefined,
+  category: string | null | undefined,
+  ref?: MarkerRef | null,
+): SubKind | null {
+  if (!category) return null;
   const known = !!entityType && BY_TYPE.has(entityType);
   if (known && !SUB_TYPES.has(entityType!)) return null;
-  return SUB_KINDS.find((s) => s.re.test(name)) ?? null;
+  return { id: category, label: category, icon: kindOf(entityType, category, ref).icon };
 }
 
-/** 표식 하나의 생김새 — 범례 항목 + 세부 종류 + 기호 */
+/** 답의 한눈 요약(result.summary)에서 객체 ID → 분류. 요약에 실리지 않은 대상은 분류가 없다(「기타」). */
+export function categoriesOf(
+  summary: { groups?: { items?: { object_id?: string | null; category?: string | null }[] | null }[] | null } | null | undefined,
+): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const g of summary?.groups ?? [])
+    for (const it of g.items ?? []) if (it.object_id && it.category) out.set(it.object_id, it.category);
+  return out;
+}
+
+/**
+ * 침수지도 침수심 등급(T3Q-36 depth_grade D1~D5). 칠 색은 lib/floodDepth 의 FloodMapDepthColor 한 곳에만 둔다
+ * (생활안전지도 하천범람지도 5단계 — 바꾸지 않는다). 이 파일은 단위 테스트가 그대로 읽어 다른 모듈을 불러오지 않으므로
+ * 등급 이름만 둔다 — 두 표가 같은지는 harness/map/floodDepth.test.ts 가 본다.
+ */
+export const DEPTH_GRADES: readonly string[] = ["D1", "D2", "D3", "D4", "D5"];
+
+export interface FloodDepth {
+  grade: string;
+  /** T3Q 가 준 침수심 구간 이름 */
+  label: string;
+}
+
+/**
+ * 답의 한눈 요약에서 침수지도 객체 ID → 침수심 등급·구간. 요약에 실리지 않은 구역은 등급이 없다(한 색).
+ */
+export function depthsOf(
+  summary:
+    | {
+        groups?: {
+          group?: string | null;
+          items?: { object_id?: string | null; grade?: string | null; key_attributes?: { key?: string | null; value?: unknown }[] | null }[] | null;
+        }[] | null;
+      }
+    | null
+    | undefined,
+): Map<string, FloodDepth> {
+  const out = new Map<string, FloodDepth>();
+  for (const g of summary?.groups ?? []) {
+    if (g.group !== "FLOOD_MAP") continue;
+    for (const it of g.items ?? []) {
+      if (!it.object_id || !it.grade || !DEPTH_GRADES.includes(it.grade)) continue;
+      const label = it.key_attributes?.find((a) => a.key === "depth_grade_label")?.value;
+      out.set(it.object_id, { grade: it.grade, label: typeof label === "string" && label ? label : it.grade });
+    }
+  }
+  return out;
+}
+
+/** 표식 하나의 생김새 — 범례 항목 + 세부 종류 + 표식 기호 */
 export interface Look {
   entry: LegendEntry;
   sub: SubKind | null;
-  glyph: Glyph;
+  icon: MarkerIcon;
 }
-export function lookOf(entityType: string | null | undefined, name: string | null | undefined): Look {
-  const entry = legendOf(entityType);
-  const sub = subKindOf(entityType, name);
-  return { entry, sub, glyph: sub?.glyph ?? (entityType ? TYPE_GLYPH[entityType] : undefined) ?? entry.glyph };
+export function lookOf(
+  entityType: string | null | undefined,
+  category: string | null | undefined,
+  ref?: MarkerRef | null,
+): Look {
+  const kind = kindOf(entityType, category, ref);
+  return { entry: legendById(kind.entry) ?? OTHER, sub: subKindOf(entityType, category, ref), icon: kind.icon };
+}
+
+/** 거르기 열쇠를 항목·세부 종류로 — 분류 이름에 「/」가 있어도 첫 「/」에서만 가른다 */
+export function splitFilter(filter: string): [string, string | undefined] {
+  const at = filter.indexOf("/");
+  return at < 0 ? [filter, undefined] : [filter.slice(0, at), filter.slice(at + 1)];
 }
 
 /** 범례 거르기 열쇠 — 항목 전체 `riskArea` · 세부 종류 `facility/underpass` · 세부 종류 없음 `facility/_` */
 export const filterKey = (entryId: string, subId?: string | null) => (subId === undefined ? entryId : `${entryId}/${subId ?? "_"}`);
 export function matchFilter(filter: string | null | undefined, look: Look): boolean {
   if (!filter) return true;
-  const [eid, sid] = filter.split("/");
+  const [eid, sid] = splitFilter(filter);
   if (eid !== look.entry.id) return false;
   if (sid === undefined) return true;
   return sid === "_" ? !look.sub : look.sub?.id === sid;
@@ -162,10 +361,16 @@ export const ENTITY_TYPE_KO: Readonly<Record<string, string>> = {
   POINT: "지점",
   PARCEL: "필지",
   PLAN: "계획",
+  FLOOD_TRACE_BUNDLE: "침수흔적 묶음",
 };
 export function entityTypeKo(t: string | null | undefined): string {
   if (!t) return "유형 미제공";
   return ENTITY_TYPE_KO[t] ?? t;
+}
+
+/** 말풍선 머리의 갈래 이름 — 아는 entity_type 은 한글, 모르면(대피시설 · 119 · 관측소 …) 표식 대분류 이름 */
+export function typeLabelOf(entityType: string | null | undefined, look: Look): string {
+  return entityType && ENTITY_TYPE_KO[entityType] ? ENTITY_TYPE_KO[entityType] : look.entry.label;
 }
 
 /** EXT-01 properties.precision 한글 (설명서 6.2) */
@@ -173,22 +378,28 @@ export const PRECISION_KO: Readonly<Record<string, string>> = {
   exact: "원천 도형",
   bbox: "범위(사각형)",
   bbox_unchecked: "범위(사각형·미검증)", // 개발 서버 실측 값 — 설명서에는 없음
-  // 개발 서버 실측 값 — 설명서에는 없음(개발서버 e9f6fd2: 2026-11-03 jibun·jibun_main, 11-23 road_addr·source_point). 뜻은 T3Q 확인 대기
+  // 개발 서버 실측 값 — 설명서에는 없음(2026-11-03 jibun·jibun_main, 11-23 road_addr·source_point). 뜻은 T3Q 확인 대기.
   road_addr: "도로명주소 위치",
   jibun: "지번 위치",
   jibun_main: "지번(본번) 위치",
   source_point: "원천 지점 좌표",
   centroid_only: "중심점",
   building_center: "건축물 중심",
+  generalized: "표시용 간략 도형",
+  grid_100m: "100m 격자 지점",
+  substitute: "대체 위치(근사)",
+  sido_center: "시도 중심(근사)",
   dong_center: "동 중심(근사)",
   emd_center: "읍면동 중심(근사)",
   sigungu_center: "시군구 중심(근사)",
 };
 
-/** 근사 정도 — 0 원천 위치 · 1 동/읍면동 중심 · 2 시군구 중심. building_center 는 근사로 보지 않는다. */
+/** 근사 정도 — 0 원천 위치 · 1 동/읍면동 중심·대체점 · 2 시군구·시도 중심. building_center 는 근사로 보지 않는다. */
 export function approxLevel(p: string | null | undefined): 0 | 1 | 2 {
+  // substitute — 급경사지의 필지·주소 대체점(T3Q v1.1). 정확한 위치가 아니다.
+  if (p === "substitute") return 1;
   if (!p || !p.endsWith("_center") || p === "building_center") return 0;
-  return p === "sigungu_center" ? 2 : 1;
+  return p === "sigungu_center" || p === "sido_center" ? 2 : 1;
 }
 export const isApproxPrecision = (p: string | null | undefined) => approxLevel(p) > 0;
 /** 범위 사각형(원천 도형 아님) */
@@ -196,7 +407,7 @@ export const isRangePrecision = (p: string | null | undefined) => !!p && p.start
 
 export function precisionKo(p: string | null | undefined): string | null {
   if (!p) return null;
-  // 모르는 값은 상류 코드를 그대로 내보이지 않는다(개발서버 e9f6fd2 — 「정밀도 road_addr」이 비쳤다)
+  // 모르는 값은 상류 코드를 그대로 내보이지 않는다(사용자 지시 11-23 — 「정밀도 road_addr」이 비쳤다).
   return PRECISION_KO[p] ?? (isRangePrecision(p) ? "범위(사각형)" : approxLevel(p) ? "행정구역 중심(근사)" : "위치 정밀도 미확인");
 }
 
@@ -217,116 +428,10 @@ export function shade(hex: string, t: number): string {
   return `#${ch((n >> 16) & 255)}${ch((n >> 8) & 255)}${ch(n & 255)}`;
 }
 
-/* ─── 핀 그림 (SVG) ───────────────────────────────────────────────────────
- * viewBox 36×48 · 머리 중심 (18,17) 반지름 14 · 끝점 (18,43) · 그 아래 바닥 그림자.
- * 실제 그림 크기는 2배(72×96)로 잡아 고해상도 화면에서도 또렷하게 한다.
+/**
+ * 범례의 「지도 표시 n곳」 — 답의 대상 수(감리 FC-013). 한눈 요약의 대상 수와 같은 것을 센다.
+ * 행정구역 중심 · 위경도 지점은 질의 위치를 보이는 표식이지 답의 대상이 아니라 합계에서 뺀다(범례 줄에는 그대로 둔다).
  */
-export const PIN = {
-  /** SVG 고유 크기(px) — Icon scale 계산용 */
-  srcW: 72,
-  srcH: 96,
-  /** 끝점 위치(세로 비율) — Icon anchor */
-  tipY: 43 / 48,
-  /** 끝점에서 머리 중심까지 높이 = 폭 × headK */
-  headK: 26 / 36,
-  /** 끝점에서 핀 꼭대기까지 높이 = 폭 × topK */
-  topK: 41 / 36,
-} as const;
-
-const DROP_PATH = "M18 43C18 43 4 28.6 4 17A14 14 0 1 1 32 17C32 28.6 18 43 18 43Z";
-const BADGE_PATH = "M13 3h10a9 9 0 0 1 9 9v10a9 9 0 0 1-9 9h-1.6L18 43l-3.4-12H13a9 9 0 0 1-9-9V12a9 9 0 0 1 9-9Z";
-
-/** 흰 기호 (32×32 좌표 · 선 기호는 감싸는 g 의 흰 선을 따른다). c = 바탕색(기호 안 구멍) */
-export function glyphMarkup(g: Glyph, c: string): string {
-  const A = `fill="#fff" fill-opacity=".4" stroke="none"`;
-  const W = `fill="#fff" stroke="none"`;
-  const wave = (y: number) => `<path d="M3 ${y}c3-3 5 3 8 0s5 3 8 0 5 3 10 0"/>`;
-  switch (g) {
-    case "doc":
-      return `<path d="M9 4h9.5L24 9.5V28H9z" ${W}/><path d="M18.5 4v5.5H24" stroke="${c}" stroke-width="1.8"/><path d="M12.5 16h8M12.5 21.5h8" stroke="${c}" stroke-width="2.6"/>`;
-    case "warn":
-      return `<path d="M16 4.5L3 27h26z" fill="#fff" stroke-width="2.6"/><path d="M16 12.5v6.5" stroke="${c}" stroke-width="3.2"/><circle cx="16" cy="23.2" r="1.9" fill="${c}" stroke="none"/>`;
-    case "drop":
-      return `<path d="M16 3S7 13.5 7 19.5a9 9 0 0 0 18 0C25 13.5 16 3 16 3z" ${W}/><path d="M11.8 20.5a4.4 4.4 0 0 0 4 4" stroke="${c}" stroke-width="2.2"/>`;
-    case "wave":
-      return wave(9) + wave(16) + wave(23);
-    case "floodzone":
-      return `<path d="M5 14L16 5l11 9"/><path d="M8.5 12v5.5M23.5 12v5.5"/><path d="M3 21.5c3-2.5 5 2.5 7 0s5 2.5 7 0 5 2.5 7 0 4 2.5 5 0"/><path d="M3 27.5c3-2.5 5 2.5 7 0s5 2.5 7 0 5 2.5 7 0 4 2.5 5 0"/>`;
-    case "square":
-      return `<rect x="5" y="5" width="22" height="22" rx="2.5" ${A}/><rect x="5" y="5" width="22" height="22" rx="2.5"/><path d="M5 16h22M16 5v22" stroke-width="2.4"/>`;
-    case "flag":
-      return `<path d="M9 29V4"/><path d="M9 5h15l-3.5 5 3.5 5H9z" ${W}/>`;
-    case "underpass":
-      return `<path d="M3 7h26"/><path d="M5 7v7c0 5.5 3.5 10.5 11 10.5S27 19.5 27 14V7"/><path d="M10.5 20v-3.5l2-2h7l2 2V20z" ${W}/>`;
-    case "pump":
-      return `<circle cx="12" cy="17" r="7.5"/><circle cx="12" cy="17" r="2.8" ${W}/><path d="M12 9.5V5.5h8.5"/><path d="M24.5 8.5c-1.6 2.2-2.2 3.3-2.2 4.4a2.2 2.2 0 0 0 4.4 0c0-1.1-.6-2.2-2.2-4.4z" ${W}/><path d="M7 28h10"/>`;
-    case "gate":
-      return `<path d="M5 28V5M27 28V5"/><rect x="5" y="9" width="22" height="10" rx="1" ${A}/><path d="M5 9h22v10H5z"/><path d="M10 9v10M16 9v10M22 9v10" stroke-width="2.2"/><path d="M5 25c3-2.2 5 2.2 7.3 0s5 2.2 7.3 0 4.6 2.2 7.4 0"/>`;
-    case "slope":
-      return `<path d="M3 27L19 6l10 21z" ${A}/><path d="M3 27L19 6l10 21z"/><circle cx="22.5" cy="19.5" r="2" ${W}/><circle cx="16.5" cy="23" r="1.6" ${W}/>`;
-    case "camp":
-      return `<path d="M3 26L16 6l13 20z" ${A}/><path d="M3 26L16 6l13 20z"/><path d="M16 14l-4.5 12h9z" ${W}/><path d="M2 26.5h28"/>`;
-    case "house":
-      return `<path d="M4 15L16 5l12 10"/><path d="M8 12.5V27h16V12.5"/><rect x="13" y="18.5" width="6" height="8.5" ${W}/>`;
-    case "building":
-      return `<rect x="6" y="5" width="13.5" height="22" rx="1.5" ${A}/><rect x="6" y="5" width="13.5" height="22" rx="1.5"/><path d="M19.5 13H26v14h-6.5"/><path d="M10 10.5h1.5M14 10.5h1.5M10 15.5h1.5M14 15.5h1.5M10 20.5h1.5M14 20.5h1.5" stroke-width="2.6"/><path d="M3 27h26"/>`;
-    case "basin":
-      return `<path d="M4 7v15a5 5 0 0 0 5 5h14a5 5 0 0 0 5-5V7"/><path d="M4 14.5c3-2.6 5 2.6 8 0s5 2.6 8 0 5 2.6 8 0"/><path d="M9.5 21h13" stroke-width="2.4"/>`;
-    default:
-      return `<circle cx="16" cy="16" r="10.5" stroke-width="2.6"/><circle cx="16" cy="16" r="4.8" ${W}/>`;
-  }
-}
-
-/** 흰 선 묶음 — 32×32 기호를 핀 머리(지름 28) 안에 맞춘다 */
-const glyphGroup = (g: Glyph, c: string, tf: string) =>
-  `<g transform="${tf}" fill="none" stroke="#fff" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round">${glyphMarkup(g, c)}</g>`;
-
-export interface PinLook {
-  pin: string;
-  glyph: Glyph;
-  shape?: PinShape;
-}
-
-/** 핀 SVG 문자열 — 위쪽이 밝은 색 머리 · 흰 테두리 · 그림자 · 흰 기호 */
-export function pinSvg(e: PinLook): string {
-  const top = shade(e.pin, 0.22);
-  const bot = shade(e.pin, -0.12);
-  const path = e.shape === "badge" ? BADGE_PATH : DROP_PATH;
-  return (
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${PIN.srcW}" height="${PIN.srcH}" viewBox="0 0 36 48">` +
-    `<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${top}"/><stop offset="1" stop-color="${bot}"/></linearGradient>` +
-    `<filter id="s" x="-30%" y="-20%" width="160%" height="150%"><feDropShadow dx="0" dy="1.1" stdDeviation="1.15" flood-color="#0B1E3A" flood-opacity="0.38"/></filter></defs>` +
-    `<ellipse cx="18" cy="44.8" rx="5.4" ry="1.8" fill="#0B1E3A" opacity="0.22"/>` +
-    `<path d="${path}" fill="url(#g)" stroke="#fff" stroke-width="2.2" stroke-linejoin="round" filter="url(#s)"/>` +
-    (e.shape === "badge"
-      ? `<rect x="7" y="6" width="22" height="22" rx="6.5" fill="none" stroke="#fff" stroke-opacity=".28"/>`
-      : `<circle cx="18" cy="17" r="11" fill="none" stroke="#fff" stroke-opacity=".28"/>`) +
-    glyphGroup(e.glyph, bot, "translate(18 17) scale(.5) translate(-16 -16)") +
-    `</svg>`
-  );
-}
-
-const svgUri = (s: string) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(s)}`;
-const uriCache = new Map<string, string>();
-
-/** 핀 그림 data URI — OpenLayers Icon · 범례 CSS background 공용 */
-export function pinDataUri(e: PinLook): string {
-  const k = `p|${e.pin}|${e.glyph}|${e.shape ?? "drop"}`;
-  let u = uriCache.get(k);
-  if (!u) {
-    u = svgUri(pinSvg(e));
-    uriCache.set(k, u);
-  }
-  return u;
-}
-
-/** 흰 기호만 (바탕 투명) — 색 원·말풍선 머리 위에 얹는다. c = 바탕색 */
-export function glyphDataUri(g: Glyph, c: string): string {
-  const k = `g|${g}|${c}`;
-  let u = uriCache.get(k);
-  if (!u) {
-    u = svgUri(`<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 32 32">${glyphGroup(g, c, "")}</svg>`);
-    uriCache.set(k, u);
-  }
-  return u;
+export function targetTotal(groups: { id: string; n: number }[]): number {
+  return groups.filter((g) => g.id !== "region" && g.id !== "point").reduce((s, g) => s + g.n, 0);
 }
