@@ -1,5 +1,5 @@
 /**
- * 계획지식 상세 패널(SCR-UNE-206002)과 대화창 「계획지식」 목록의 재료 — 개발서버 features/panel/lib/plan.ts(05e69d7) 이식.
+ * 계획지식 상세 패널(SCR-UNE-206002)과 대화창 「계획지식」 목록의 재료 — 개발서버 features/panel/lib/plan.ts(05e69d7 · be5a3f2 · 1931fbd · 01e6422 · 283eafc · 0ffea2b) 이식.
  * 개발반영요청 11-25 6번 · 13번 · ECA 행 312~326 · 185, 기능분해도 FUN-UFR-604002~604006.
  *
  * 값은 T3Q 가 준 그대로다 — T3Q-17(계획 상세) · T3Q-06(계획 목록) · T3Q-18(객체 관계) · T3Q-19(근거).
@@ -26,11 +26,18 @@ export interface KgNode {
   entity_type?: string | null;
   name?: string | null;
   has_geometry?: boolean | null;
+  /** v1.1 — 법정 위험지구·재해위험저수지의 지구 종류 이름. */
+  kind_label?: string | null;
+  /** v1.1 — 지구의 시군구. 같은 이름 지구를 가른다. */
+  region?: { sido_name?: string | null; sigungu_name?: string | null } | null;
+  /** v1.1 — 도형 조회에 넣을 열쇠. */
+  map?: { key?: string | null; value?: string | null } | null;
 }
 export interface KgEdge {
   source_id?: string | null;
   target_id?: string | null;
   relation_type?: string | null;
+  relation_type_label?: string | null;
   relation_basis?: string | null;
   evidence_ref?: string | null;
   status?: string | null;
@@ -73,11 +80,65 @@ export interface PlanDetail {
     risk_causes?: unknown;
     mitigation_measures?: unknown;
     related_passage?: unknown;
+    /** 본문 발췌의 출처(T3Q v1.1) — 구역마다 문서·절·쪽. */
+    sources?: Record<string, PlanSource | null | undefined> | null;
   } | null;
   type_specific_items?: PlanSection[] | null;
   linked_risk_area_count?: number | null;
   linked_risk_area_ids?: string[] | null;
   evidence_refs?: string[] | null;
+}
+
+export interface PlanSource {
+  document?: string | null;
+  heading?: string | null;
+  page?: number | null;
+  page_to?: number | null;
+  /** RIVER(그 하천 글) · REPORT(보고서 공통 글). */
+  scope?: string | null;
+}
+
+const SOURCE_KEYS = [
+  ["plan_summary", "계획요약"],
+  ["risk_causes", "위험원인"],
+  ["mitigation_measures", "저감대책"],
+] as const;
+
+/** 출처 줄(FUN-UFR-604004) — 문서 · 절 · 쪽. 문서나 절이 없는 구역은 만들지 않는다. */
+export function planSourceRows(plan: PlanDetail): PlanRow[] {
+  return SOURCE_KEYS.flatMap(([key, label]) => {
+    const s = plan.content?.sources?.[key];
+    const pages = typeof s?.page === "number" ? `p.${s.page}${typeof s.page_to === "number" && s.page_to !== s.page ? `~${s.page_to}` : ""}` : null;
+    const value = [text(s?.document), text(s?.heading), pages].filter(Boolean).join(" · ");
+    if (!value) return [];
+    return [{ label, value: s?.scope === "REPORT" ? `${value} · 여러 하천에 공통인 글` : value }];
+  });
+}
+
+/**
+ * 칸 바로 아래 출처 캡션(FUN-UFR-604004 · Missions PR #149 디자인 검수) — 「출처 · {문서명} · p.{쪽}」.
+ * label 은 계획요약 · 위험원인 · 저감대책. 문서도 쪽도 없으면 null(캡션 없음).
+ */
+export function planSourceCaption(plan: PlanDetail, label: string): string | null {
+  const key = SOURCE_KEYS.find(([, l]) => l === label)?.[0];
+  if (!key) return null;
+  const s = plan.content?.sources?.[key];
+  const pages = typeof s?.page === "number" ? `p.${s.page}${typeof s.page_to === "number" && s.page_to !== s.page ? `~${s.page_to}` : ""}` : null;
+  const parts = [text(s?.document), pages].filter(Boolean);
+  return parts.length > 0 ? `출처 · ${parts.join(" · ")}` : null;
+}
+
+/** 글이 기호 목록(∘ · ○ · - · • 로 시작하는 줄 둘 이상)이면 줄 목록, 아니면 null — 목록은 3줄 + [N건 더보기]로 접는다. */
+export function proseList(value: string): string[] | null {
+  const lines = value.split("\n").map((l) => l.trim()).filter(Boolean);
+  return lines.length >= 2 && lines.every((l) => /^[∘○◦•·\-]/.test(l)) ? lines : null;
+}
+
+/** 관련 구절(FUN-UFR-604004) — T3Q 가 준 절 제목과 글 그대로. 글이 없으면 null. */
+export function planPassage(plan: PlanDetail): { heading: string | null; text: string } | null {
+  const p = plan.content?.related_passage as { heading?: unknown; text?: unknown } | null | undefined;
+  const body = typeof p?.text === "string" ? p.text.trim() : "";
+  return body ? { heading: typeof p?.heading === "string" ? p.heading.trim() || null : null, text: body } : null;
 }
 
 /** 계획 목록(T3Q-06 POST /v1/plans/search) 한 건. 상세와 같은 원천이다. */
@@ -87,6 +148,8 @@ export interface PlanListItem {
   name?: string | null;
   target_area?: string | null;
   base_year?: number | string | null;
+  plan_period?: unknown;
+  summary?: string | null;
 }
 
 /** 근거(T3Q-19) 한 건 — 객체 상세가 함께 쓰는 꼴(lib/evidenceSource). */
@@ -250,6 +313,10 @@ export interface PlanRelated {
   name: string;
   /** T3Q 가 도형이 있다고 밝혔는가. 아니면 [지도에서 보기]를 숨긴다(ECA 행 322). */
   hasGeometry: boolean;
+  /** 이름 뒤에 적는 시군구·관계 이름(T3Q v1.1) — 받은 것만. */
+  detail?: string;
+  /** 답의 refs 에 없는 객체도 지도에서 볼 수 있게 하는 T3Q 도형 열쇠(v1.1). */
+  map?: { key: string; value: string };
 }
 
 /** 관련 객체 배지 글. 모르는 갈래는 내보이지 않는다. */
@@ -259,6 +326,8 @@ const RELATED_TYPE_LABELS: Record<string, string> = {
   REGION: "위험·취약지역",
   RISK_FACTOR: "잠재 위험요소·취약시설",
   RISK_FACTOR_FACILITY: "잠재 위험요소·취약시설",
+  // 재해위험저수지·지하차도 — T3Q-18 은 둘을 FACILITY 로 준다.
+  FACILITY: "잠재 위험요소·취약시설",
   FLOOD_TRACE: "침수흔적",
   EVENT: "재난사건",
   PLAN: "계획지식",
@@ -288,12 +357,18 @@ export function planRelated(kg: KgResult | null | undefined, planId: string): Pl
     if (!node || !name) continue;
     seen.add(other);
     const entityType = text(node.entity_type);
+    const detail = [text(node.region?.sigungu_name), text(e?.relation_type_label)].filter(Boolean).join(" · ");
+    const key = text(node.map?.key);
+    const value = text(node.map?.value);
     out.push({
       id: other,
       entityType,
-      typeLabel: entityType ? (RELATED_TYPE_LABELS[entityType] ?? null) : null,
+      // 지구 종류 이름은 T3Q 것을 그대로, 없으면 유형 이름표.
+      typeLabel: text(node.kind_label) ?? (entityType ? (RELATED_TYPE_LABELS[entityType] ?? null) : null),
       name,
       hasGeometry: node.has_geometry === true,
+      ...(detail ? { detail } : {}),
+      ...(key && value ? { map: { key, value } } : {}),
     });
   }
   return out;
@@ -337,7 +412,10 @@ export function planListMeta(plan: PlanListItem): string {
  */
 export function planListRow(fallbackName: string, plan: PlanListItem | undefined): { name: string; meta: string[] } {
   if (!plan) return { name: fallbackName, meta: [] };
-  return { name: text(plan.name) ?? fallbackName, meta: [planListMeta(plan)] };
+  const period = typeof plan.plan_period === "string" ? plan.plan_period.trim() : "";
+  // 계획 ID · 수립기간 · 요약(FUN-UFR-604002) — 값이 온 것만 잇는다.
+  const meta = [planListMeta(plan), text(plan.plan_id), period ? `수립기간 ${period}` : null, text(plan.summary)].filter((v): v is string => Boolean(v));
+  return { name: text(plan.name) ?? fallbackName, meta };
 }
 
 /** T3Q-06 계획 목록 결과 → 계획 ID 별 한 건(먼저 온 것). */
@@ -375,8 +453,9 @@ export function detailLoadOf<T>(q: { state: "loading" | "ok" | "error"; data: { 
   return { kind: "ok", value: result as T };
 }
 
-/** 계획 · 하천 상세의 T3Q-18 객체관계 요청 — 이 객체에서 나가는 관계(개발서버 panelApi.relations). */
-export const relationsBody = (objectId: string) => ({ source_ids: [objectId] });
+/** 계획 · 하천 상세의 T3Q-18 객체관계 요청 — 이 객체에서 나가는 관계(개발서버 panelApi.relations).
+ * 이웃은 군별로 나눠 온다(v1.1, 기본 50) — 화면이 5건씩 펼치므로 상한(500)까지 한 번에 받는다(283eafc). */
+export const relationsBody = (objectId: string) => ({ source_ids: [objectId], size: 500 });
 /** 계획 상세의 T3Q-19 근거 요청 — 객체 ID 로(개발서버 panelApi.evidence). */
 export const objectEvidenceBody = (objectId: string) => ({ object_id: objectId });
 /** 대화창 「계획지식」 목록의 T3Q-06 요청 — 계획 ID 들, 한 쪽 최대 100(개발서버 panelApi.plans). */

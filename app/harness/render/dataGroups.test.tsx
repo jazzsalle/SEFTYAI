@@ -23,14 +23,14 @@ const GROUPS = [
 ];
 
 describe("데이터군(lib/dataGroups)", () => {
-  it("T3Q 가 준 군·이름·개수 그대로, 찾지 못한 ID·빈 군은 뺀다, 유사도는 반올림, 문서는 「제목 p.N」", () => {
+  it("T3Q 가 준 군·이름·개수 그대로, 찾지 못한 ID·빈 군은 뺀다, 유사도는 받은 그대로(개발서버 ed39f34), 문서는 「제목 p.N」", () => {
     const g = buildDataGroups(GROUPS, REFS, DOCS);
     expect(g.map((x) => [x.key, x.label, x.count, x.unit, x.items.map((i) => i.name)])).toEqual([
       ["SIMILAR_EVENT", "유사재난 사례", 3, "건", ["2020 부산 호우", "2022 경기 태풍"]],
       ["DOCUMENT", "근거 문서", 1, "건", ["저감계획 p.32"]],
       ["RISK_AREA", "위험지역", 1, "건", ["범천2지구"]],
     ]);
-    expect(g[0].items[0].meta).toEqual(["유사도 92"]);
+    expect(g[0].items[0].meta).toEqual(["유사도 91.6"]);
     expect(g[1].items[0].doc).toBe("d1");
     expect(buildDataGroups(undefined, REFS, DOCS)).toEqual([]);
     // 근거 표가 문서를 보여 주면 문서만 든 군은 뺀다(차례 그대로)

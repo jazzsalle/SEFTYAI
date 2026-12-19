@@ -14,6 +14,8 @@ export interface SummarySource {
   t3q?: T3qSummary | null;
   regionName?: string | null;
   basisAt: string;
+  /** 이 답에서 사건 상세를 열 때 「유사도 근거」가 견줄 대상(lib/caseContext eventCtx) */
+  eventCtx?: Record<string, unknown> | null;
 }
 
 /** 이 답에 한눈 요약으로 묶을 대상이 있는가 — summary 가 있으면 그것만 본다(개발서버 hasSummaryTargets) */

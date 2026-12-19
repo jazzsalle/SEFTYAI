@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // 사건 상세 패널(EventDetail = 개발서버 EventPane) — 녹화한 T3Q 응답으로 그려 본다.
 // 개발서버 15fb1f5 · 745c72c · ab3ec91 · c60a28d 뒤 짜임: 머리(「사건 ID」·제목·칩·「주관 … · 데이터 기준 …」) → 유사도 점수·도움말 →
-// 기본정보(요약 글 + 기본정보 줄) → 아코디언 넷(모두 접힘) 유사도 근거 → 피해·복구 → 사건 이력 → 보고서·근거.
+// 기본정보(요약 글 + 기본정보 줄) → 아코디언(모두 접힘) 유사도 근거 → 피해·복구 → 대응 → 침수흔적 → 위성영상 → 연관 객체 → 사건 이력 →
+// 보고서·근거(개발서버 d67245b · 3b72720 · 66e0349). 가운데 셋은 펼친 뒤에야 묻는다 — harness/detail/eventExtras.
 // 「사건 개요」 칸은 없어졌고 「사건 타임라인」은 「사건 이력」(처음 5건 · 더보기 5건씩 · 다 보이면 다음 쪽)이다.
 // npx vitest run harness/explore
 import { readFileSync } from "node:fs";
@@ -108,18 +109,18 @@ async function full(id = EV) {
   await screen.findByText("공공시설 시설유형별 피해액");
   await screen.findByText("요인군 기여");
   await waitFor(() => expect(v.container.querySelector(".evp-tl")).not.toBeNull());
-  await waitFor(() => expect(v.container.querySelector(".evp-evd")).not.toBeNull());
+  await waitFor(() => expect(v.container.querySelector(".rpt-doc")).not.toBeNull());
   return v.container;
 }
 const secOf = (c: Element, name: string) => [...c.querySelectorAll(".evp-sec")].find((s) => s.querySelector("h3")?.textContent === name)!;
 
 describe("사건 상세 패널 — 개발서버 EventPane 짜임(15fb1f5)", () => {
-  it("묶음 순서 기본정보 → 유사도 근거 → 피해·복구 → 사건 이력 → 보고서·근거, 아코디언 넷은 처음에 모두 접힘 · 소제목은 평글(.evp-h)", async () => {
+  it("묶음 순서 기본정보 → 유사도 근거 → 피해·복구 → 대응 → 침수흔적 → 위성영상 → 연관 객체 → 사건 이력 → 보고서·근거, 아코디언은 처음에 모두 접힘 · 소제목은 평글(.evp-h)", async () => {
     const c = await full();
-    expect([...c.querySelectorAll("h3")].map((x) => x.textContent)).toEqual(["기본정보", "유사도 근거", "피해·복구", "사건 이력", "보고서·근거"]);
+    expect([...c.querySelectorAll("h3")].map((x) => x.textContent)).toEqual(["기본정보", "유사도 근거", "피해·복구", "대응", "침수흔적", "위성영상", "연관 객체", "사건 이력", "보고서·근거"]);
     expect([...c.querySelectorAll("h3")].every((x) => x.className === "evp-h")).toBe(true);
     const folds = [...c.querySelectorAll("details.evp-fold")];
-    expect(folds.map((f) => f.querySelector("summary h3")?.textContent)).toEqual(["유사도 근거", "피해·복구", "사건 이력", "보고서·근거"]);
+    expect(folds.map((f) => f.querySelector("summary h3")?.textContent)).toEqual(["유사도 근거", "피해·복구", "대응", "침수흔적", "위성영상", "연관 객체", "사건 이력", "보고서·근거"]);
     expect(folds.every((f) => !f.hasAttribute("open"))).toBe(true);
     expect(c.textContent).not.toContain("사건 개요");
     expect(c.textContent).not.toContain("사건 타임라인");
@@ -168,10 +169,9 @@ describe("사건 상세 패널 — 개발서버 EventPane 짜임(15fb1f5)", () =
     expect(dd[7]).toContain("중대본 보고서 없음");
   });
 
-  it("피해·복구 — 값 칸(재산피해·공공시설·사유시설 + 인명 네 칸 사망·실종·부상·이재민, 값 없으면 「—」) · 시설유형 막대 · 보고 단계 표", async () => {
+  it("피해·복구 — 값 칸(재산피해·공공시설·사유시설 + 인명 네 칸 사망·실종·부상·이재민, 값 없으면 「—」) · 시설유형 막대 · 재해대장. 「보고 단계」 표는 두지 않는다(개발서버 01e6422)", async () => {
     const c = await full();
-    type Rcv = { report_level: string; item_count: number; damage_amount_krw: number; recovery_cost_krw: number };
-    const dmg = (rec("T3Q-13").response.result as { damage: { property: { property_damage_krw: number }; facilities: { recovery: Rcv[] } } }).damage;
+    const dmg = (rec("T3Q-13").response.result as { damage: { property: { property_damage_krw: number } } }).damage;
     const sec = secOf(c, "피해·복구");
     const labels = [...sec.querySelectorAll(".sm-value-label")].map((x) => x.textContent);
     expect(labels[0]).toBe("재산피해");
@@ -181,7 +181,8 @@ describe("사건 상세 패널 — 개발서버 EventPane 짜임(15fb1f5)", () =
     expect(sec.querySelector(".sm-value-num")?.textContent).toBe(won(dmg.property.property_damage_krw));
     const bars = [...sec.querySelectorAll(".sm-bar-label")].map((x) => x.textContent);
     expect(bars[0]).toBe("하수도 · 69건");
-    expect(rowsOf(sec.querySelector(".evp-table"))).toEqual(dmg.facilities.recovery.map((x) => [x.report_level, String(x.item_count), won(x.damage_amount_krw), won(x.recovery_cost_krw)]));
+    expect(sec.querySelector(".evp-table")).toBeNull();
+    expect(sec.textContent).toContain("재해대장 · 2020년 7.28~8.11 호우 / 2020년 7.28~8.11 호우(12차 전환)");
   });
 
   it("유사도 근거 — 요인군 기여 막대 + 요인 표(요인 · 현재 조건 · 과거 사례 · 일치도 · 기여도)", async () => {
@@ -256,51 +257,48 @@ describe("사건 이력(FUN-UFR-501001, 개발서버 745c72c) — 처음 5건 ·
   });
 });
 
-describe("보고서·근거(FUN-UFR-503001, 개발서버 ab3ec91)", () => {
-  it("제공 항목에 보고서가 없다고 한 사건은 묻지 않고 「연결된 보고서 요약이 없습니다.」", async () => {
+describe("보고서·근거(FUN-UFR-503001, 개발서버 66e0349)", () => {
+  it("제공 항목에 보고서가 없다고 한 사건은 묻지 않고 「보고서 없음」", async () => {
     h.calls.length = 0;
     const c = await full();
     const sec = secOf(c, "보고서·근거");
     expect(h.calls.some((x) => x.api === "T3Q-13-reports")).toBe(false);
-    expect([...sec.querySelectorAll("h4.dp-h")].map((x) => x.textContent)).toEqual(["중대본보고서", "근거"]);
-    expect(sec.textContent).toContain("연결된 보고서 요약이 없습니다.");
+    expect(sec.querySelector("h4")?.textContent).toBe("중대본 보고서 요약");
+    expect(sec.textContent).toContain("보고서 없음");
   });
 
-  it("보고서가 이어진 사건 — T3Q-13 reports(size=50) · 처음 1건(제목 · 공개등급 · 기준 시각 · 보고 차수 · 발행기관 · 연결 기준 · 요약) + 「N건 더보기」", async () => {
+  it("보고서가 이어진 사건 — 가장 최근 1건(제목 · 공개등급 · 기준 시각) + 「이전 보고서」 제목을 누르면 펼친다", async () => {
     h.calls.length = 0;
     const { container } = render(<EventDetail id={REP} label="" ctx={null} />);
-    await waitFor(() => expect(container.querySelector(".dp-text")).not.toBeNull());
+    await waitFor(() => expect(container.querySelector(".rpt-head")).not.toBeNull());
     expect(h.calls.find((x) => x.api === "T3Q-13-reports")).toMatchObject({ id: REP, query: { size: "50" } });
     const sec = secOf(container, "보고서·근거");
-    expect(sec.querySelectorAll(".dp-text").length).toBe(1);
-    const first = sec.querySelector(".dp-text")!;
-    expect(first.querySelector(".dp-text-strong")?.textContent).toBe("호우 대처상황 보고(1보)");
-    expect(first.querySelector(".dp-badge--warn")?.textContent).toBe("비공개");
-    expect(first.querySelector(".dp-text-meta")?.textContent).toBe("기준 시각 2099.01.01 06:00보고 차수 1발행기관 중앙재난안전대책본부");
-    expect(first.textContent).toContain("연결 기준 · 기간·지역 일치");
-    expect(first.textContent).toContain("□ 개요");
-    expect(first.textContent).not.toContain("####");
+    const head = sec.querySelector(".rpt-head")!;
+    expect(head.querySelector("strong")?.textContent).toBe("호우 대처상황 보고(2보)");
+    // 공개는 주의 색이 아니다 · 날짜까지만 아는 보고서는 00:00 을 붙이지 않는다
+    expect(head.querySelector(".dp-badge--warn")).toBeNull();
+    expect(head.querySelector(".rpt-meta")?.textContent).toBe("기준 시각 2099.01.02");
     expect(sec.textContent).toContain("전체 3건 중 2건만 받았습니다.");
-    expect(sec.textContent).toContain("요약은 보고서 원문 발췌이고, 수치는 보고 시각의 잠정 집계입니다.");
-    fireEvent.click(btn(sec, "1건 더보기 ▾"));
-    const all = [...sec.querySelectorAll(".dp-text")];
-    expect(all.length).toBe(2);
-    // 날짜까지만 아는 보고서는 00:00 을 붙이지 않고, 공개는 주의 색이 아니다
-    expect(all[1].querySelector(".dp-text-meta")?.textContent).toBe("기준 시각 2099.01.02");
-    expect(all[1].querySelector(".dp-badge--warn")).toBeNull();
+    expect(sec.textContent).toContain("이전 보고서 1건");
+    expect(sec.textContent).not.toContain("비상 1단계");
+    const prev = btn(sec, "호우 대처상황 보고(1보)");
+    fireEvent.click(prev);
+    expect(prev.getAttribute("aria-expanded")).toBe("true");
+    const open = sec.querySelector(".rpt-open")!;
+    expect(open.textContent).toContain("□ 개요");
+    expect(open.textContent).not.toContain("####");
+    expect(open.textContent).toContain("비상 1단계");
   });
 
-  it("근거 — 받은 항목마다 한 줄 「제목 쪽」 굵게 · 장 경로", async () => {
-    type EvdEnv = { result: { items: { title: string | null; page: string | null; section_path: string | null }[] } };
-    const evd = rec("T3Q-19").response as unknown as EvdEnv;
+  it("근거 — 문서별로 「근거 문서 · 페이지」", async () => {
     const sec = secOf(await full(), "보고서·근거");
-    const lines = [...sec.querySelectorAll("ul.evp-evd > li")].map((li) => li.textContent);
-    expect(lines).toEqual(evd.result.items.map((it) => [it.title, it.page].filter(Boolean).join(" ") + (it.section_path ? ` · ${it.section_path}` : "")));
+    expect(sec.querySelector(".rpt-doc dd")?.textContent).toBe("2020 재해연보");
+    expect([...sec.querySelectorAll(".rpt-doc dt")].map((x) => x.textContent).slice(0, 2)).toEqual(["근거 문서", "페이지"]);
   });
 
-  it("근거를 받지 못하면 「불러오지 못했습니다.」", async () => {
+  it("근거를 받지 못하면 「근거를 불러오지 못했습니다.」", async () => {
     const { container } = render(<EventDetail id={SAME} label="" ctx={null} />);
-    await waitFor(() => expect(secOf(container, "보고서·근거")?.textContent).toContain("근거불러오지 못했습니다."));
+    await waitFor(() => expect(secOf(container, "보고서·근거")?.textContent).toContain("근거를 불러오지 못했습니다."));
   });
 
   it("근거 조회는 사건 ID 로(실측과 같은 요청 모양 — 호출자 칸은 서버 쪽)", async () => {
@@ -321,12 +319,12 @@ describe("사건 상세 패널 — 비어 있음·실패", () => {
     expect(await screen.findByText("사건 상세를 불러오지 못했습니다.")).toBeTruthy();
   });
 
-  it("비교 조건이 없으면 유사도 근거를 조회하지 않는다 — 「해당 정보가 제공되지 않습니다.」", async () => {
+  it("비교 조건이 없으면 유사도 근거를 조회하지 않는다 — 「비교 기준이 없어 …」(개발서버 ef4ab4c)", async () => {
     h.calls.length = 0;
     const { container } = render(<EventDetail id={SAME} label="" ctx={null} />);
     await screen.findByText(/^2021-08-25 ~ 2021-08-25$/);
     expect(h.calls.some((x) => x.api === "T3Q-11")).toBe(false);
-    expect(secOf(container, "유사도 근거").textContent).toBe("유사도 근거해당 정보가 제공되지 않습니다.");
+    expect(secOf(container, "유사도 근거").textContent).toBe("유사도 근거비교 기준이 없어 유사도 근거를 볼 수 없습니다.");
   });
 
   it("제공처가 주지 않는 묶음(사건 이력 없음)은 「해당 정보가 제공되지 않습니다.」, 받은 사실은 제공 항목 줄에", async () => {

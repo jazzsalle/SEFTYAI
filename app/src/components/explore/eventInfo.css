@@ -53,7 +53,7 @@
 
 /* ── 큰 숫자 타일 — 위 색띠 + 연한 원 아이콘, 첫 칸(재산피해)은 한 줄 전체 ── */
 .ev-head .di-head { margin: 4px 0 8px; }
-.evd .ev-head .di-head { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.evd .ev-head .di-head { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 8px; }
 .ev-head .di-head-item { flex: 1 1 150px; min-width: 0; }
 .evd .ev-head .di-head-item {
   position: relative; min-width: 0; padding: 14px 14px 12px; column-gap: 10px;
@@ -71,8 +71,8 @@
 }
 .ev-head .di-head-v { overflow-wrap: anywhere; }
 .ev-head .di-head-v b { font-size: calc(20px * var(--fs-scale)); }
-.evd .ev-head .di-head-v { color: var(--g-ink); line-height: 1.15; }
-.evd .ev-head .di-head-v b { font-size: calc(22px * var(--fs-scale)); font-weight: 800; letter-spacing: -0.02em; }
+.evd .ev-head .di-head-v { color: var(--g-ink); line-height: 1.15; white-space: normal; word-break: keep-all; }
+.evd .ev-head .di-head-v b { font-size: calc(20px * var(--fs-scale)); font-weight: 800; letter-spacing: -0.02em; }
 .evd .ev-head .di-head-item:first-child .di-head-v b { font-size: calc(28px * var(--fs-scale)); color: var(--g-navy); }
 .evd .ev-head .di-head-v small { font-size: var(--fs-2xs); font-weight: 700; margin-left: 3px; color: var(--g-ink-2); }
 .evd .ev-head .di-head-lb { margin-top: 3px; font-size: var(--fs-2xs); color: var(--g-ink-2); overflow-wrap: anywhere; }

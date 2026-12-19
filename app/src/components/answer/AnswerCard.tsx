@@ -12,7 +12,7 @@ import type { RefLike } from "@/lib/mapRef";
 import { useExplore } from "../explore/ExploreCtx";
 import { AnswerMarkdown, mdPlainText } from "./Markdown";
 import DataGroupTabs from "./DataGroupTabs";
-import { buildDataGroups, effectiveCondition, judgeSimilar, mismatchMarks, withoutDocumentGroups } from "@/lib/dataGroups";
+import { buildDataGroups, effectiveCondition, mismatchMarks, withoutDocumentGroups } from "@/lib/dataGroups";
 import { copyPlain } from "@/lib/clipboard";
 import { PrivacyNote } from "./PiiMask";
 import { docRows } from "@/lib/docRefs";
@@ -23,7 +23,7 @@ import DemoInfoPanel, { hasDemoInfographic } from "./DemoInfographic";
 import AutoInfoPanel from "./AutoInfographic";
 import CompactSummary from "../summary/CompactSummary";
 import SimilarSummary from "../summary/SimilarSummary";
-import { wantsSimilarSummary, withDisasterType } from "@/lib/similarCases";
+import { caseContext, eventCtx } from "@/lib/caseContext";
 import { useSummary, type SummaryState } from "../summary/useSummary";
 import { basisTime } from "@/lib/summary";
 import { needsCaseCards, t3qSummaryOf } from "@/lib/t3qSummary";
@@ -229,21 +229,10 @@ function Card({ job, full, compact, noActions, brief, inStrip }: CardProps) {
   const targets = useMemo(() => targetsOf(sm), [sm]);
   const regionName = (full?.request as { query_context?: { region?: { name?: string } | null } } | undefined)?.query_context?.region?.name ?? null;
   // 유사사례 한눈 요약(개발서버 AnswerPanel caseCtx) — 사례를 물은 답이면 그 답을 보낸 조건(+ 질문에서 읽은 재난유형)으로 T3Q-04 를 부른다
-  // T3Q(v0.4.8~)가 유사사례 순위를 매긴 답인지·질문에서 읽은 재난유형을 context_used 로 알려 주면 그대로 따른다(개발서버 3e03b0f, FUN-UFR-401001).
-  // context_used 가 없는 옛 답만 질문 낱말로 짐작한다
-  const similarCtx = useMemo(() => {
-    const text = typeof res?.answer === "string" ? res.answer : "";
-    if (brief || !text) return null;
-    const qc = (full?.request as { query_context?: Record<string, unknown> | null } | undefined)?.query_context;
-    if (!qc || typeof qc !== "object") return null;
-    const judged = judgeSimilar(res?.context_used);
-    if (judged) {
-      if (!judged.similar) return null;
-      const hasType = Array.isArray(qc.disaster_types) && qc.disaster_types.length > 0;
-      return judged.disasterTypes.length > 0 && !hasType ? { ...qc, disaster_types: judged.disasterTypes } : qc;
-    }
-    return wantsSimilarSummary(job.question_user, text) ? withDisasterType(qc, job.question_user) : null;
-  }, [brief, res, job.question_user, full?.request]);
+  // (lib/caseContext — 우측 「한눈 요약」 탭과 같은 판단). 사건 상세에는 기준 사건(있으면)을 넘긴다(개발서버 ef4ab4c, FUN-UFR-404001)
+  const caseSource = useMemo(() => (brief ? null : { result: res, request: full?.request, question: job.question_user }), [brief, res, full?.request, job.question_user]);
+  const similarCtx = useMemo(() => (caseSource ? caseContext(caseSource) : null), [caseSource]);
+  const evCtx = useMemo(() => (caseSource ? eventCtx(caseSource) : null), [caseSource]);
   // 데이터군(T3Q result_groups — 개발서버 97e1fdc, FUN-UFR-303008) — 있으면 데이터군 탭, 없는 옛 답은 종전 「답변 대상」 상자.
   // 객체의 지역·재난유형이 질의 조건과 다르면 구분 표시(FUN-UFR-302003) — 비교는 T3Q 가 실제로 쓴 조건으로
   const groups = useMemo(() => {
@@ -354,10 +343,10 @@ function Card({ job, full, compact, noActions, brief, inStrip }: CardProps) {
       {/* 그림을 먼저(11/2 행안부 회의 코멘트, 사용자 승인 2026-11-02) — 시연 탭 항목은 미리 만든 시연 자료, 그 밖은 받은 대상·조회 값으로 그린 답변 그림. 답 글·대상은 그대로 */}
       {hasDemoInfographic(job) ? <DemoInfoPanel job={job} /> : <AutoInfoPanel job={job} full={full} noTargets={sm.kind !== "none"} />}
       {/* 한눈 요약(시안 1 압축형) — 대상이 먼저, 답 글은 그 아래(개발서버 CompactSummary) */}
-      {!brief && <CompactSummary refs={refs} summary={t3qSum} regionName={regionName} basisAt={basis} onEntity={(r) => x.openEntity(job.id, r)} onEvent={(ev) => x.openDetail("T3Q-10", ev.id, ev.label, similarCtx ?? null)} onExpand={() => x.showSummary(job.id)} />}
+      {!brief && <CompactSummary refs={refs} summary={t3qSum} regionName={regionName} basisAt={basis} onEntity={(r) => x.openEntity(job.id, r)} onEvent={(ev) => x.openDetail("T3Q-10", ev.id, ev.label, evCtx)} onExpand={() => x.showSummary(job.id)} />}
       {/* 유사사례 답 — refs 가 없어 위 요약이 안 붙는다. 순위·1위 사건·답에 나온 수치(개발서버 SimilarSummary). 사건을 누르면 사건 상세 탭.
           T3Q summary 에 유사사례가 담겨 오면 위 카드가 그린다 — 20건에서 잘린 때만 T3Q-04 로 전체를 이어 보인다(개발서버 69175bf needsCaseCards) */}
-      {similarCtx && needsCaseCards(t3qSum) && <SimilarSummary ctx={similarCtx} answer={answer} regionName={regionName} onEvent={(ev) => x.openDetail("T3Q-10", ev.id, ev.label, ev.ctx)} />}
+      {similarCtx && needsCaseCards(t3qSum) && <SimilarSummary ctx={similarCtx} answer={answer} regionName={regionName} onEvent={(ev) => x.openDetail("T3Q-10", ev.id, ev.label, evCtx)} />}
 
       {/* 개인정보 가림 안내 — T3Q 가 *** 로 가려 보낸 곳 수(없으면 그리지 않음) */}
       <PrivacyNote text={answer} />
@@ -388,7 +377,7 @@ function Card({ job, full, compact, noActions, brief, inStrip }: CardProps) {
           onSelect={setGroupKey}
           onEntity={(r) => x.openEntity(job.id, r as unknown as T3qRef)}
           // 사건은 어느 답에서든 사건 상세(T3Q-10)로 — 유사사례 답이면 유사도 조건도 넘긴다. 아니면 지역 단위 대상으로 열려 「객체 상세가 없습니다」가 떴다(11/24 운영 점검)
-          onEvent={(it) => x.openDetail("T3Q-10", it.key, it.name, similarCtx ?? null)}
+          onEvent={(it) => x.openDetail("T3Q-10", it.key, it.name, evCtx)}
           onDoc={(d) => {
             const row = docList.find((r) => r.doc === d);
             if (row) x.openEvidence(job.id, row, docList);

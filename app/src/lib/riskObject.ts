@@ -7,6 +7,7 @@
  */
 import type { T3qDataState, T3qEnvelope } from "./t3qData";
 import { sameObject } from "./mapRef";
+import { riskScoreText } from "./riskScore";
 
 export interface ProvidedValue { value?: string | number | null; status?: string | null }
 export interface RiskAttribute { key?: string | null; label?: string | null; value?: string | number | null }
@@ -28,7 +29,8 @@ export interface RiskObject {
     expected_damage?: string | null;
     designation_no?: string | null;
     area_or_length?: string | number | null;
-    risk_score_detail?: string | number | null;
+    /** T3Q 는 객체로 준다({ score }) — 글자는 lib/riskScore 가 만든다(개발서버 0ffea2b) */
+    risk_score_detail?: string | number | Record<string, unknown> | null;
     vulnerability?: string | null;
     attributes?: RiskAttribute[] | null;
   } | null;
@@ -84,12 +86,14 @@ export function text(value: unknown): string | null {
 
 export interface Row { label: string; value: string | null; missing?: boolean }
 
+/** 이름이 없는 속성은 「항목 N」 — 영문 열쇠(key)는 화면에 내보이지 않는다(개발서버 ec68d8f) */
 export function attrRow(a: RiskAttribute, i: number): Row {
-  return { label: text(a.label) ?? a.key ?? `항목 ${i + 1}`, value: text(a.value) };
+  return { label: text(a.label) ?? `항목 ${i + 1}`, value: text(a.value) };
 }
 
+/** 제목만 잇는다 — 근거 번호(evidence_ref)는 내부 값이라 적지 않는다 */
 export function joinTitles(items: RiskDocument[] | null | undefined): string | null {
-  const titles = (items ?? []).map((d) => text(d.title) ?? text(d.evidence_ref)).filter(Boolean);
+  const titles = (items ?? []).map((d) => text(d.title)).filter(Boolean);
   return titles.length > 0 ? titles.join(" · ") : null;
 }
 
@@ -134,7 +138,7 @@ export function riskRows(o: RiskObject): { rows: Row[]; records: Row[] } {
     rows: [
       { label: "위험등급", value: g?.text ?? null, missing: g?.missing },
       { label: "지정일", value: text(risk?.designated_at) },
-      ...RISK_FIELDS.map((f) => ({ label: f.label, value: text(risk?.[f.key]) })),
+      ...RISK_FIELDS.map((f) => ({ label: f.label, value: f.key === "risk_score_detail" ? riskScoreText(risk?.risk_score_detail, attrs) : text(risk?.[f.key]) })),
       { label: "취약속성", value: text(risk?.vulnerability) },
       ...specs.map(attrRow),
     ],

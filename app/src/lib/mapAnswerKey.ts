@@ -15,3 +15,11 @@ export function mapAnswerKey(scope: { key: string; jobs: readonly string[] }, an
   }
   return answered(scope.key) ? `t:${scope.key}` : "";
 }
+
+/**
+ * 지도가 어느 대화의 어느 답을 그리는가 — 「지도에서 보기」로 얹은 객체(lib/mapExtra)의 범위(개발서버 8d7ff06 · 93505b2).
+ * 답이 없는 대화는 지도 범위 열쇠가 똑같이 비어 있어, 대화 구분(새 대화 횟수 · 대화 ID)을 함께 넣지 않으면 앞 대화에서 얹은 객체가 되살아난다.
+ */
+export function mapScopeKey(conversation: string | number, answerId: string | null | undefined): string {
+  return `${conversation}|${answerId ?? ""}`;
+}

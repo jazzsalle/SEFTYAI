@@ -20,7 +20,7 @@ export interface PanelTab {
 
 export interface ExploreApi {
   openCitation: (c: Citation) => void;
-  /** ctx = 비교 조건(유사사례 목록의 query_context) — 사건 상세에서 유사도 근거(T3Q-11) 조회에 씀 */
+  /** ctx = 비교 조건(유사사례 목록의 query_context) — 사건 상세에서 유사도 근거(T3Q-11) 조회에 씀. 기준 사건으로 순위를 매긴 답이면 { reference_event_id }(lib/caseContext) */
   openDetail: (api: string, id: string, label: string, ctx?: Record<string, unknown> | null) => void;
   /** 답의 대상(refs)을 지도에 — ref 를 주면 그 대상 선택 */
   showOnMap: (jobId: string, ref?: string) => void;
@@ -37,6 +37,11 @@ export interface ExploreApi {
    * 얹은 하천은 지도가 다른 답으로 바뀌면 걷는다. 없으면 단추를 달지 않는다
    */
   showRiverOnMap?: (river: { id: string; name: string; code: string; geometry: { type: string; coordinates: unknown }; precision: string | null }) => void;
+  /**
+   * 사건 상세의 사건 위치·연관 객체, 계획 상세의 관련 객체 [지도에서 보기](FUN-UFR-403001 · 504001 · 604005) — 지도 탭으로 가서 그 객체를 짚는다.
+   * 답에 없는 객체면 T3Q 가 준 도형 열쇠로 EXT-01 을 받아 지도에 얹는다. 다른 답이나 다른 대화로 바뀌면 걷는다(lib/mapExtra). 없으면 단추를 달지 않는다
+   */
+  showRefOnMap?: (ref: RefLike) => void;
   /** 답의 근거 표지·「근거 문서」 줄·문서 속 그림을 누름 — 우측 「근거 문서」 탭에 그 쪽(view = 「figure:f1」 이면 그 그림부터) */
   openEvidence: (jobId: string, row: DocRow, rows: DocRow[], view?: string) => void;
   /** 지금 「근거 문서」 탭에 열려 있는 근거 */

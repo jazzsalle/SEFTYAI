@@ -18,7 +18,10 @@ import type { WxBulletin, WxInfo } from "@/lib/wxBulletin";
 import { baseKey, baseName, basePilot, baseTarget, type BaseRegion } from "@/lib/baseRegion";
 import { detailIdOf, entityKey, objectIdOf, type RefLike } from "@/lib/mapRef";
 import { capDetailTabs, isClosable } from "@/lib/panelTabs";
-import { isFloodTrace } from "@/lib/floodTrace";
+import { floodTraceId, isFloodTrace } from "@/lib/floodTrace";
+import { eventIdOf, onMap } from "@/lib/eventRef";
+import { eventCtx } from "@/lib/caseContext";
+import { extraInScope, type MapExtra } from "@/lib/mapExtra";
 import { isPlanRef, planIdOf } from "@/lib/plan";
 import { riverIdOf, riverRef } from "@/lib/river";
 import { WX_ASK_EVENT, takeWxAsk, wxAskQuestion, type WxAskRequest } from "@/lib/wxAsk";
@@ -44,7 +47,8 @@ import { AutoDemoBar } from "@/components/autodemo/AutoDemoBar";
 import AimPrep from "@/components/autodemo/AimPrep";
 import { ScenarioPicker } from "@/components/autodemo/ScenarioPicker";
 import { useExploreAutoDemo } from "@/components/autodemo/useExploreAutoDemo";
-import { mapAnswerKey } from "@/lib/mapAnswerKey";
+import { mapAnswerKey, mapScopeKey } from "@/lib/mapAnswerKey";
+import { fetchShape } from "@/lib/objectShape";
 import { measureResetKey } from "@/lib/measure";
 import { askActivityBus, askActivityOf, countRunning } from "@/lib/askLock";
 import { GeneratingText, jobLookups, jobRunning, jobStartedAt, jobWaiting } from "@/lib/answerQueue";
@@ -844,14 +848,28 @@ function Explore() {
   }, [mapScope, s.full, s.jobs]);
   const features = mapData.features;
   /*
-   * 하천 상세의 [지도에서 보기]로 지도에 얹은 하천(개발서버 SidePanel extra · FUN-UFR-606001). 답이 가리킨 객체가 아니어도
-   * (계획의 대상 하천 · 지류 · 상위 하천) 지도가 그 하천을 그려야 짚을 수 있다. 지도가 다른 답으로 바뀌면(mapScope) 걷는다.
+   * [지도에서 보기]로 지도에 얹은 객체 — 하천 상세(FUN-UFR-606001) · 사건 상세의 사건 위치·연관 객체(403001 · 504001) · 계획 상세의 관련 객체.
+   * 답이 가리킨 객체가 아니어도 지도가 그것을 그려야 짚을 수 있다. 다른 답이나 다른 대화로 바뀌면(mapScopeKey) 걷는다(개발서버 SidePanel extra · lib/mapExtra).
    */
-  const [extraRiver, setExtraRiver] = useState<{ scope: string; feature: MapFeature } | null>(null);
+  const extraScope = mapScopeKey(`${convRound}|${conv?.id ?? ""}`, mapScope.key);
+  const extraScopeRef = useRef(extraScope);
+  extraScopeRef.current = extraScope;
+  const [extra, setExtra] = useState<MapExtra<MapFeature> | null>(null);
+  const extraAsked = useRef(0);
   const mapFeatures = useMemo(() => {
-    const f = extraRiver && extraRiver.scope === mapScope.key ? extraRiver.feature : null;
+    const f = extraInScope(extra, extraScope);
     return f && !features.some((x) => x.eid === f.eid) ? [...features, f] : features;
-  }, [features, extraRiver, mapScope.key]);
+  }, [features, extra, extraScope]);
+  /** 이 답에서 사건 상세를 열 때 「유사도 근거」가 견줄 대상 — 답 카드와 같은 판단(lib/caseContext, 개발서버 ef4ab4c) */
+  const eventCtxOf = useCallback(
+    (jobId: string) => {
+      const turn = conv?.turns.find((t) => t.jobId === jobId);
+      const f = s.full[jobId];
+      if (!turn || turn.group || !f?.raw) return null;
+      return eventCtx({ result: f.raw.result, request: f.request, question: s.jobs[jobId]?.question_user ?? "" });
+    },
+    [conv, s.full, s.jobs],
+  );
   /** 「한눈 요약」이 그릴 답 — 지도와 같은 턴(브리핑 묶음 전체를 볼 때는 없음). 개발 서버 summaryOf */
   const summary = useMemo(() => {
     const id = mapScope.summaryJob;
@@ -859,8 +877,8 @@ function Explore() {
     if (!id || !f?.raw) return null;
     const refs = (f.raw.result?.refs ?? []) as T3qRef[];
     // T3Q result.summary 가 있는 답은 그것으로 그린다(개발서버 69175bf, FUN-UFR-303010)
-    return { jobId: id, refs, t3q: t3qSummaryOf(f.raw.result), regionName: conv?.baseName, basisAt: basisTime(receivedAt(f, f) ?? f.created_at) };
-  }, [mapScope, s.full, conv?.baseName]);
+    return { jobId: id, refs, t3q: t3qSummaryOf(f.raw.result), regionName: conv?.baseName, basisAt: basisTime(receivedAt(f, f) ?? f.created_at), eventCtx: eventCtxOf(id) };
+  }, [mapScope, s.full, conv?.baseName, eventCtxOf]);
   // 고른 답에 한눈 요약이 없으면 「한눈 요약」 탭에 머물지 않고 지도로 — 고른 답이 바뀐 순간에만(사람이 탭을 직접 누르면 막지 않는다)
   const lastSummaryJob = useRef(summary?.jobId ?? null);
   useEffect(() => {
@@ -884,9 +902,27 @@ function Explore() {
     setActive(t.key);
     setPanelOpen(true);
   };
+  /** 답에 없는 객체를 지도에 얹고 짚는다 — 지도가 보는 답은 그대로 */
+  const placeExtra = (scope: string, ref: RefLike, geometry: MapFeature["geometry"], precision: string | null) => {
+    const jobId = mapScope.key;
+    const feature: MapFeature = {
+      key: `${jobId}:${ref.ref}`, ref: ref.ref, jobId, entityType: ref.entity_type, displayName: ref.display_name, draw: ref.map?.draw ?? null,
+      precision, geometry, eid: entityKey(ref), mapValue: ref.map?.value, t3qRef: ref,
+    };
+    setExtra({ scope, ref: feature });
+    setSelectedKey(feature.key);
+    setFocusToken((n) => n + 1);
+    setActive("map");
+    setPanelOpen(true);
+  };
   const x: ExploreApi = {
     openCitation: (c: Citation) => openTab({ key: `doc:${c.docId}:${c.page ?? ""}`, kind: "doc", title: c.title, citation: c }),
-    openDetail: (api, id, label, ctx) => openTab({ key: `d:${api}:${id}`, kind: "detail", title: label, detail: { api, id, label, ctx } }),
+    openDetail: (api, id, label, ctx) => {
+      const tab: PanelTab = { key: `d:${api}:${id}`, kind: "detail", title: label, detail: { api, id, label, ctx } };
+      openTab(tab);
+      // 열려 있는 사건을 다른 답에서 다시 누르면 비교 대상만 그 답의 것으로 바꾼다(개발서버 usePanel.openEvent · ef4ab4c)
+      if (api === "T3Q-10" && ctx) setTabs((p) => p.map((t) => (t.key === tab.key ? { ...t, detail: tab.detail } : t)));
+    },
     showOnMap: (jobId, ref) => showOnMap(jobId, ref),
     openEntity: (jobId, r) => {
       const label = r.display_name ?? r.ref;
@@ -904,10 +940,19 @@ function Explore() {
         }
         return openTab({ key: `d:T3Q-16:${riverId}`, kind: "detail", title: label, detail: { api: "T3Q-16", id: riverId, label, ctx: { mapJob: jobId, mapRef: r.ref }, entityType: r.entity_type ?? "RIVER" } });
       }
+      // 재난 사건 — 대상 상세(T3Q-15)가 아니라 사건 상세(T3Q-10) 탭이다(개발서버 eventRef). 지도에 찍을 수 있으면 보이는 것은 지도
+      const eventId = eventIdOf(r);
+      if (eventId) {
+        const tab: PanelTab = { key: `d:T3Q-10:${eventId}`, kind: "detail", title: label, detail: { api: "T3Q-10", id: eventId, label, ctx: eventCtxOf(jobId), entityType: "EVENT" } };
+        if (!onMap(r)) return openTab(tab);
+        setTabs((p) => (p.some((t) => t.key === tab.key) ? p : capDetailTabs([...p, tab], tab.key)));
+        return showOnMap(jobId, r.ref);
+      }
       // 개발서버 usePanel.openEntity — 탭은 만들되(열쇠가 없어도 — 상세 탭이 「지역 단위로 가리킨 것」을 알린다) 보이는 것은 지도
-      const id = detailIdOf(r);
       // 침수흔적은 T3Q-15 에 없다 — 침수흔적 조회(T3Q-30)로(개발서버 a4cb228)
-      const apiId = isFloodTrace(r) ? "T3Q-30" : "T3Q-15";
+      const trace = isFloodTrace(r);
+      const id = trace ? floodTraceId(r) : detailIdOf(r);
+      const apiId = trace ? "T3Q-30" : "T3Q-15";
       const key = `d:${apiId}:${id ?? `${jobId}:${r.ref}`}`;
       const tab: PanelTab = { key, kind: "detail", title: label, detail: { api: apiId, id: id ?? "", label, ctx: { mapJob: jobId, mapRef: r.ref }, entityType: r.entity_type ?? null } };
       setTabs((p) => (p.some((t) => t.key === key) ? p : capDetailTabs([...p, tab], key)));
@@ -920,13 +965,31 @@ function Explore() {
       const hit = features.find((f) => f.eid === eid);
       if (hit) return showOnMap(hit.jobId, hit.ref);
       // 없으면 EXT-01 도형을 지도에 얹어 짚는다 — 지도가 보는 답은 그대로 둔다
-      const scope = mapScope.key;
-      const feature: MapFeature = { key: `${scope}:${ref.ref}`, ref: ref.ref, jobId: scope, entityType: "RIVER", displayName: ref.display_name, draw: null, precision: river.precision, geometry: river.geometry, eid, mapValue: ref.map.value, t3qRef: ref };
-      setExtraRiver({ scope, feature });
-      setSelectedKey(feature.key);
-      setFocusToken((n) => n + 1);
+      extraAsked.current += 1;
+      placeExtra(extraScope, ref, river.geometry, river.precision);
+    },
+    showRefOnMap: (ref) => {
+      const key = ref.map?.key;
+      const value = ref.map?.value;
+      if (!key || !value) return;
+      const eid = entityKey(ref);
+      const hit = features.find((f) => f.eid === eid);
+      if (hit) return showOnMap(hit.jobId, hit.ref);
+      // 도형을 받는 사이 다른 답·대화로 바뀌었거나 다른 객체를 눌렀으면 늦게 온 것은 버린다
+      const scope = extraScope;
+      const ticket = ++extraAsked.current;
       setActive("map");
       setPanelOpen(true);
+      fetchShape(ref.ref, key, value).then(
+        (shape) => {
+          if (ticket !== extraAsked.current || scope !== extraScopeRef.current) return;
+          if (shape) placeExtra(scope, ref, shape.geometry, shape.precision);
+          else s.toast("위치정보가 제공되지 않아 지도에 표시할 수 없습니다.");
+        },
+        () => {
+          if (ticket === extraAsked.current && scope === extraScopeRef.current) s.toast("위치를 불러오지 못했습니다.");
+        },
+      );
     },
     selectOnMap: (key) => {
       // 지도에서 누름 — 고른 표시만(지도는 MapView 가 배율 그대로 가운데로 옮긴다)
