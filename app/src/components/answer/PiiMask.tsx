@@ -3,13 +3,13 @@ import { Fragment } from "react";
 import { MASK_LABEL, MASK_TIP, countMasks, splitMasks } from "@/lib/piiMask";
 
 /**
- * 보통 글(마크다운 아님 — 사건 타임라인의 재난문자·재해구호 서술 등) 속 `***` 를 「가림」 표시로.
+ * 보통 글(마크다운 아님 — 사건 타임라인의 재난문자·재해구호 서술 등) 속 `***`·`○○○` 를 「가림」 표시로.
  * 답 글(마크다운)은 Markdown.tsx rehypeMask 가 같은 모양으로 그린다.
  */
 export function MaskedText({ text }: { text: string | null | undefined }) {
   if (!text) return null;
-  if (!text.includes("***")) return <>{text}</>;
   const parts = splitMasks(text);
+  if (parts.length === 1) return <>{text}</>;
   return (
     <>
       {parts.map((part, i) => (

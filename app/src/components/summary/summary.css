@@ -104,6 +104,10 @@
   margin-bottom: 10px;
 }
 .sm-group { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+/* 침수지도 그림 두 칸(침수심 구간 · 침수심 등급) — 나란히, 좁으면 한 줄씩(개발서버) */
+.sm-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.sm-pair > :only-child { grid-column: 1 / -1; }
+@container (max-width: 520px) { .sm-pair { grid-template-columns: minmax(0, 1fr); } }
 .sm-grid2 > .sm-group:last-child:nth-child(odd) { grid-column: 1 / -1; }
 /* 옆 구분과 키를 맞춘다 — 마지막 모듈이 남는 높이를 채운다. */
 .sm-grid2 > .sm-group > .sm-mod:last-of-type { flex: 1 1 auto; }

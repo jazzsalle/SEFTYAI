@@ -10,6 +10,7 @@ import { traceAdd } from "./kvStore";
 import { demoFor, t3qData } from "./demoMode";
 import { CANCEL_SETTLE_MS, cancelAccepted, cancelLate, emptySuccess, replyCancelled } from "../cancelJudge";
 import { responseIssues } from "../dataGroups";
+import { actionDocOf } from "../actionItems";
 
 /**
  * 질의 작업 (R1·R2·R8·R22) — T3Q Agent ASYNC 를 Neon 작업 표로 감싼다.
@@ -478,7 +479,10 @@ export async function docRefTarget(acc: Account, id: string, doc: string, figure
   if (!job) return { error: 404 };
   const refs = ((job.raw as { result?: { doc_refs?: { doc?: string; figures?: { figure?: string }[] }[] } } | null)?.result?.doc_refs ?? []);
   const hit = Array.isArray(refs) ? refs.find((d) => d?.doc === doc) : undefined;
-  if (!hit || (figure !== undefined && !(hit.figures ?? []).some((f) => f?.figure === figure))) return { error: 404 };
+  // 대응절차(action_items)의 근거 쪽은 doc_refs 에 없고 그 쪽 주소만 올 수 있다 — 이 답이 실어 준 번호면 연다(쪽 본문만, 그림은 없음)
+  const actions = (job.raw as { result?: { action_items?: { evidence_ref?: { url?: string | null } | string | null }[] } } | null)?.result?.action_items;
+  const byAction = !hit && figure === undefined && Array.isArray(actions) && actions.some((a) => typeof a?.evidence_ref === "object" && actionDocOf(a.evidence_ref?.url) === doc);
+  if (!byAction && (!hit || (figure !== undefined && !(hit.figures ?? []).some((f) => f?.figure === figure)))) return { error: 404 };
   let requestId = job.t3q_request_id;
   if (!requestId && job.cached_from) {
     const [src] = await q<{ t3q_request_id: string | null }>("select t3q_request_id from sa_agent_jobs where id = $1", [job.cached_from]);

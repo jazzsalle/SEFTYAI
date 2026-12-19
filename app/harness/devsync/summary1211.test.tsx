@@ -335,21 +335,16 @@ describe("대화창 카드(CompactSummary) — summary 로 그림", () => {
     const { summary: s, refs } = real("BS42");
     const onEntity = vi.fn();
     const { container } = render(<CompactSummary refs={refs} summary={s} regionName="다른 이름" basisAt="2026.12.09 10:00" onEntity={onEntity} />);
-    expect(screen.getByText("부산광역시 · 대상 27건 · 2026.12.09 10:00 기준")).toBeTruthy();
+    expect(screen.getByText("부산광역시 · 대상 27곳 · 2026.12.09 10:00 기준")).toBeTruthy();
     expect(screen.getByLabelText("구분별 개수").textContent).toBe("잠재 위험요소·취약시설27");
-    expect(container.querySelector(".sm-mod-title")?.textContent).toBe("잠재 위험요소·취약시설 27건");
-    expect(screen.getByText("분류별 · 지하차도(취약시설) (27건)")).toBeTruthy();
-    expect(screen.getByText("등급별 · 2 (1건) · 3 (1건) · 4 (20건)")).toBeTruthy();
-    // 점검표 블록(지하차도 27곳)이 앞 8곳을 그리면 목록에서 그 8곳을 뺀다 — 남은 12 중 8, 「외 27-8-8건」
-    await waitFor(() => expect(screen.getByRole("button", { name: "외 11건 더 보기" })).toBeTruthy());
-    expect([...container.querySelectorAll(".sm-mod-title")].map((e) => e.textContent)).toContain("지하차도 27곳위험 요소");
-    expect(container.querySelectorAll(".sm-cards > li").length).toBe(8);
+    expect(container.querySelector(".sm-mod-title")?.textContent).toBe("잠재 위험요소·취약시설 27곳");
+    expect(screen.getByText("분류별 · 지하차도(취약시설) (27곳)")).toBeTruthy();
+    expect(screen.getByText("등급별 · 2 (1곳) · 3 (1곳) · 4 (20곳)")).toBeTruthy();
+    // 점검표 블록만 그린다 — 대상별 목록은 없다(개발서버 927136e, 하나하나는 「표로 보기」와 지도)
+    await waitFor(() => expect([...container.querySelectorAll(".sm-mod-title")].map((e) => e.textContent)).toContain("지하차도 27곳위험 요소"));
+    expect(container.querySelector(".sm-cards")).toBeNull();
     expect(calls.filter((c) => c.api === "T3Q-05" || c.api === "T3Q-30")).toEqual([]);
     expect(calls.filter((c) => c.api === "T3Q-15").map((c) => c.id)).toEqual(["UP-609", "UP-610", "UP-614", "UP-1821", "UP-1822", "UP-620", "UP-622", "UP-623"]);
-    // 더 보기 — 받은 것 모두, 잘린 군은 「요약에는 20건까지」
-    fireEvent.click(screen.getByRole("button", { name: "외 11건 더 보기" }));
-    expect(container.querySelectorAll(".sm-cards > li").length).toBe(12);
-    expect(screen.getByText("요약에는 20건까지 담겨 있습니다.")).toBeTruthy();
     // 이름을 누르면 답의 ref 로 상세·지도
     fireEvent.click(screen.getAllByRole("button", { name: "봉림지하차도" })[0]);
     expect(onEntity).toHaveBeenCalledWith(expect.objectContaining({ entity_id: "UP-626" }));
@@ -397,7 +392,7 @@ describe("패널 탭(PosterSummary) — summary 로 그림", () => {
   it("IJ13 — 군 카드 아래 개선지구·정비지구 사업기간(간트)", async () => {
     const { summary: s, refs } = real("IJ13");
     const { container } = render(<PosterSummary source={{ jobId: "j", refs, t3q: s, regionName: "인제군", basisAt: "2026.12.09 10:00" }} onEntity={() => {}} />);
-    expect(screen.getByText("강원특별자치도 인제군 · 대상 18건 · 2026.12.09 10:00 기준")).toBeTruthy();
+    expect(screen.getByText("강원특별자치도 인제군 · 대상 18곳 · 2026.12.09 10:00 기준")).toBeTruthy();
     await waitFor(() => expect([...container.querySelectorAll(".sm-mod-title")].map((e) => e.textContent)).toContain("개선지구 14곳사업기간"));
     expect([...container.querySelectorAll(".sm-mod-title")].map((e) => e.textContent)).toContain("정비지구 2곳사업기간");
   });
@@ -428,7 +423,7 @@ describe("답 카드(AnswerCard) — summary 연결", () => {
   let x: ExploreApi;
   const wrap = (ui: ReactNode) => render(<ExploreContext.Provider value={x}>{ui}</ExploreContext.Provider>);
   beforeEach(() => {
-    x = { openCitation: vi.fn(), openDetail: vi.fn(), showOnMap: vi.fn(), openEntity: vi.fn(), selectOnMap: vi.fn(), showSummary: vi.fn(), selectedKey: null, openEvidence: vi.fn(), activeEvidence: null, retry: vi.fn() };
+    x = { openCitation: vi.fn(), openDetail: vi.fn(), showOnMap: vi.fn(), openEntity: vi.fn(), openEvent: vi.fn(), selectOnMap: vi.fn(), showSummary: vi.fn(), selectedKey: null, openEvidence: vi.fn(), activeEvidence: null, retry: vi.fn() };
   });
 
   it("summary 에 유사사례가 오면 한눈 요약 카드가 그리고 답 표 유사사례 카드는 없다 — 사건을 누르면 사건 상세(유사 조건과 함께)", async () => {
@@ -437,7 +432,7 @@ describe("답 카드(AnswerCard) — summary 연결", () => {
     expect(container.querySelector(".sm-card")).not.toBeNull();
     expect(screen.queryByTestId("case-cards")).toBeNull();
     fireEvent.click(screen.getAllByRole("button", { name: "2020년 7.23.~25. 호우, 강풍, 풍랑" })[0]);
-    expect(x.openDetail).toHaveBeenCalledWith("T3Q-10", "T10107-20200723-0001", "2020년 7.23.~25. 호우, 강풍, 풍랑", QC, "job-s");
+    expect(x.openEvent).toHaveBeenCalledWith("job-s", { id: "T10107-20200723-0001", label: "2020년 7.23.~25. 호우, 강풍, 풍랑", ctx: QC });
     await waitFor(() => expect(calls.some((c) => c.api === "T3Q-15")).toBe(true));
   });
 

@@ -12,6 +12,8 @@ import { AnswerMarkdown } from "../answer/Markdown";
 import AnswerFeedback from "../answer/AnswerFeedback";
 import CompactSummary from "../summary/CompactSummary";
 import { t3qSummaryOf } from "@/lib/t3qSummary";
+import { briefingViewOf, type BriefingAnswer } from "@/lib/briefingItem";
+import { displayAnswer } from "@/lib/answerText";
 import { ExploreContext } from "./ExploreCtx";
 import "./brief.css";
 
@@ -231,7 +233,7 @@ export default function BriefBoard({ turns, regionName, renderBody, onRetry, onN
   const refsOf = (t: Turn): T3qRef[] => ((t.jobId ? s.full[t.jobId]?.raw?.result?.refs : undefined) ?? []) as T3qRef[];
   /*
     T3Q 한눈 요약(result.summary, 개발서버 69175bf · FUN-UFR-303010) — 크게 보기와 [더보기]로 편 항목에만(처음 결과에는 상세를 과도하게 내지 않는다).
-    대상 이름을 누르면 대화창처럼 상세·지도, 재난 사건은 사건 상세(개발서버 BriefingPanel·BriefingAnswer onEntity·onEvent)
+    대상 이름을 누르면 대화창처럼 상세·지도, 재난 사건은 지도·사건 상세(개발서버 BriefingPanel·BriefingAnswer onEntity·onEvent)
   */
   const briefSummaryOf = (t: Turn): ReactNode => {
     const jobId = t.jobId;
@@ -243,7 +245,7 @@ export default function BriefBoard({ turns, regionName, renderBody, onRetry, onN
         summary={t3q}
         basisAt={stamp}
         onEntity={(r) => x?.openEntity(jobId, r)}
-        onEvent={(ev) => x?.openDetail("T3Q-10", ev.id, ev.label, null, jobId)}
+        onEvent={(ev) => x?.openEvent(jobId, { ...ev, ctx: null })}
       />
     );
   };
@@ -300,7 +302,7 @@ export default function BriefBoard({ turns, regionName, renderBody, onRetry, onN
                 <AnswerMarkdown text={text} refs={refs} onRef={x && jobId ? (r) => x.openEntity(jobId, r) : undefined} />
                 {n > 0 && (
                   <p className="answer-note">
-                    <strong>대상지역</strong> {n}건
+                    <strong>대상지역</strong> {n}곳
                   </p>
                 )}
                 {jobId && <AnswerFeedback jobId={jobId} />}
@@ -360,14 +362,17 @@ export default function BriefBoard({ turns, regionName, renderBody, onRetry, onN
             const name = nameOf(t);
             const text = ph === "done" ? answerOf(t) : null;
             const { headline, rest } = headlineOf(text ?? "");
-            const more = text !== null && rest.length > 0;
+            // 핵심 결과·건수·대상은 T3Q 의 구조 칸(result.briefing_item, UFR-006-001-05). 칸이 없는 옛 답은 답 글 첫 줄
+            const view = text === null ? null : briefingViewOf((t.jobId ? s.full[t.jobId]?.raw?.result : null) as BriefingAnswer | null);
+            const more = text !== null && (view ? text.length > 0 || view.objects.length > 0 : rest.length > 0);
             const isOpen = opened.has(t.id);
-            const refN = refsOf(t).length;
+            const refN = view ? view.objects.length : refsOf(t).length;
             return (
               <li key={t.id} className={`briefing-item is-${ph}`} id={t.jobId ? `job-${t.jobId}` : undefined} data-brief-item={t.id}>
                 <div className="briefing-item-head">
                   <span className="briefing-item-no" aria-hidden="true">{no}</span>
                   <h3 className="briefing-item-label">{name}</h3>
+                  {view && <span className="briefing-item-count">{view.count}</span>}
                   {ph === "done" && (
                     <button type="button" className="briefing-item-open" aria-label={`${no}번 ${name} 크게 보기`} onClick={() => open(t.id)}>크게 보기</button>
                   )}
@@ -419,10 +424,24 @@ export default function BriefBoard({ turns, regionName, renderBody, onRetry, onN
                     renderBody(t)
                   ) : (
                     <>
-                      {!isOpen && <p className="briefing-item-summary">{headline || "답변이 비어 있습니다."}</p>}
+                      {!isOpen && <p className="briefing-item-summary">{view ? displayAnswer(view.summary) : headline || "답변이 비어 있습니다."}</p>}
                       {/* 펼치면 답 글만(엔터티 링크 없음 — 개발서버 BriefingItemCard 는 onEntity 를 주지 않는다) */}
                       {isOpen && (
                         <div className="briefing-item-detail">
+                          {view && view.objects.length > 0 && (
+                            <ul className="briefing-item-objects">
+                              {view.objects.map(({ entity, headline: fact }) => (
+                                <li key={entity.ref}>
+                                  {x && t.jobId ? (
+                                    <button type="button" onClick={() => x.openEntity(t.jobId!, entity)}>{entity.display_name}</button>
+                                  ) : (
+                                    <span>{entity.display_name}</span>
+                                  )}
+                                  {fact && <small>{fact}</small>}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
                           {briefSummaryOf(t)}
                           <AnswerMarkdown text={text} refs={refsOf(t)} />
                         </div>

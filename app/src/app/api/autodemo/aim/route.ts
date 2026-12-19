@@ -35,7 +35,7 @@ export async function GET(req: Request) {
           id: it.id, title: it.title,
           at: job?.finished_at ?? null,
           pending: p?.pending ? { id: p.pending.id, state: p.pending.state } : null,
-          view: job ? aimDemoView(it, aimAnswerOf(job.raw), aimNoWarnOf(job.raw)) : null,
+          view: job ? aimDemoView(it, aimAnswerOf(job.raw), aimNoWarnOf(job.raw), job.raw) : null,
         };
       }),
     });

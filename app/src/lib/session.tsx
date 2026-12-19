@@ -150,8 +150,10 @@ interface SessionState {
   checkInfo: Record<string, { by: string; at: string }>;
   toggleCheck: (k: string) => void;
   resetChecks: (prefix?: string, meta?: CheckArchiveMeta) => Promise<number>;
-  toast: (m: string) => void;
+  /** where = header 면 헤더 아래 가운데(「새 대화를 시작했습니다」), 없으면 화면 아래 가운데 */
+  toast: (m: string, where?: "header") => void;
   toastMsg: string | null;
+  toastAt: "header" | "bottom";
   /** AI 모드 켜짐 — 이 화면의 것(적어 두지 않음 — R52). 전국으로 바꾸면 꺼진다 */
   aimOn: boolean;
   setAimOn: (v: boolean) => void;
@@ -218,6 +220,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [checkInfo, setCheckInfo] = useState<Record<string, { by: string; at: string }>>({});
   const checks = useMemo(() => Object.fromEntries(Object.keys(checkInfo).map((k) => [k, true])), [checkInfo]);
   const [toastMsg, setToast] = useState<string | null>(null);
+  const [toastAt, setToastAt] = useState<"header" | "bottom">("bottom");
   const [wxTick, setWxTick] = useState(0);
   const [aimOn, setAimOnS] = useState(false);
   const [wxRef, setWxRef] = useState<Advisory | null>(null);
@@ -250,7 +253,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const condRef = useRef(cond);
   condRef.current = cond;
 
-  const toast = useCallback((m: string) => {
+  const toast = useCallback((m: string, where?: "header") => {
+    setToastAt(where ?? "bottom");
     setToast(m);
     window.setTimeout(() => setToast(null), 3000);
   }, []);
@@ -734,10 +738,10 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     () => ({
       ready, account, login, logout, sessionExpired, expiresAt, renew, sessionTaken, cond, setCond, setBase, asking, weather,
       reloadWeather: () => setWxTick((t) => t + 1),
-      convs, convsFailed, convsLoading, saveConv, deleteConvs, checks, checkInfo, toggleCheck, resetChecks, toast, toastMsg, aimOn, setAimOn, wxRef, setWxRef,
+      convs, convsFailed, convsLoading, saveConv, deleteConvs, checks, checkInfo, toggleCheck, resetChecks, toast, toastMsg, toastAt, aimOn, setAimOn, wxRef, setWxRef,
       jobs, jobOrder, medianMs, submit, cancel, full, loadFull, watch, t3qOk, live,
     }),
-    [ready, account, login, logout, sessionExpired, expiresAt, renew, sessionTaken, cond, setCond, setBase, asking, weather, convs, convsFailed, convsLoading, saveConv, deleteConvs, checks, checkInfo, toggleCheck, resetChecks, toast, toastMsg, aimOn, setAimOn, wxRef, setWxRef, jobs, jobOrder, medianMs, submit, cancel, full, loadFull, watch, t3qOk, live],
+    [ready, account, login, logout, sessionExpired, expiresAt, renew, sessionTaken, cond, setCond, setBase, asking, weather, convs, convsFailed, convsLoading, saveConv, deleteConvs, checks, checkInfo, toggleCheck, resetChecks, toast, toastMsg, toastAt, aimOn, setAimOn, wxRef, setWxRef, jobs, jobOrder, medianMs, submit, cancel, full, loadFull, watch, t3qOk, live],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

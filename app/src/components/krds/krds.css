@@ -6,5 +6,11 @@
    ToastProvider 가 document.body 바로 아래에 그리는 「aria-live=polite · aria-atomic=false」 상자 */
 body > div[aria-live="polite"][aria-atomic="false"] { z-index: 1300; }
 
+/* 토스트 모양(Figma 「토스트」 480×58 · 여백 16·24 · 모서리 12 · 닫기 단추 없음 — 개발서버 toast.css) */
+body > div[aria-live="polite"][aria-atomic="false"] > div[role] { min-width: min(480px, calc(100vw - 40px)); padding: 16px 24px; border-radius: 12px; }
+body > div[aria-live="polite"][aria-atomic="false"] > div[role] > button[aria-label="알림 닫기"] { display: none; }
+/* 「헤더 아래 가운데」 — 정부 띠 · 헤더 · 특보 현황 줄 바로 밑 */
+body > div[aria-live="polite"][aria-atomic="false"][class*="top-["] { top: 144px; }
+
 /* 글자 크기 — 개발서버는 루트 글자 크기를 바꿔 KRDS(rem)도 함께 커진다. 우리는 portable 번들의 단위(--krds-unit, 기본 10px)에 같은 배율을 곱한다 */
 :root { --krds-unit: calc(10px * var(--fs-scale, 1)); }

@@ -1,7 +1,7 @@
 "use client";
 import type { RefLike } from "@/lib/mapRef";
 import { OPEN_GROUPS } from "@/lib/summary";
-import { rowOpener, type OpenEventRow, type T3qSummary } from "@/lib/t3qSummary";
+import { groupUnit, rowOpener, type OpenEventRow, type T3qSummary } from "@/lib/t3qSummary";
 import { GroupBlocks } from "./Blocks";
 import { ConditionLine, CountChips, TableView, WhereLine } from "./SummaryParts";
 import { useDistrictNames, useSummary } from "./useSummary";
@@ -53,7 +53,7 @@ export default function CompactSummary({ refs, summary: given, regionName, basis
       )}
       {folded.map((g) => (
         <details key={g.key} className="sm-fold">
-          <summary>{g.short} {g.count}{g.unit ?? "곳"}</summary>
+          <summary>{g.short} {g.count}{groupUnit(g)}</summary>
           {/* 펼친 내용은 칸 폭을 다 쓴다 — 2단 안에 하나만 두면 반 폭 카드가 떠 보인다(개발 서버 지시 41) */}
           <div className="sm-fold-body">
             <div className="sm-group">

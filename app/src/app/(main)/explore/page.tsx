@@ -587,7 +587,7 @@ function Explore() {
       aimMem.warnings = referenced;
       setAiTag(referenced.length > 0 ? referenced : null);
       setAiLink(link);
-      if (had) sRef.current.toast(NewConversationNotice);
+      if (had) sRef.current.toast(NewConversationNotice, "header");
       run(payload);
     });
   };
@@ -939,28 +939,30 @@ function Explore() {
   };
   const x: ExploreApi = {
     openCitation: (c: Citation) => openTab({ key: `doc:${c.docId}:${c.page ?? ""}`, kind: "doc", title: c.title, citation: c }),
-    openDetail: (api, id, label, ctx, mapJob) => {
+    openDetail: (api, id, label, ctx) => {
       if (api !== "T3Q-10") return openTab({ key: `d:${api}:${id}`, kind: "detail", title: label, detail: { api, id, label, ctx } });
-      // 재난 사건 — 이름을 누른 것(mapJob)은 위치가 있으면 지도가 먼저다(개발서버 usePanel.openEvent)
+      // 재난 사건 — ctx 를 안 주면(지도 말풍선) 이름을 눌렀을 때의 비교 조건을 잇는다
       if (ctx !== undefined) eventAsked.current.set(id, ctx);
-      const at = mapJob ? eventMapRef(id, (s.full[mapJob]?.raw?.result?.refs ?? []) as T3qRef[]) : null;
-      if (mapJob && at && placeOnMap(mapJob, at)) return;
       const tab: PanelTab = { key: `d:${api}:${id}`, kind: "detail", title: label, detail: { api, id, label, ctx: eventAsked.current.get(id) ?? null } };
       // 열려 있는 사건을 다른 답에서 다시 누르면 비교 조건만 그 답의 것으로 바꾼다
       setTabs((p) => p.map((t) => (t.key === tab.key ? { ...t, detail: tab.detail } : t)));
       openTab(tab);
     },
     showOnMap: (jobId, ref) => showOnMap(jobId, ref),
+    openEvent: (jobId, ev) => {
+      // 조건 없는 답에서 눌렀으면 앞 답의 조건을 걷는다
+      eventAsked.current.set(ev.id, ev.ctx ?? null);
+      const geo = geoOf(jobId);
+      const refs = (s.full[jobId]?.raw?.result?.refs ?? []) as T3qRef[];
+      const at = ev.detail ? null : eventMapRef(ev.id, refs.filter((r) => mapPlace(r, geo) !== "no"));
+      if (at && placeOnMap(jobId, at)) return;
+      x.openDetail("T3Q-10", ev.id, ev.label);
+    },
     openEntity: (jobId, r, detail = false) => {
       const label = r.display_name ?? r.ref;
-      // 재난 사건 — 객체 상세가 아니라 사건 상세 탭이다
+      // 재난 사건 — 객체 상세가 아니라 사건 상세 탭이다(개발서버 eventIdOf)
       const eventId = eventIdOf(r);
-      if (eventId) {
-        // 비교 대상은 누른 답의 것(lib/caseContext) — 지도를 거쳐 말풍선에서 열어도 잇는다
-        eventAsked.current.set(eventId, eventCtxOf(jobId));
-        if (!detail && placeOnMap(jobId, r)) return;
-        return x.openDetail("T3Q-10", eventId, r.display_name ?? eventId);
-      }
+      if (eventId) return x.openEvent(jobId, { id: eventId, label, ctx: eventCtxOf(jobId), detail });
       // 계획지식은 지도 도형이 없다 — 지도 대신 계획지식 상세 탭(SCR-UNE-206002)을 바로 보인다(개발서버 usePanel.openEntity · 05e69d7)
       const planId = isPlanRef(r) ? planIdOf(r) : null;
       if (planId) return openTab({ key: `d:T3Q-17:${planId}`, kind: "detail", title: label, detail: { api: "T3Q-17", id: planId, label, entityType: "PLAN" } });

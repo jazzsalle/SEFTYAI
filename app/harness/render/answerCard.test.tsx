@@ -72,7 +72,7 @@ const wrap = (ui: ReactNode) => render(<ExploreContext.Provider value={x}>{ui}</
 const writeText = vi.fn((t: string) => Promise.resolve(t));
 
 beforeEach(() => {
-  x = { openCitation: vi.fn(), openDetail: vi.fn(), showOnMap: vi.fn(), openEntity: vi.fn(), selectOnMap: vi.fn(), showSummary: vi.fn(), selectedKey: null, openEvidence: vi.fn(), activeEvidence: null, retry: vi.fn() };
+  x = { openCitation: vi.fn(), openDetail: vi.fn(), showOnMap: vi.fn(), openEntity: vi.fn(), openEvent: vi.fn(), selectOnMap: vi.fn(), showSummary: vi.fn(), selectedKey: null, openEvidence: vi.fn(), activeEvidence: null, retry: vi.fn() };
   session.weather = null;
   summaryState.value = { kind: "none" };
   session.toast.mockClear();
@@ -128,7 +128,7 @@ describe("답변 카드 — 개발서버 AnswerPanel DoneAnswer 와 같은 모�
     expect(container.querySelectorAll("input[type=checkbox]").length).toBe(0);
   });
 
-  it("순서: 답 글 → 근거 → 답변 대상 → 「대상지역 N건」 → 경고(목록, 상자 없음) — 정보 부족·한계는 내지 않음", () => {
+  it("순서: 답 글 → 근거 → 답변 대상 → 「대상지역 N곳」 → 경고(목록, 상자 없음) — 정보 부족·한계는 내지 않음", () => {
     summaryState.value = SUMMARY;
     const job = makeJob();
     const full = makeFull(job, makeRaw({ warnings: [{ code: "W1", message: "일부 자료는 지난달 기준입니다" }] }));
@@ -137,14 +137,14 @@ describe("답변 카드 — 개발서버 AnswerPanel DoneAnswer 와 같은 모�
     const box = container.querySelector(".ans-refbox")!;
     const note = container.querySelector(".answer-note")!;
     const warns = container.querySelector("ul.answer-warnings")!;
-    expect(note.innerHTML).toBe("<strong>대상지역</strong> 3건");
+    expect(note.innerHTML).toBe("<strong>대상지역</strong> 3곳");
     expect([...warns.querySelectorAll("li")].map((l) => l.textContent)).toEqual(["일부 자료는 지난달 기준입니다"]);
     for (const [a, b] of [[body, box], [box, note], [note, warns]]) expect(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(container.textContent).not.toContain("정보 부족");
     expect(container.textContent).not.toContain("유사사례는 예측·위험판단이 아닌 참고 정보");
   });
 
-  it("「대상지역 N건」은 지도에 보일 수 있는 것만 — 하나도 없으면 줄이 없다", () => {
+  it("「대상지역 N곳」은 지도에 보일 수 있는 것만 — 하나도 없으면 줄이 없다", () => {
     const job = makeJob();
     const noGeo = refs.map((r) => ({ ...r, map: { ...r.map!, has_geometry: false } })) as unknown as T3qRef[];
     const { container } = wrap(<AnswerCard job={job} full={makeFull(job, makeRaw({ result: { answer: ANSWER, refs: noGeo } }))} />);
@@ -241,7 +241,7 @@ describe("답변 카드 — 개발서버 AnswerPanel DoneAnswer 와 같은 모�
     expect(writeText.mock.lastCall?.[0]).not.toContain("우수관로 정비");
   });
 
-  it("답 글 속 대상 이름을 누르면 상세 탭을 만들고 지도가 그 대상으로(개발서버 openEntity, R59) — 번호가 다른 이름에 붙은 링크는 글자", () => {
+  it("답 글 속 대상 이름을 누르면 그 대상을 연다(개발서버 openEntity, R59) — 번호가 다른 이름에 붙은 링크는 글자", () => {
     const job = makeJob();
     const text = "[초량제1지하차도](#ref:r1) 와 [엉뚱한 곳](#ref:r3) · [#ref:r2](#ref:r2)";
     const { container } = wrap(<AnswerCard job={job} full={makeFull(job, makeRaw({ result: { answer: text, refs } }))} />);
@@ -291,6 +291,7 @@ describe("답변 대상 N곳 — 한눈 요약 분류로 묶음(개발서버 Ans
     expect([...box.querySelectorAll(".ans-reflist li > .ans-lnk:not(.ans-lnk--xs)")].map((b) => b.textContent)).toEqual(["범일2"]);
     expect(box.querySelector(".ans-refbox-n")!.textContent).toBe("1곳");
     fireEvent.click(box.querySelector(".ans-reflist .ans-lnk--xs")!);
+    // [상세 보기] — 지도를 거치지 않고 상세 탭
     expect(x.openEntity).toHaveBeenLastCalledWith("job-1", expect.objectContaining({ ref: "r2" }), true);
   });
   it("머리 도구 「답변 대상」: 갈래를 고르면 목록을 거르고 상자로 간다", () => {
@@ -432,5 +433,34 @@ describe("도우미", () => {
   it("시각 표기", () => {
     expect(fmtYmdHm(local(2, 48))).toBe("2026-10-28 02:48");
     expect(fmtYmdHm("모름")).toBe("모름");
+  });
+});
+
+describe("대응절차(개발서버 ActionItems — T3Q-28)", () => {
+  const actions = (url: string | null) => Array.from({ length: 7 }, (_, i) => ({
+    action_item_id: `1-${i + 1}`, order: i + 1, summary: `절차 ${i + 1}`, department: "재난안전상황실", applied_stage: i < 3 ? "징후 감지" : "초기 대응",
+    evidence_ref: { document_id: "DOC-M", title: "부산 매뉴얼", page: `p.${41 + i}`, pdf_page: 47 + i, url },
+  }));
+  it("처음 5건 · 단계가 바뀌는 자리에 소제목 · 쪽을 누르면 「근거 문서」 탭", () => {
+    const job = makeJob();
+    const full = makeFull(job, makeRaw({ result: { answer: ANSWER, refs, action_items: actions("/v1/agent/query/REQ-1/doc-refs/d9") } }));
+    const { container } = wrap(<AnswerCard job={job} full={full} />);
+    const act = container.querySelector(".act")!;
+    expect(act.querySelector(".act-h")!.textContent).toBe("대응절차 7건");
+    expect([...act.querySelectorAll(".act-stage")].map((e) => e.textContent)).toEqual(["1단계 징후 감지", "2단계 초기 대응"]);
+    expect(act.querySelectorAll(".act-row")).toHaveLength(5);
+    fireEvent.click(within(act as HTMLElement).getByRole("button", { name: "2건 더보기 ▾" }));
+    expect(act.querySelectorAll(".act-row")).toHaveLength(7);
+    fireEvent.click(within(act as HTMLElement).getByRole("button", { name: "p.41" }));
+    expect(x.openEvidence).toHaveBeenLastCalledWith("job-1", expect.objectContaining({ doc: "d9", documentId: "DOC-M" }), expect.any(Array));
+  });
+  it("열 쪽이 없으면 글자만, 절차가 없으면 그리지 않는다", () => {
+    const job = makeJob();
+    const { container } = wrap(<AnswerCard job={job} full={makeFull(job, makeRaw({ result: { answer: ANSWER, refs, action_items: actions(null) } }))} />);
+    expect(container.querySelector(".act button.act-page")).toBeNull();
+    expect(container.querySelector(".act .act-page--off")!.textContent).toBe("p.41");
+    cleanup();
+    wrap(<AnswerCard job={job} full={makeFull(job, makeRaw({ result: { answer: ANSWER, refs, manual: null, action_items: [] } as never }))} />);
+    expect(document.querySelector(".act")).toBeNull();
   });
 });

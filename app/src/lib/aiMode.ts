@@ -9,6 +9,7 @@
  * - 특보가 바뀌었는지와 관계없이 10분마다 묻는다(개발서버 8756667·5d4d40a — FUN-UFR-202001). 특보 서명(발효 특보 번호 정렬 해시)은 묻는 이유(FIRST·WARNING_CHANGED·SCHEDULED) 표시에만 쓴다.
  * - 발효 특보가 있으면 특보마다 따로 묻고(동시 4), 받은 답 = 그 특보 카드의 「AI 안내」. 특보가 없으면 한 번.
  */
+import type { T3qSummary } from "./t3qSummary";
 import type { Advisory, WeatherResponse } from "./contract/agent";
 import { baseToT3q, baseWire, type BaseRegion, type BaseWire } from "./baseRegion";
 import { activeAdvisories } from "./wxref";
@@ -131,6 +132,12 @@ export interface AimGuide {
   level: string;
   areaName: string;
   message: string;
+  /** 그 특보 답의 정보 부족 글(T3Q info_gaps) — 받은 때만 */
+  infoGaps?: string[];
+  /** 안내의 근거(T3Q warning_guides[].evidence_refs) — 받은 때만 */
+  evidence?: string[];
+  /** 그 특보 답의 한눈 요약(T3Q result.summary) — 구분(groups)이 있을 때만 */
+  summary?: T3qSummary;
 }
 /** 기준지역의 가장 최근 점검 — 개발서버 AiModeStatus */
 export interface AimView {
@@ -182,11 +189,33 @@ export function aimAdvisoriesFor(weather: WeatherResponse | null | undefined, ba
  * 특보별 질의의 답 → 특보별 안내 줄(개발서버 AiModeGuideRows — f8956b7). 질의가 성공한 특보는 답이 비어도 줄을 남긴다(안내 글 빈 문자열) —
  * 창은 줄이 있고 글이 비면 「이 특보에 대한 AI 안내가 없습니다.」, 줄이 없으면(그 특보 질의 실패) 「AI 안내를 아직 받지 못했습니다.」로 가른다
  */
-export function aimGuideRows(answered: { warning: Pick<AimWarning, "warningKey" | "kind" | "level" | "areaName">; answer: unknown }[], max = AIM_GUIDE_MAX): AimGuide[] {
+export function aimGuideRows(answered: { warning: Pick<AimWarning, "warningKey" | "kind" | "level" | "areaName">; answer: unknown; raw?: unknown }[], max = AIM_GUIDE_MAX): AimGuide[] {
   return answered.map((x, n) => ({
     sortNo: n, warningKey: x.warning.warningKey, kind: x.warning.kind, level: x.warning.level, areaName: x.warning.areaName,
     message: (typeof x.answer === "string" ? x.answer.trim() : "").slice(0, max),
+    ...aimGuideExtra(x.raw, x.warning.warningKey),
   }));
+}
+
+const asObj = (v: unknown): Record<string, unknown> | null => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
+/** 글자 목록 — 객체로 오면 title 을 읽는다. 하나도 없으면 undefined */
+function textsOf(v: unknown): string[] | undefined {
+  const list = (Array.isArray(v) ? v : []).map((e) => (typeof e === "string" ? e : asObj(e)?.title)).filter((t): t is string => typeof t === "string" && t.trim() !== "");
+  return list.length ? list : undefined;
+}
+/**
+ * 안내에 곁들이는 값(정보 부족 · 근거 · 한눈 요약) — 받은 값만 옮긴다(개발서버 AiModeGuideExtras, FUN-UFR-203002 · 303010).
+ * 어느 특보의 답인지는 그 답의 warning_guides[].warning_key 로 안다 — 그 칸이 비거나 다르면 붙이지 않는다. 없는 칸은 만들지 않는다
+ */
+export function aimGuideExtra(raw: unknown, warningKey: string): Pick<AimGuide, "infoGaps" | "evidence" | "summary"> {
+  const result = asObj(asObj(raw)?.result);
+  const guide = (Array.isArray(result?.warning_guides) ? result.warning_guides : []).map(asObj).findLast((g) => g?.warning_key === warningKey);
+  if (!result || !guide) return {};
+  const infoGaps = textsOf(result.info_gaps);
+  const evidence = textsOf(guide.evidence_refs);
+  const summary = asObj(result.summary);
+  const groups = Array.isArray(summary?.groups) && summary.groups.length > 0;
+  return { ...(infoGaps && { infoGaps }), ...(evidence && { evidence }), ...(groups && { summary: summary as unknown as T3qSummary }) };
 }
 
 /** AI 모드가 표출하는 브리핑 질의 타일 수 — 화면설계서 SCR-UNE-202001 10-④(개발서버 AiModeTileMax) */

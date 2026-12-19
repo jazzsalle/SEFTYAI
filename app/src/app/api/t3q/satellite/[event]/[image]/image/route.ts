@@ -1,5 +1,5 @@
 import { t3qImage } from "@/lib/t3q/client";
-import { fail, whoami } from "@/lib/server/who";
+import { fail, needPwChange, whoami } from "@/lib/server/who";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -24,7 +24,7 @@ const LAYERS = new Set(["sar", "label"]);
 export async function GET(req: Request, ctx: { params: Promise<{ event: string; image: string }> }) {
   const who = await whoami(req);
   if (!who) return fail(401, "로그인이 필요합니다.");
-  if (who.mustChangePw) return fail(403, "초기 비밀번호를 먼저 바꿔 주세요.");
+  if (who.mustChangePw) return needPwChange();
   const raw = await ctx.params;
   const event = decoded(raw.event);
   const image = decoded(raw.image);

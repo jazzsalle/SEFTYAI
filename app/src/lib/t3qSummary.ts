@@ -50,14 +50,50 @@ export function t3qSummaryOf(result: unknown): T3qSummary | null {
 
 const TONES: Record<string, Tone> = {
   SIMILAR_EVENT: "blue",
-  RISK_AREA: "teal", // 개발서버는 red — 우리 화면 원칙(그래프·지도 색칠에 빨강 금지, 경보만 빨강)에 따라 청록
+  RISK_AREA: "red",
   RISK_FACTOR_FACILITY: "yellow",
   FLOOD_TRACE: "sky",
   PLAN: "purple",
   DOCUMENT: "gray",
 };
 
+/**
+ * 「표로 보기」 열은 이름표가 아니라 key 로 세운다 — key 가 같으면 이름표가 달라도 한 칸(FUN-UFR-303010).
+ * 아래 key 는 분류마다 이름표가 달라(예: 붕괴위험지역 「위험도 점수」 · 급경사지 「재해위험도 점수」) 열 이름을 정해 둔다.
+ * 카드의 칸 이름은 T3Q 이름표 그대로다.
+ */
+const COLUMN_NAMES: Record<string, string> = {
+  score: "위험도 점수",
+  type: "종류",
+  released_on: "해제일",
+}
+
+/**
+ * 화면에 내지 않는 내부 코드 칸 — 침수지도 「지도 구분 코드」(RIVER_FLOOD_NATIONAL 등) · 「시군구 코드」(47230 등).
+ * 같은 뜻의 이름 칸(지도 구분 · 행정구역)이 따로 온다. 값은 byKey 에 그대로 남아 지도 색 등에 쓴다(Missions PR #153 디자인 검수 12-15).
+ */
+const HIDDEN_KEYS = new Set(["map_type", "sigungu_code"]);
+
+/**
+ * 표의 「등급」 열과 같은 값이면 칸을 두지 않는 등급 key — 지하차도 「침수 위험 등급」(disaster_grade) ·
+ * 침수지도 「침수심 등급」(depth_grade)이 「등급」과 같다(PR #148 · #153 디자인 검수, Figma 203001 표로 보기 4510:6057).
+ */
+const GRADE_KEYS = new Set(["grade", "disaster_grade", "depth_grade"]);
+
+/** 「분류」 열과 같은 값이면 칸을 두지 않는 key — 침수지도 「지도 구분」(map_type_label)이 분류와 같다(Figma 203001 4510:6057). */
+const CATEGORY_KEYS = new Set(["map_type_label"]);
+
 export const SIMILAR_GROUP_KEY = "SIMILAR_EVENT";
+const SLOPE_CATEGORY = "급경사지";
+
+/**
+ * 화면에 적는 개수의 단위. 대상(위험·취약지역·급경사지·침수흔적 등)은 「곳」으로 통일한다(감리 FC-011, 사용자 지시 2026-12-18).
+ * 유사재난 사례는 장소가 아니라 사건이라 T3Q 가 준 단위(건)를 그대로 쓴다. 데이터의 unit 은 T3Q 값 그대로 두고, 적을 때만 고른다.
+ */
+export function groupUnit(g: { key: string; unit?: string }): string {
+  return g.key === SIMILAR_GROUP_KEY ? (g.unit ?? "건") : "곳";
+}
+const FLOOD_MAP_GROUP_KEY = "FLOOD_MAP";
 
 /** 지도 「요약 보기」 카드의 분류별 줄(FUN-UFR-702006) — 분류가 둘 이상일 때만, 앞 3개 + 「외 N」. 값은 T3Q by_category 그대로 */
 export function categoryLine(list: [string, number][] | undefined, unit: string): string | null {
@@ -139,11 +175,31 @@ export function fromT3qSummary(summary: T3qSummary, refs: RefLike[] | null | und
         hidden += 1;
         return;
       }
-      const attrs = (it.key_attributes ?? []).flatMap((a) => {
-        const label = text(a.label);
-        return label ? [{ label, value: attributeText(a.value, a.unit) }] : [];
+      const keys = new Set((it.key_attributes ?? []).map((a) => text(a.key)));
+      // 금액은 원 칸과 천원 칸(*_krw_thousand)이 함께 온다 — 같은 값이라 원 칸만 쓴다.
+      const given = (it.key_attributes ?? []).filter((a) => {
+        const k = text(a.key);
+        return !(k?.endsWith("_krw_thousand") && keys.has(k.slice(0, -"_krw_thousand".length)));
       });
-      for (const a of attrs) if (!labels.includes(a.label)) labels.push(a.label);
+      // 등급 칸은 표의 「등급」 열이 이미 보여 준다.
+      const grade = text(it.grade) ?? text(given.find((a) => a.key === "grade")?.value);
+      const itemCategory = text(it.category);
+      const attrKeys: Record<string, string> = {};
+      const attrUnits: Record<string, string> = {};
+      const cells = given.flatMap((a) => {
+        const label = text(a.label);
+        const k = text(a.key);
+        if (!label || (k && HIDDEN_KEYS.has(k))) return [];
+        if (k && GRADE_KEYS.has(k) && text(a.value) === grade) return [];
+        if (k && CATEGORY_KEYS.has(k) && text(a.value) === itemCategory) return [];
+        const column = (k && COLUMN_NAMES[k]) || label;
+        if (k) attrKeys[k] = column;
+        const unit = text(a.unit);
+        if (unit) attrUnits[column] = unit;
+        return [{ label, column, value: attributeText(a.value, a.unit) }];
+      });
+      const attrs = cells.map(({ label, value }) => ({ label, value }));
+      for (const c of cells) if (!labels.includes(c.column)) labels.push(c.column);
       const category = text(it.category);
       const area = text(it.admin_name);
       const rank = it.similarity?.rank;
@@ -153,8 +209,11 @@ export function fromT3qSummary(summary: T3qSummary, refs: RefLike[] | null | und
         name: name ?? id!,
         ref: id ? byId.get(id) : undefined,
         adminCode: text(it.admin_code),
-        grade: text(it.grade),
+        grade,
         attrs,
+        attrKeys,
+        attrUnits,
+        byKey: Object.fromEntries((it.key_attributes ?? []).flatMap((a) => (text(a.key) ? [[text(a.key)!, a.value ?? null]] : []))),
         raw: Object.fromEntries((it.key_attributes ?? []).flatMap((a) => (text(a.label) ? [[text(a.label)!, a.value ?? null]] : []))),
         category,
         area,
@@ -165,7 +224,7 @@ export function fromT3qSummary(summary: T3qSummary, refs: RefLike[] | null | und
           area,
           ...(typeof rank === "number" ? { rank } : {}),
           ...(typeof score === "number" ? { score } : {}),
-          ...Object.fromEntries(attrs.map((a) => [`attr:${a.label}`, a.value])),
+          ...Object.fromEntries(cells.map((c) => [`attr:${c.column}`, c.value])),
         },
       });
     });
@@ -194,13 +253,36 @@ export function fromT3qSummary(summary: T3qSummary, refs: RefLike[] | null | und
     });
   }
   if (groups.length === 0) return null;
+  attachUnlisted(groups, refs);
+  // 침수지도는 지도 구역 수라 대상 총수에 더하지 않는다(침수지도만 온 답은 그 수를 그대로)
+  const counted = groups.filter((g) => g.key !== FLOOD_MAP_GROUP_KEY);
   return {
-    total: groups.reduce((s, g) => s + g.count, 0),
+    total: (counted.length > 0 ? counted : groups).reduce((s, g) => s + g.count, 0),
     unit: "건",
     conditions: conditionParts(summary.conditions),
     groups,
     others: [],
   };
+}
+
+/**
+ * 급경사지는 T3Q 가 요약 항목을 군마다 20건까지만 담아 일부가 요약에 없다. 응답의 대상 목록(refs)에는 이름이 모두 있으므로
+ * 요약에 없는 급경사지는 점수 없이 이름만 보여 준다(감리 FC-010). 값을 만들거나 다시 조회하지 않고, 받은 이름 그대로다.
+ */
+function attachUnlisted(groups: SummaryGroup[], refs: RefLike[] | null | undefined) {
+  const group = groups.find((g) => g.rows.some((r) => r.category === SLOPE_CATEGORY));
+  if (!group) return;
+  const listed = new Set(groups.flatMap((g) => g.rows.map((r) => r.id)));
+  const names: string[] = [];
+  const seen = new Set<string>();
+  for (const r of refs ?? []) {
+    const id = r.entity_id?.trim();
+    const name = text(r.display_name);
+    if (!id || !name || !id.startsWith("SL-") || listed.has(id) || seen.has(id)) continue;
+    seen.add(id);
+    names.push(name);
+  }
+  if (names.length > 0) group.unlisted = names;
 }
 
 /** 이 답에 한눈 요약으로 그릴 것이 있는가 — summary 가 있으면 그것만 본다 */

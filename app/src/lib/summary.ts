@@ -38,6 +38,12 @@ export interface SummaryRow {
   /** 법정동 코드(받은 그대로). 시군구별 개수·지도 색칠에 앞 5자리를 쓴다 */
   adminCode: string | null;
   grade: string | null;
+  /** summary 칸의 열쇠 → 이름(T3Q v1.1 key_attributes[].key) — 블록 칸과 같은 값을 가려낸다 */
+  attrKeys?: Record<string, string>;
+  /** summary 칸 이름 → 단위 — summary 가 비운 칸을 상세 값으로 채울 때 붙인다 */
+  attrUnits?: Record<string, string>;
+  /** summary 칸의 열쇠 → 받은 값 그대로(T3Q v1.1) — 있으면 상세 조회 없이 이 값으로 블록을 그린다 */
+  byKey?: Record<string, string | number | boolean | null>;
   /** 블록마다 쓰는 값 — 키는 BLOCK_COLUMNS 와 같다 */
   f: Record<string, string | number | null>;
   /** 아래는 T3Q summary 로 만든 줄(cards)만 — 핵심 속성은 받은 이름표·값 그대로 */
@@ -70,10 +76,12 @@ export interface SummaryGroup {
   parts?: SummaryGroup[];
   /** T3Q 가 20건에서 자른 구분 */
   truncated?: boolean;
+  /** 요약 항목에는 없고 이름만 아는 곳(응답 대상 목록에는 있는 급경사지) — 점수 없이 이름만 보여 준다(감리 FC-010) */
+  unlisted?: string[];
   /** 이름·열쇠가 비어 와 줄을 세우지 못한 건수 */
   hidden?: number;
   /** 표로 보기 칸 — 구분마다 핵심 속성이 다르다. 없으면 BLOCK_COLUMNS */
-  cols?: { key: string; label: string }[];
+  cols?: { key: string; label: string; plain?: boolean }[];
 }
 export interface AnswerSummary {
   total: number;
@@ -92,9 +100,10 @@ export const MAX_ROWS = 8;
 export const OPEN_GROUPS = 3;
 
 /** 표로 보기 칸 — 블록에 쓴 값 그대로(침수흔적은 개발서버처럼 침수심 칸을 두지 않는다 — summary 의 「침수심」 칸이 있다) */
-export const BLOCK_COLUMNS: Record<BlockKind, { key: string; label: string }[]> = {
+/** plain 은 연도처럼 천 단위 쉼표를 찍지 않는 칸 */
+export const BLOCK_COLUMNS: Record<BlockKind, { key: string; label: string; plain?: boolean }[]> = {
   trace: [{ key: "date", label: "호우 일자" }, { key: "area", label: "면적(㎡)" }, { key: "event", label: "재해" }, { key: "cause", label: "원인" }],
-  gantt: [{ key: "from", label: "사업 시작" }, { key: "to", label: "사업 종료" }, { key: "released", label: "해제일" }, { key: "type", label: "재해유형" }],
+  gantt: [{ key: "from", label: "사업 시작", plain: true }, { key: "to", label: "사업 종료", plain: true }, { key: "released", label: "해제일" }, { key: "type", label: "재해유형" }],
   check: [
     { key: "u_shaped", label: "U형" },
     { key: "near_river_500m", label: "하천 500m 이내" },
@@ -392,14 +401,6 @@ export function districtCounts(rows: SummaryRow[]): [string, number][] {
     if (c) m.set(c, (m.get(c) ?? 0) + 1);
   }
   return [...m.entries()].sort((a, b) => b[1] - a[1]);
-}
-
-/** 「연제구 2 · 동래구 1」 — 이름을 모르는 코드는 뺀다 */
-export function districtLine(counts: [string, number][], names: ReadonlyMap<string, string>, max = 4): string | null {
-  const known = counts.filter(([c]) => names.has(c));
-  if (!known.length) return null;
-  const rest = known.length - max;
-  return known.slice(0, max).map(([c, n]) => `${names.get(c)} ${n}`).join(" · ") + (rest > 0 ? ` · 그 밖 ${rest}개 구` : "");
 }
 
 /** 「2024-09-21」 → 「24.09.21」 */

@@ -10,6 +10,8 @@ import { warningsLabel } from "@/lib/aiModeChanges";
 import { aimViewBus } from "@/lib/aimViewBus";
 import { useAiMode, type AimChanges } from "./useAiMode";
 import ExploreModal from "./ExploreModal";
+import CompactSummary from "../summary/CompactSummary";
+import { basisTime } from "@/lib/summary";
 import "./AiModeModal.css";
 
 const hm = (v: string | null) => {
@@ -97,6 +99,8 @@ function AiModeWindow({ view, checking, failed, changes, startKey, onClose }: {
 
   const warnings = useMemo(() => sortAimWarnings(view?.warnings ?? []), [view]);
   const guides = useMemo(() => new Map((view?.guides ?? []).map((g) => [g.warningKey, g.message])), [view]);
+  /** 특보별 곁들임 값 — 정보 부족 · 근거 · 한눈 요약(받은 것만) */
+  const extras = useMemo(() => new Map((view?.guides ?? []).map((g) => [g.warningKey, g])), [view]);
   const [atKey, setAtKey] = useState<string | null>(startKey);
   const index = Math.max(0, warnings.findIndex((w) => w.warningKey === atKey));
   const current = warnings[index] as AimWarning | undefined;
@@ -220,8 +224,19 @@ function AiModeWindow({ view, checking, failed, changes, startKey, onClose }: {
                     {/* 특보마다 따로 물은 답 그대로(R0). 줄이 있고 글이 비면 「안내가 없습니다」, 줄이 없으면 「아직 받지 못했습니다」 — 그때는 이름표·고지 줄을 보이지 않는다(SCR-UNE-202001 ⑥ 예외 · 「에러」) */}
                     {guides.has(w.warningKey) ? (
                       <>
-                        <p className={`aimx-label t-${toneOf(w.level)}`}>AI 안내</p>
+                        <p className={`aimx-label t-${toneOf(w.level)}`}>AI 안내<GuideWhy evidence={extras.get(w.warningKey)?.evidence} /></p>
                         <p className="aimx-guide">{guides.get(w.warningKey) || "이 특보에 대한 AI 안내가 없습니다."}</p>
+                        <InfoGaps items={extras.get(w.warningKey)?.infoGaps} />
+                        {extras.get(w.warningKey)?.summary && (
+                          <CompactSummary
+                            refs={undefined}
+                            summary={extras.get(w.warningKey)!.summary}
+                            regionName={view.regionName}
+                            basisAt={view.checkedDe ? basisTime(view.checkedDe) : ""}
+                            // 점검 답의 refs 는 싣지 않아 이름은 글자로만 선다(개발서버도 refs 없이 그린다)
+                            onEntity={() => {}}
+                          />
+                        )}
                       </>
                     ) : (
                       <GuideMissing />
@@ -257,6 +272,24 @@ function AiModeWindow({ view, checking, failed, changes, startKey, onClose }: {
         <p className="aimx-foot">{warnings.length > 0 && !collectFailed ? "발효 중인 특보 기준으로 답합니다." : "지금 재난상황 조건으로 답합니다."}</p>
       </div>
     </ExploreModal>
+  );
+}
+
+/** 근거 말풍선(시안 202000 「AI 안내 ?」) — 근거를 받았을 때만 */
+function GuideWhy({ evidence }: { evidence?: string[] }) {
+  if (!evidence?.length) return null;
+  const tip = `근거 · ${evidence.join(", ")}`;
+  return <button type="button" className="aimx-why" title={tip} aria-label={tip}>?</button>;
+}
+
+/** 정보 부족 줄(시안 202000) — T3Q 가 준 글 그대로 */
+function InfoGaps({ items }: { items?: string[] }) {
+  if (!items?.length) return null;
+  return (
+    <div className="aimx-gaps">
+      <strong>정보 부족</strong>
+      <ul>{items.map((t) => <li key={t}>{t}</li>)}</ul>
+    </div>
   );
 }
 

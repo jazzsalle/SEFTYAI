@@ -140,3 +140,18 @@ a.ans-doc:hover { border-color: #256ef4; color: #256ef4; background: #ecf2fe; }
 .ans-actions .answer-rate { margin-top: 0; padding-top: 0; border-top: 0; margin-left: auto; }
 .ans-copy { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 0 4px; border: 0; background: none; color: #1e2124; font: inherit; font-size: calc(14px * var(--fs-scale)); cursor: pointer; }
 .ans-copy:hover { color: #256ef4; text-decoration: underline; text-underline-offset: 3px; }
+
+/* ── 답 아래 「대응절차 N건」(개발서버 answer-tools.css .act — 시안 행동매뉴얼 대응절차 답변표시 1211) ── */
+.act { margin-top: 16px; padding: 14px 16px; border: 1px solid #cdd1d5; border-radius: 8px; background: #f4f5f6; }
+.act-h { margin: 0 0 4px; font-size: calc(15px * var(--fs-scale)); font-weight: 700; color: #1e2124; }
+.act-now { margin: 0 0 8px; font-size: calc(13px * var(--fs-scale)); color: #464c53; }
+.act-list { margin: 0; padding: 4px 12px; list-style: none; background: #fff; border-radius: 6px; }
+.act-stage { padding: 10px 0 5px; font-size: calc(14px * var(--fs-scale)); font-weight: 700; color: #1e2124; border-bottom: 2px solid #256ef4; }
+.act-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid #e6e8ea; }
+.act-row:last-child { border-bottom: 0; }
+.act-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.act-name { font-size: calc(14px * var(--fs-scale)); color: #1e2124; }
+.act-meta { font-size: calc(12px * var(--fs-scale)); color: #6d7882; overflow-wrap: anywhere; }
+.act-page { flex: none; padding: 0; border: 0; background: none; font: inherit; font-size: calc(12px * var(--fs-scale)); color: #256ef4; text-decoration: underline; cursor: pointer; }
+.act-page--off { color: #6d7882; text-decoration: none; cursor: default; }
+.act-more { margin-top: 8px; padding: 0; border: 0; background: none; font: inherit; font-size: calc(13px * var(--fs-scale)); color: #464c53; cursor: pointer; }

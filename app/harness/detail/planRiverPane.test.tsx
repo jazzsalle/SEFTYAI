@@ -73,7 +73,7 @@ h.env.set("T3Q-17:RBP-NOPE", { http: 404, envelope: { status: "NO_RESULT", resul
 h.env.set("T3Q-16:RV-NOPE", { http: 404, envelope: { status: "NO_RESULT", result: null } });
 
 const mockExplore = (more: Partial<ExploreApi> = {}): ExploreApi => ({
-  openCitation: vi.fn(), openDetail: vi.fn(), showOnMap: vi.fn(), openEntity: vi.fn(), selectOnMap: vi.fn(), showSummary: vi.fn(), selectedKey: null, openEvidence: vi.fn(), activeEvidence: null, retry: vi.fn(), ...more,
+  openCitation: vi.fn(), openDetail: vi.fn(), showOnMap: vi.fn(), openEntity: vi.fn(), openEvent: vi.fn(), selectOnMap: vi.fn(), showSummary: vi.fn(), selectedKey: null, openEvidence: vi.fn(), activeEvidence: null, retry: vi.fn(), ...more,
 });
 const pane = (x: ExploreApi, api: string, id: string, label: string, features?: MapFeature[]) =>
   render(<ExploreContext.Provider value={x}><DetailPane apiId={api} id={id} label={label} features={features} /></ExploreContext.Provider>);

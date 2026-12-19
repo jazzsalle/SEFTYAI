@@ -56,6 +56,12 @@
 /* AI 안내를 받지 못했을 때 그 자리에 한 줄 — 회색(개발서버 aim-guide-pending — SCR-UNE-202001 「에러」 ①) */
 .aimx-guide.is-pending { color: #58616a; }
 
+/* 근거 말풍선 · 정보 부족 줄(개발서버 aim-why · aim-gaps) */
+.aimx-why { width: 18px; height: 18px; margin-left: 6px; padding: 0; border: 1px solid currentColor; border-radius: 50%; background: transparent; color: inherit; font-size: calc(12px * var(--fs-scale)); line-height: 1; cursor: help; }
+.aimx-gaps { display: flex; gap: 8px; margin-top: 8px; font-size: calc(14px * var(--fs-scale)); color: #464c53; }
+.aimx-gaps strong { flex: none; }
+.aimx-gaps ul { margin: 0; padding: 0; list-style: none; }
+
 /* 넘김 — 원형 단추 40(테두리 #CDD1D5) · 번호 알약 17 Bold */
 .aimx-slider { flex-shrink: 0; overflow: hidden; border-radius: 12px; }
 .aimx-track { display: flex; align-items: stretch; transition: transform 0.45s ease; }

@@ -7,7 +7,7 @@ import { IcBell, IcChevR, IcDoc, IcPause, IcPlay } from "./Icons";
 import "./appShell.css";
 import DemoModePill from "./DemoModePill";
 import { manualPanel, useManualPanel } from "@/lib/manualPanel";
-import { Toast } from "./krds/Toast";
+import { HeaderToast, Toast } from "./krds/Toast";
 import type { Advisory } from "@/lib/contract/agent";
 import { aimTone, wxLabel } from "@/lib/wxref";
 import { wxCovers } from "@/lib/wxMatch";
@@ -208,7 +208,7 @@ export function WxBar() {
  * 통합 탐색이 아닌 화면(대화 이력 등)은 AI 모드 단추·시연 모드·자동 시연·특보 줄을 두지 않고, 사용자 메뉴의 브리핑 설정은 막는다(개발서버 ConversationListPage).
  */
 export default function AppShell({ children }: { children: React.ReactNode }) {
-  const { ready, account, logout, cond, toast, toastMsg, aimOn, setAimOn, weather, expiresAt, renew } = useSession();
+  const { ready, account, logout, cond, toast, toastMsg, toastAt, aimOn, setAimOn, weather, expiresAt, renew } = useSession();
   const router = useRouter();
   const path = usePathname();
   const explore = !!path?.startsWith("/explore");
@@ -372,7 +372,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       <SessionExpiredModal />
       <BriefingSettingsHost />
       {/* 토스트는 KRDS Toast(개발서버 shared/components/Toast — 3초). 지우는 때도 session.toast 가 3초로 정한다 */}
-      {toastMsg && <Toast message={toastMsg} durationMs={3000} onDone={() => {}} />}
+      {/* 「새 대화를 시작했습니다」는 헤더 아래, 나머지는 아래 가운데(개발서버 HeaderToast) */}
+      <HeaderToast message={toastAt === "header" ? toastMsg : null} onDone={() => {}} />
+      {toastMsg && toastAt === "bottom" && <Toast message={toastMsg} durationMs={3000} onDone={() => {}} />}
     </div>
     </SopProvider>
   );

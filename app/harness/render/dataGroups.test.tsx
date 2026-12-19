@@ -54,7 +54,7 @@ describe("데이터군(lib/dataGroups)", () => {
 });
 
 describe("데이터군 탭(DataGroupTabs)", () => {
-  it("군이 여럿이면 탭(이름 + 개수), 5건씩 「N건 더보기」, 유사사례는 사건 상세 · 객체는 상세 · 구분 표시는 글자", () => {
+  it("군이 여럿이면 탭(이름 + 개수), 5건씩 「N곳 더보기」, 유사사례는 사건 상세 · 객체는 상세 · 구분 표시는 글자", () => {
     const many = Array.from({ length: 7 }, (_, i) => ({ ref: `e${i}`, entity_type: "RISK_AREA", entity_id: `HZ-${i}`, display_name: `지구 ${i}` }));
     const groups = buildDataGroups(
       [GROUPS[0], { group: "RISK_AREA", label: "위험지역", count: 7, object_ids: many.map((m) => m.entity_id) }],
@@ -74,7 +74,7 @@ describe("데이터군 탭(DataGroupTabs)", () => {
     expect(onSelect).toHaveBeenCalledWith("RISK_AREA");
     rerender(<DataGroupTabs id="g" groups={groups} selected="RISK_AREA" onSelect={onSelect} onEntity={onEntity} onEvent={onEvent} />);
     expect(container.querySelectorAll(".dg-list li").length).toBe(5);
-    fireEvent.click(screen.getByRole("button", { name: "2건 더보기" }));
+    fireEvent.click(screen.getByRole("button", { name: "2곳 더보기" }));
     expect(container.querySelectorAll(".dg-list li").length).toBe(7);
     fireEvent.click(screen.getByRole("button", { name: "지구 0" }));
     expect(onEntity.mock.calls[0][0].entity_id).toBe("HZ-0");
