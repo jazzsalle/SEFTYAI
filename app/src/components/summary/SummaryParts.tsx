@@ -60,6 +60,7 @@ export function TableView({ summary, onEntity }: { summary: AnswerSummary; onEnt
             </p>
             <div className="sm-table-scroll">
               <table className="ig-table sm-table">
+                <caption className="sr-only">{`${g.name} 목록`}</caption>
                 <thead>
                   <tr>
                     <th scope="col">이름</th>

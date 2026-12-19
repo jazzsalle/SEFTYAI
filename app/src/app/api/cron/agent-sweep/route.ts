@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { hasDb } from "@/lib/server/db";
 import { sweepAny } from "@/lib/server/jobs";
 import { aimTickAll } from "@/lib/server/aiMode";
+import { purgeHourly } from "@/lib/server/retention";
 import { fail, json } from "@/lib/server/who";
 
 export const dynamic = "force-dynamic";
@@ -19,5 +20,6 @@ export async function GET(req: Request) {
   if (!hasDb()) return fail(503, "서버 DB가 연결되지 않았습니다.");
   const n = await sweepAny(10);
   const aim = await aimTickAll().catch((e) => { console.error("[cron] aimTickAll", e); return 0; });
+  await purgeHourly();
   return json({ ok: true, advanced: n, aiMode: aim });
 }

@@ -1,4 +1,5 @@
 "use client";
+import { tableCaption } from "@/lib/tableCaption";
 import { useState } from "react";
 import type { PreviewItem } from "@/lib/jobTypes";
 import { API_KO, fieldKo, statusKo } from "@/lib/labels";
@@ -90,6 +91,7 @@ export default function GenericCard({ p }: { p: PreviewItem }) {
           {items.length > 0 && (
             <div className="md-table">
               <table>
+                <caption className="sr-only">{tableCaption(keys.map(fieldKo))}</caption>
                 <thead><tr>{keys.map((k) => <th key={k}>{fieldKo(k)}</th>)}</tr></thead>
                 <tbody>
                   {items.map((it, i) => (

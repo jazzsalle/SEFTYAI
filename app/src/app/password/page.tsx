@@ -11,6 +11,8 @@ import "./password.css";
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useSession } from "@/lib/session";
+import { usePageTitle } from "@/lib/pageTitle";
+import { SessionExpiryModal } from "@/components/account/SessionExpiryModal";
 import { PasswordModal } from "@/components/account/PasswordModal";
 import GovMasthead from "@/components/GovMasthead";
 import FontSize from "@/components/FontSize";
@@ -20,6 +22,7 @@ import { Toast } from "@/components/krds/Toast";
 export default function PasswordPage() {
   const { ready, account, toastMsg } = useSession();
   const router = useRouter();
+  usePageTitle(account?.mustChangePw ? "초기 비밀번호 변경" : "비밀번호 변경");
 
   useEffect(() => {
     if (ready && !account) router.replace("/login");
@@ -56,6 +59,7 @@ export default function PasswordPage() {
         <PasswordModal onClose={() => router.replace("/explore")} />
       )}
 
+      <SessionExpiryModal />
       {/* 통신 장애 알림(⑮) — 이 화면은 앱 틀(AppShell) 밖이라 여기서 띄운다 */}
       {toastMsg && <Toast message={toastMsg} durationMs={2600} onDone={() => {}} />}
     </>

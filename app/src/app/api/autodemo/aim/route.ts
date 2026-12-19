@@ -3,7 +3,7 @@ import { demoPins, getJob, submitJob } from "@/lib/server/jobs";
 import { aimAccount } from "@/lib/server/aiMode";
 import { hasDb } from "@/lib/server/db";
 import { errText, requireOperator } from "@/lib/server/admin";
-import { fail, json, whoami } from "@/lib/server/who";
+import { fail, json, needPwChange, whoami } from "@/lib/server/who";
 import { warningsPayload } from "@/lib/wxref";
 import { AIM_DEMO, aimAnswerOf, aimDemoById, aimDemoRequest, aimDemoView, aimNoWarnOf } from "@/lib/autoDemoAim";
 
@@ -18,6 +18,7 @@ export const maxDuration = 30;
 export async function GET(req: Request) {
   const who = await whoami(req);
   if (!who) return fail(401, "로그인이 필요합니다.");
+  if (who.mustChangePw) return needPwChange();
   if (!hasDb()) return fail(503, "서버 DB가 연결되지 않았습니다.");
   try {
     let pins = await demoPins();

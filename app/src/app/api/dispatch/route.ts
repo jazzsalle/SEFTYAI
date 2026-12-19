@@ -1,7 +1,7 @@
 import { canSend, canView, isOrg, myOrg, type DispatchRequest } from "@/lib/contactsCore";
 import { hasDb } from "@/lib/server/db";
 import { createDispatch, DispatchError, listDispatches } from "@/lib/server/dispatch";
-import { fail, json, whoami } from "@/lib/server/who";
+import { fail, json, needPwChange, whoami } from "@/lib/server/who";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +10,7 @@ export async function GET(req: Request) {
   const who = await whoami(req);
   const org = new URL(req.url).searchParams.get("org");
   if (!who) return fail(401, "로그인이 필요합니다.");
+  if (who.mustChangePw) return needPwChange();
   if (!isOrg(org)) return fail(400, "기관을 고르세요.");
   if (!canView(who, org)) return fail(403, "다른 기관의 전파 이력은 볼 수 없습니다.");
   if (!hasDb()) return fail(503, "서버 DB가 연결되지 않았습니다.");
@@ -20,7 +21,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const who = await whoami(req);
   if (!who) return fail(401, "로그인이 필요합니다.");
-  if (who.mustChangePw) return fail(403, "초기 비밀번호를 먼저 바꿔 주세요.");
+  if (who.mustChangePw) return needPwChange();
   if (!canSend(who)) return fail(403, "시스템 운영자는 상황전파를 보낼 수 없습니다. 전파 이력 조회만 할 수 있습니다.");
   if (!hasDb()) return fail(503, "서버 DB가 연결되지 않았습니다.");
   const body = (await req.json().catch(() => null)) as DispatchRequest | null;

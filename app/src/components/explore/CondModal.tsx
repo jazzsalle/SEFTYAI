@@ -2,7 +2,7 @@
 import "./condModal.css";
 import { useEffect, useId, useState } from "react";
 import ExploreModal from "./ExploreModal";
-import { HOUR_OPTIONS, defaultPeriod, formatDate, formatTime, parseDateTime, parsePeriod } from "./period";
+import { HOUR_OPTIONS, defaultPeriod, formatDate, formatTime, normalizeDateInput, parseDateTime, parsePeriod } from "./period";
 import { useSession, type Cond } from "@/lib/session";
 import { COND_DAMAGE_ITEMS, COND_DISASTER_TYPES, COND_GROUPS, COND_ITEMS, COND_WARNING_KINDS, COND_WARNING_LEVELS, isDamageItem } from "@/lib/library";
 import type { DisasterType } from "@/lib/contract/agent";
@@ -107,8 +107,11 @@ export default function CondModal({ onClose }: { onClose: () => void }) {
   };
   const apply = () => {
     // 묻지 않기로 했으면 적은 글자를 살피지 않는다 — 어차피 나가지 않는다
-    const from = noPeriod ? null : parseDateTime(fromDate, fromTime);
-    const to = noPeriod ? null : parseDateTime(toDate, toTime);
+    const [fd, td] = [normalizeDateInput(fromDate), normalizeDateInput(toDate)];
+    setFromDate(fd);
+    setToDate(td);
+    const from = noPeriod ? null : parseDateTime(fd, fromTime);
+    const to = noPeriod ? null : parseDateTime(td, toTime);
     if (!noPeriod) {
       if (from === null || to === null) return setError("발생기간을 YYYY.MM.DD 형식으로 입력하세요.");
       if (from > to) return setError("발생기간의 시작이 끝보다 뒤입니다.");
@@ -193,12 +196,12 @@ export default function CondModal({ onClose }: { onClose: () => void }) {
         </div>
         <p className="cond-hint">{noPeriod ? "기간을 걸지 않고 묻습니다. 적어 둔 날짜는 그대로 두었다가 체크를 풀면 다시 씁니다." : "YYYY.MM.DD 형식으로 입력하세요. 예: 2026.07.25"}</p>
         <div className={`cond-period${noPeriod ? " is-off" : ""}`}>
-          <input className="input cond-date" value={fromDate} maxLength={10} aria-label="발생기간 시작 날짜" disabled={noPeriod} onChange={(e) => edit(setFromDate)(e.target.value)} />
+          <input className="input cond-date" value={fromDate} maxLength={10} aria-label="발생기간 시작 날짜" disabled={noPeriod} onChange={(e) => edit(setFromDate)(e.target.value)} onBlur={() => setFromDate(normalizeDateInput)} />
           <select className="input cond-time" value={fromTime} aria-label="발생기간 시작 시각" disabled={noPeriod} onChange={(e) => edit(setFromTime)(e.target.value)}>
             {HOUR_OPTIONS.map((h) => <option key={h}>{h}</option>)}
           </select>
           <span className="cond-tilde" aria-hidden="true">~</span>
-          <input className="input cond-date" value={toDate} maxLength={10} aria-label="발생기간 끝 날짜" disabled={noPeriod} onChange={(e) => edit(setToDate)(e.target.value)} />
+          <input className="input cond-date" value={toDate} maxLength={10} aria-label="발생기간 끝 날짜" disabled={noPeriod} onChange={(e) => edit(setToDate)(e.target.value)} onBlur={() => setToDate(normalizeDateInput)} />
           <select className="input cond-time" value={toTime} aria-label="발생기간 끝 시각" disabled={noPeriod} onChange={(e) => edit(setToTime)(e.target.value)}>
             {HOUR_OPTIONS.map((h) => <option key={h}>{h}</option>)}
           </select>

@@ -1,4 +1,4 @@
-import { fail, json, whoami } from "@/lib/server/who";
+import { fail, json, needPwChange, whoami } from "@/lib/server/who";
 import { t3q } from "@/lib/t3q/client";
 import { suggestedQuery } from "@/lib/suggestedQuestions";
 
@@ -13,6 +13,7 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   const who = await whoami(req);
   if (!who) return fail(401, "로그인이 필요합니다.");
+  if (who.mustChangePw) return needPwChange();
   const sp = new URL(req.url).searchParams;
   const dt = sp.get("disaster_types");
   const region = sp.get("region") ?? "";

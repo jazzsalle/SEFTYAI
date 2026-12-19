@@ -27,6 +27,7 @@ export function CardBlocks({ blocks }: { blocks: SopCardBlock[] }) {
         return (
           <div key={i} className="sp-ct-wrap">
             <table className={`sp-ct ${b.role}`}>
+              <caption className="sr-only">행동카드 본문 표</caption>
               <tbody>
                 {b.rows.map((row, ri) => (
                   <tr key={ri}>

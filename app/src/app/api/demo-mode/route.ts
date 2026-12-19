@@ -1,6 +1,6 @@
 import { DEMO_DEFAULT_ACCOUNTS } from "@/lib/adminTypes";
 import { demoEntries, demoLive, demoRead, demoSet, type DemoModeState } from "@/lib/server/demoMode";
-import { fail, json, whoami } from "@/lib/server/who";
+import { fail, json, needPwChange, whoami } from "@/lib/server/who";
 
 export const dynamic = "force-dynamic";
 
@@ -24,6 +24,7 @@ const view = async (s: DemoModeState, who: { id: string }) => {
 export async function GET(req: Request) {
   const who = await whoami(req);
   if (!who) return fail(401, "로그인이 필요합니다.");
+  if (who.mustChangePw) return needPwChange();
   try {
     return json(await view(await demoRead(), who));
   } catch {
@@ -35,6 +36,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const who = await whoami(req);
   if (!who) return fail(401, "로그인이 필요합니다.");
+  if (who.mustChangePw) return needPwChange();
   const op = new URL(req.url).searchParams.get("op");
   if (op !== "on" && op !== "off") return fail(400, "요청 형식이 맞지 않습니다.");
   try {

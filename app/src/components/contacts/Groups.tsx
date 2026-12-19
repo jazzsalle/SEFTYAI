@@ -52,6 +52,7 @@ export default function Groups({ api }: { api: Api }) {
             <div className="ct-empty">구성원이 없습니다.</div>
           ) : (
             <table className="tbl">
+              <caption className="sr-only">전파그룹 구성원</caption>
               <thead><tr><th>이름</th><th>직위</th><th>소속</th><th>임무</th></tr></thead>
               <tbody>{members.map((c) => <tr key={c.id}><td className="b">{c.name}</td><td>{c.title}</td><td className="muted">{unitName.get(c.unitId)}</td><td className="muted">{c.duty}</td></tr>)}</tbody>
             </table>

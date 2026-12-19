@@ -69,7 +69,7 @@
 .wx-msg-at { color: #464c53; font-variant-numeric: tabular-nums; }
 .wx-msg-stn { display: flex; align-items: center; gap: 6px; white-space: nowrap; color: #1e2124; }
 .wx-msg-title { min-width: 0; overflow: hidden; font-weight: 700; color: #131416; text-overflow: ellipsis; white-space: nowrap; }
-.wx-msg-seq { font-size: calc(13px * var(--fs-scale)); color: #8a949e; white-space: nowrap; }
+.wx-msg-seq { font-size: calc(13px * var(--fs-scale)); color: #6d7882; white-space: nowrap; }
 .wx-msg-caret { display: inline-flex; color: #6d7882; }
 .wx-msg-caret.is-open { transform: rotate(180deg); }
 .wx-msg-body { padding: 0 14px 14px; }

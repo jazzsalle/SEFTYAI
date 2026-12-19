@@ -9,6 +9,16 @@ export function formatDate(d: Date) {
 export const formatTime = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:00`;
 /** 시각 고르기 칸 00:00 ~ 23:00(개발서버 HourOptions) */
 export const HOUR_OPTIONS = Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, "0")}:00`);
+/**
+ * 날짜 입력을 「2026.07.25」 꼴로 맞춘다(감리 FC-033 · 개발서버 normalizeDateInput). 「20260725」·「2026-07-25」·「2026/07/25」를 받는다.
+ * 없는 날짜나 알아볼 수 없는 글자는 고치지 않고 그대로 돌려줘 형식 오류로 안내되게 둔다 — 값을 짐작하지 않는다
+ */
+export function normalizeDateInput(text: string): string {
+  const m = /^(\d{4})[.\-/]?(\d{2})[.\-/]?(\d{2})$/.exec(text.trim());
+  if (!m) return text;
+  const dotted = `${m[1]}.${m[2]}.${m[3]}`;
+  return parseDateTime(dotted, "00:00") ? dotted : text;
+}
 /** 「2026.07.25」 + 「16:00」 → 날짜. 꼴이 맞지 않으면 null(개발서버 parseDateTime) */
 export function parseDateTime(date: string, time: string): Date | null {
   const m = /^(\d{4})\.(\d{2})\.(\d{2})$/.exec(date.trim());

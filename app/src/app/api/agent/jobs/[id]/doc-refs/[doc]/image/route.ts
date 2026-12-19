@@ -1,7 +1,7 @@
 import { docRefTarget } from "@/lib/server/jobs";
 import { hasDb } from "@/lib/server/db";
 import { t3qImage } from "@/lib/t3q/client";
-import { fail, whoami } from "@/lib/server/who";
+import { fail, needPwChange, whoami } from "@/lib/server/who";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -16,6 +16,7 @@ const DOC = /^d[0-9]{1,4}$/;
 export async function GET(req: Request, ctx: { params: Promise<{ id: string; doc: string }> }) {
   const who = await whoami(req);
   if (!who) return fail(401, "로그인이 필요합니다.");
+  if (who.mustChangePw) return needPwChange();
   if (!hasDb()) return fail(503, "서버 DB가 연결되지 않았습니다.");
   const { id, doc } = await ctx.params;
   if (!DOC.test(doc)) return fail(400, "근거 번호 형식이 맞지 않습니다.");

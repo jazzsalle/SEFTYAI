@@ -77,7 +77,8 @@ export default function ContactsExcel({ api, orgId, orgName }: { api: Api; orgId
               {rows.length > 0 && plan && (
                 <div className="ct-prev">
                   <table className="tbl">
-                    <thead><tr><th /><th>상위 조직</th><th>조직(부서)</th><th>이름</th><th>직위</th><th>휴대전화</th><th>전파그룹</th></tr></thead>
+                    <caption className="sr-only">올릴 연락망 미리 보기</caption>
+                    <thead><tr><th><span className="sr-only">변경 구분</span></th><th>상위 조직</th><th>조직(부서)</th><th>이름</th><th>직위</th><th>휴대전화</th><th>전파그룹</th></tr></thead>
                     <tbody>
                       {rows.map((r) => {
                         const k = plan.stat.rowKind[r.row];

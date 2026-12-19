@@ -1,4 +1,4 @@
-import { fail, json, whoami } from "@/lib/server/who";
+import { fail, json, needPwChange, whoami } from "@/lib/server/who";
 import { parseBaseWire } from "@/lib/baseRegion";
 import { t3qData } from "@/lib/server/demoMode";
 import { getRainPoints, RainPath } from "@/lib/server/rainPoints";
@@ -18,7 +18,7 @@ export const maxDuration = 60;
 export async function POST(req: Request) {
   const who = await whoami(req);
   if (!who) return fail(401, "로그인이 필요합니다.");
-  if (who.mustChangePw) return fail(403, "초기 비밀번호를 먼저 바꿔 주세요.");
+  if (who.mustChangePw) return needPwChange();
   const b = (await req.json().catch(() => null)) as { base?: unknown } | null;
   // 전국(기준지역 없음) — T3Q 를 부르지 않는다
   if (b?.base == null) return json({ status: "NO_REGION", region: null, points: [], stations: [], unplaced: 0, truncated: false } satisfies RainPointsResult);

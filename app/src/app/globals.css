@@ -30,7 +30,7 @@
   /* color — text */
   --c-text: #1e2124;
   --c-sub: #464c53;
-  --c-mute: #6d7882;
+  --c-mute: #58616a;
   --c-dis: #8a949e;
   /* color — brand */
   --c-primary: #256ef4;
@@ -447,7 +447,7 @@ label.chk input { width: 18px; height: 18px; accent-color: var(--c-primary); }
 .rtabs-list { flex: 1; min-width: 0; display: flex; align-items: flex-end; gap: 2px; overflow-x: auto; scrollbar-width: thin; }
 .rtab { flex: none; display: inline-flex; align-items: center; max-width: 180px; border-bottom: 4px solid transparent; }
 .rtab.on { border-bottom-color: var(--c-navy); }
-.rtab .x { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; margin-right: 4px; padding: 0;
+.rtab .x { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; margin-right: 4px; padding: 0;
   color: #6d7580; background: none; border: 0; border-radius: 4px; cursor: pointer; }
 .rtab .x:hover { color: #131416; background: #fff; }
 .rtab .x:focus { outline: none; box-shadow: none; }
@@ -774,7 +774,7 @@ label.chk input { width: 18px; height: 18px; accent-color: var(--c-primary); }
 .composer .attrow { display: flex; align-items: center; gap: 8px; margin: 10px 14px 0; padding: 6px 8px 6px 10px; background: #fff7f5; border: 1px solid #f6d3c9; border-radius: var(--r-m); font-size: var(--fs-xs); }
 .composer .attrow .rl { font-size: var(--fs-2xs); font-weight: 700; color: #b0290e; }
 .composer .attrow .nm { font-weight: 600; color: #1e2124; }
-.composer .attrow .hint { color: #8a949e; font-size: var(--fs-2xs); }
+.composer .attrow .hint { color: #6d7882; font-size: var(--fs-2xs); }
 .composer .attrow .x { margin-left: auto; border: 0; background: transparent; cursor: pointer; color: #6d7882; display: flex; padding: 2px; border-radius: var(--r-s); }
 .composer .attrow .x:hover { background: #fde8e2; color: #b0290e; }
 .tool-chips .chip.wx { border-color: #f1b8a8; color: #b0290e; background: #fffaf8; }

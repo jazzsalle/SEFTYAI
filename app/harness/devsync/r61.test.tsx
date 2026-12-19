@@ -83,17 +83,16 @@ describe("① 로그인 화면(개발서버 LoginPage)", () => {
     expect(main.contains(idBox())).toBe(true);
   });
 
-  it("개발서버에 없는 것은 없다: 계정 카드 · 아이디 지우기 · Caps Lock 안내 · 5회 잠금 안내 줄 · 칸별 입력 오류", async () => {
+  it("개발서버에 없는 것은 없다: 계정 카드 · 아이디 지우기 · Caps Lock 안내 · 5회 잠금 안내 줄. 빈 칸은 칸별로 알린다", async () => {
     render(<LoginPage />);
     expect(screen.queryByText("계정 선택")).toBeNull();
     expect(screen.queryByRole("button", { name: "아이디 지우기" })).toBeNull();
     expect(screen.queryByText(/Caps Lock/)).toBeNull();
     expect(screen.queryByText(/5회 잘못 입력/)).toBeNull();
-    // 빈 칸으로 눌러도 칸 오류를 내지 않고 서버에 물어 그 문구를 폼 위에 띄운다
-    h.login.mockRejectedValueOnce(new ApiError(400, "아이디와 비밀번호를 입력하세요.", null));
+    // 빈 칸은 보내지 않고 칸 아래에 알린다(개발서버 b624f4d loginRules — 전에는 서버에 물어 폼 위에 띄웠다)
     fireEvent.click(screen.getByRole("button", { name: "로그인" }));
-    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("!아이디와 비밀번호를 입력하세요."));
-    expect(screen.queryByText("아이디를 입력하세요.")).toBeNull();
+    expect(h.login).not.toHaveBeenCalled();
+    expect(screen.getAllByRole("alert").map((e) => e.textContent).join()).toContain("아이디를 입력하세요.");
   });
 
   it("실패: 서버 문구를 폼 위에 · 비밀번호만 비우고 아이디 칸에 초점", async () => {
@@ -112,6 +111,8 @@ describe("① 로그인 화면(개발서버 LoginPage)", () => {
   it("통신 실패는 「로그인하지 못했습니다.」", async () => {
     render(<LoginPage />);
     h.login.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    fireEvent.change(idBox(), { target: { value: "busan" } });
+    fireEvent.change(pwBox(), { target: { value: "x-wrong" } });
     fireEvent.click(screen.getByRole("button", { name: "로그인" }));
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("로그인하지 못했습니다."));
   });

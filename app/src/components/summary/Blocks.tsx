@@ -568,6 +568,7 @@ function Checklist({ rows }: { rows: SummaryRow[] }) {
   return (
     <>
       <table className="sm-check">
+        <caption className="sr-only">위험 요소 점검표</caption>
         <thead>
           <tr>
             <th scope="col">
@@ -648,6 +649,7 @@ function CheckPoster({ group, basisAt }: BlockProps) {
       )}
       <Module group={group} variant="poster" basisAt={basisAt} sub="" title="위험 요소 (칸 색 = 예)">
         <table className="sm-grid">
+          <caption className="sr-only">위험 요소 점검표</caption>
           <thead>
             <tr>
               <th scope="col">

@@ -1,5 +1,6 @@
 import { currentSid, login } from "@/lib/server/auth";
 import { hasDb } from "@/lib/server/db";
+import { clientIp, overLimit } from "@/lib/server/rateLimit";
 import { fail, json } from "@/lib/server/who";
 
 export const dynamic = "force-dynamic";
@@ -10,8 +11,10 @@ export const dynamic = "force-dynamic";
  */
 export async function POST(req: Request) {
   if (!hasDb()) return fail(503, "서버 DB가 연결되지 않았습니다.");
-  const body = (await req.json().catch(() => null)) as { id?: string; password?: string; force?: boolean } | null;
-  if (!body?.id || !body.password) return fail(400, "아이디와 비밀번호를 입력하세요.");
+  const over = await overLimit("login", clientIp(req));
+  if (over) return over;
+  const body = (await req.json().catch(() => null)) as { id?: unknown; password?: unknown; force?: unknown } | null;
+  if (typeof body?.id !== "string" || typeof body.password !== "string" || !body.id || !body.password) return fail(400, "아이디와 비밀번호를 입력하세요.");
   const r = await login(body.id.trim(), body.password, req.headers.get("user-agent") ?? "", { force: body.force === true, currentSid: currentSid(req) });
   if (!r.ok) return fail(r.status, r.error, r.code ? { code: r.code } : undefined);
   const res = json({ account: r.account, expiresAt: r.expiresAt });

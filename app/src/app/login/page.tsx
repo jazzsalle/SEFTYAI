@@ -20,6 +20,9 @@ import { useSession } from "@/lib/session";
 import { TextField } from "@/components/krds/TextField";
 import { PasswordField } from "@/components/krds/PasswordField";
 import { Dialog } from "@/components/account/Dialog";
+import { afterLoginPath, emptyLoginFields, type LoginFieldErrors } from "@/lib/loginRules";
+import { usePageTitle } from "@/lib/pageTitle";
+import { UnsupportedEnvBand } from "@/components/UnsupportedEnv";
 import { SESSION_EXISTS } from "@/lib/heartbeat";
 import GovMasthead from "@/components/GovMasthead";
 import FontSize from "@/components/FontSize";
@@ -31,6 +34,7 @@ const EXPIRED_MSG = "일정 시간 동안 사용하지 않아 로그아웃되었
 const expiredUrl = () => new URLSearchParams(window.location.search).get("expired") === "1";
 
 export default function LoginPage() {
+  usePageTitle("로그인");
   const { ready, account, login } = useSession();
   const router = useRouter();
   const [id, setId] = useState("");
@@ -40,7 +44,10 @@ export default function LoginPage() {
   const [expired, setExpired] = useState(false);
   // 같은 계정이 다른 곳에서 접속 중 — 비밀번호는 맞았다. 끊는 일은 되돌릴 수 없으므로 사람이 한 번 고른다
   const [confirming, setConfirming] = useState(false);
+  // 빈 칸 안내 — 칸 바로 아래에 붙는다(KWCAG 2.2 7.3.1)
+  const [fields, setFields] = useState<LoginFieldErrors>({});
   const idRef = useRef<HTMLInputElement>(null);
+  const pwRef = useRef<HTMLInputElement>(null);
   const leaving = useRef(false);
 
   useEffect(() => {
@@ -51,13 +58,17 @@ export default function LoginPage() {
   useEffect(() => {
     if (!ready || !account || leaving.current || expiredUrl()) return;
     leaving.current = true;
-    router.replace(account.mustChangePw ? "/password" : "/explore");
+    router.replace(afterLoginPath(account.mustChangePw));
   }, [ready, account, router]);
 
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (busy) return;
     setError(null);
+    // 빈 칸이 있으면 보내지 않고 첫 빈 칸으로 간다
+    const empty = emptyLoginFields(id, pw);
+    setFields(empty);
+    if (empty.userId || empty.password) return (empty.userId ? idRef : pwRef).current?.focus();
     await signIn(false);
   };
 
@@ -68,7 +79,7 @@ export default function LoginPage() {
       const who = await login(id.trim(), pw, force);
       setConfirming(false);
       leaving.current = true;
-      router.replace(who?.mustChangePw ? "/password" : "/explore");
+      router.replace(afterLoginPath(who?.mustChangePw));
     } catch (err) {
       // 다른 곳에서 접속 중이다 — 틀린 것이 아니므로 폼 위 알림이 아니라 확인 창으로 묻는다
       if (err instanceof ApiError && (err.body as { code?: string } | null)?.code === SESSION_EXISTS) {
@@ -114,6 +125,7 @@ export default function LoginPage() {
         </div>
       </header>
 
+      <UnsupportedEnvBand />
       <main id={MAIN_ID} tabIndex={-1} className="lgn-body">
         <section className="lgn-banner" aria-labelledby="lgn-service-title">
           {/* 장식용 배경. 보조기술에는 읽히지 않는다. */}
@@ -172,7 +184,8 @@ export default function LoginPage() {
                 ref={idRef}
                 label="아이디"
                 value={id}
-                onChange={setId}
+                onChange={(v) => { setId(v); setFields((f) => ({ ...f, userId: undefined })); }}
+                error={fields.userId}
                 placeholder="내용을 입력하세요"
                 autoComplete="username"
                 autoFocus
@@ -180,9 +193,11 @@ export default function LoginPage() {
               />
               <PasswordField
                 id="lgn-pw"
+                ref={pwRef}
                 label="비밀번호"
                 value={pw}
-                onChange={setPw}
+                onChange={(v) => { setPw(v); setFields((f) => ({ ...f, password: undefined })); }}
+                error={fields.password}
                 placeholder="내용을 입력하세요"
                 autoComplete="current-password"
                 disabled={busy}

@@ -10,6 +10,7 @@
 import "./account.css";
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { shouldReturnToOpener } from "@/lib/focusReturn";
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 /** 화면에 보이는 초점 가능 요소 (hidden·display:none 제외) */
@@ -60,6 +61,7 @@ export function Dialog({ title, desc, children, footer, onClose, onSubmit, role 
   useEffect(() => {
     if (!on) return;
     const prev = document.activeElement as HTMLElement | null;
+    const shell = box.current;
     const list = box.current ? focusables(box.current).filter((x) => !x.classList.contains("acm-x")) : [];
     const first = initialFocus?.current ?? list.find((x) => x.tagName === "INPUT") ?? list[0] ?? box.current;
     first?.focus();
@@ -67,7 +69,8 @@ export function Dialog({ title, desc, children, footer, onClose, onSubmit, role 
     document.body.style.overflow = "hidden";
     return () => {
       document.body.style.overflow = overflow;
-      if (prev && prev.isConnected) prev.focus();
+      const now = document.activeElement;
+      if (shouldReturnToOpener(prev, now, document.body, shell?.contains(now) ?? false)) prev?.focus();
     };
   }, [on]); // eslint-disable-line react-hooks/exhaustive-deps
 

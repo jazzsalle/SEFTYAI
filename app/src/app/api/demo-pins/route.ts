@@ -1,6 +1,6 @@
 import { clearDemoPin, demoPins } from "@/lib/server/jobs";
 import { hasDb } from "@/lib/server/db";
-import { fail, json, whoami } from "@/lib/server/who";
+import { fail, json, needPwChange, whoami } from "@/lib/server/who";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -9,6 +9,7 @@ export const maxDuration = 30;
 export async function GET(req: Request) {
   const who = await whoami(req);
   if (!who) return fail(401, "로그인이 필요합니다.");
+  if (who.mustChangePw) return needPwChange();
   if (!hasDb()) return fail(503, "서버 DB가 연결되지 않았습니다.");
   const pins = await demoPins();
   return json({
@@ -22,6 +23,7 @@ export async function GET(req: Request) {
 export async function DELETE(req: Request) {
   const who = await whoami(req);
   if (!who) return fail(401, "로그인이 필요합니다.");
+  if (who.mustChangePw) return needPwChange();
   if (!hasDb()) return fail(503, "서버 DB가 연결되지 않았습니다.");
   const id = new URL(req.url).searchParams.get("id")?.trim();
   if (!id || id.length > 64) return fail(400, "지울 항목이 없습니다.");

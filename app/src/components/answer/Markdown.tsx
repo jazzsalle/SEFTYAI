@@ -7,6 +7,7 @@ import remarkCjkFriendly from "remark-cjk-friendly/parseOnly";
 import type { T3qRef } from "@/lib/jobTypes";
 import { displayAnswer, isRefId, linkable, sameThing } from "@/lib/answerText";
 import { MASK_CHAR, MASK_LABEL, MASK_TIP, markMasks } from "@/lib/piiMask";
+import { tableCaption } from "@/lib/tableCaption";
 import { cleanT3qText } from "@/lib/t3qText";
 import "./answer.css";
 
@@ -114,7 +115,12 @@ function annotateTable(table: HNode, no: number) {
       p.className = [...(Array.isArray(p.className) ? p.className : []), "num"];
     }
   }
+  // 표 제목·빈 머리글 안내 — 보조기술에만 들린다(KWCAG 2.2 5.3.1). data-ui 라 복사와 원문 대조에서 빠진다
+  const heads = rows.flatMap((r) => cellsOf(r).filter((c) => c.tagName === "th"));
+  const caption = tableCaption(heads.map((h) => textOf(h).replaceAll(MASK_CHAR, MASK_LABEL)), `표 ${no}`);
+  for (const h of heads) if (!textOf(h).trim()) (h.children ??= []).push({ type: "element", tagName: "span", properties: { className: ["sr-only"], dataUi: "", dataBlank: "" }, children: [{ type: "text", value: "항목 없음" }] });
   const p = (table.properties ??= {});
+  p.dataCaption = caption;
   p.dataTableNo = no;
   p.dataBodyRows = body.length;
 }
@@ -314,7 +320,10 @@ function MdTable({ node, children }: ComponentProps<"table"> & ExtraProps) {
   const region = wide ? { role: "region", "aria-label": `표 ${no} — 옆으로 스크롤`, tabIndex: 0 } : {};
   return (
     <div ref={boxRef} className="md-table" {...region}>
-      <table>{children}</table>
+      <table>
+        <caption className="sr-only" data-ui="">{String(node?.properties?.dataCaption ?? "표")}</caption>
+        {children}
+      </table>
     </div>
   );
 }

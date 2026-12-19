@@ -178,7 +178,7 @@ function WideTable({ head, rows, highlight }: { head: Span[][]; rows: Span[][][]
   return (
     <div className="edp-wide">
       <div className="edp-wide-scroll">
-        <table className="edp-table" aria-label="근거 쪽 표">
+        <table className="edp-table">
           <thead>
             <tr>{head.map((h, j) => <th key={j} scope="col" className={j === 0 ? "edp-sticky" : undefined}><Spans spans={h} highlight={highlight} /></th>)}</tr>
           </thead>

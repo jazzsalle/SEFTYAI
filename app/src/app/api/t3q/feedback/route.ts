@@ -1,6 +1,6 @@
 import { db, ensureSchema, hasDb } from "@/lib/server/db";
 import { getJob } from "@/lib/server/jobs";
-import { fail, json, whoami } from "@/lib/server/who";
+import { fail, json, needPwChange, whoami } from "@/lib/server/who";
 import { t3q } from "@/lib/t3q/client";
 
 export const dynamic = "force-dynamic";
@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 export async function POST(req: Request) {
   const who = await whoami(req);
   if (!who) return fail(401, "로그인이 필요합니다.");
-  if (who.mustChangePw) return fail(403, "초기 비밀번호를 먼저 바꿔 주세요.");
+  if (who.mustChangePw) return needPwChange();
   if (!hasDb()) return fail(503, "서버 DB가 연결되지 않았습니다.");
   const b = (await req.json().catch(() => null)) as { jobId?: string; rating?: string; comment?: string } | null;
   if (!b?.jobId || (b.rating !== "GOOD" && b.rating !== "BAD")) return fail(400, "요청 형식이 맞지 않습니다.");
@@ -34,6 +34,7 @@ export async function POST(req: Request) {
 export async function GET(req: Request) {
   const who = await whoami(req);
   if (!who) return fail(401, "로그인이 필요합니다.");
+  if (who.mustChangePw) return needPwChange();
   const id = new URL(req.url).searchParams.get("jobId");
   await ensureSchema();
   const rows = (await db().query("select rating, comment, rated_at from sa_feedback where job_id = $1 and account_id = $2", [id, who.id])) as unknown[];

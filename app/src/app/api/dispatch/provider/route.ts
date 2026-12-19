@@ -1,5 +1,5 @@
 import { provider } from "@/lib/server/messaging";
-import { fail, json, whoami } from "@/lib/server/who";
+import { fail, json, needPwChange, whoami } from "@/lib/server/who";
 
 export const dynamic = "force-dynamic";
 
@@ -7,5 +7,6 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   const who = await whoami(req);
   if (!who) return fail(401, "로그인이 필요합니다.");
+  if (who.mustChangePw) return needPwChange();
   return json({ provider: provider().name });
 }

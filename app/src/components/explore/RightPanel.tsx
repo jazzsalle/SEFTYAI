@@ -9,6 +9,7 @@ import { detailIdOf, hasDetail, sameObject, type RefLike } from "@/lib/mapRef";
 import { fetchT3qData } from "@/lib/t3qData";
 import { floodTraceBody, floodTraceId, floodTraceItem, isFloodTrace } from "@/lib/floodTrace";
 import { isRiverRef, riverIdOf } from "@/lib/river";
+import { shouldRescueFocus } from "@/lib/focusReturn";
 import { isClosable, tabTitles } from "@/lib/panelTabs";
 import type { PanelTab } from "./ExploreCtx";
 import { useExplore } from "./ExploreCtx";
@@ -76,19 +77,24 @@ export default function RightPanel(p: Props) {
     if (a < l.scrollLeft) l.scrollLeft = a;
     else if (a + on.offsetWidth > l.scrollLeft + l.clientWidth) l.scrollLeft = a + on.offsetWidth - l.clientWidth;
   }, [tab?.key, p.tabs.length]);
+  // 탭을 닫거나 바꿔 초점을 쥐던 요소가 없어지면 지금 탭 단추로 옮긴다 — 문서 처음으로 돌아가지 않게(KWCAG 2.2 6.1.2)
+  const lastFocus = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (shouldRescueFocus(lastFocus.current, document.activeElement, document.body)) list.current?.querySelector<HTMLElement>(".rtab.on .rtab-b")?.focus();
+  }, [tab?.key, p.tabs.length]);
   // 이름이 같은 탭은 갈래(없으면 객체 ID)를 붙여 가른다(개발서버 panelTabs.tabTitles)
   const titles = tabTitles(p.tabs);
   const closable = p.tabs.filter(isClosable);
   return (
-    <aside className="rpanel" aria-label="우측 패널">
+    <aside className="rpanel" aria-label="우측 패널" onFocus={(e) => { lastFocus.current = e.target; }}>
       {/* 개발서버 SidePanel panel-head — 탭이 넘치면 좌우로 밀어서 본다 · [모두 닫기]·[패널 접기]는 밖에 고정 */}
       <div className="rtabs">
-        <div className="rtabs-list" role="tablist" aria-label="열린 탭" ref={list}>
+        <div className="rtabs-list" role="group" aria-label="열린 탭" ref={list}>
           {p.tabs.map((t) => {
             const name = titles.get(t.key) ?? t.title;
             return (
               <div key={t.key} className={`rtab${t.key === tab?.key ? " on" : ""}`}>
-                <button type="button" role="tab" aria-selected={t.key === tab?.key} className="rtab-b" title={name} onClick={() => p.setActive(t.key)}>
+                <button type="button" aria-current={t.key === tab?.key} className="rtab-b" title={name} onClick={() => p.setActive(t.key)}>
                   {name}
                 </button>
                 {/* 붙박이 탭(지도·한눈 요약·대응절차)은 닫지 않는다 */}

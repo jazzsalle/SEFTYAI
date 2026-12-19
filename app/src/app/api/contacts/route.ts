@@ -1,7 +1,7 @@
 import { canManage, canView, isOrg, type Bundle } from "@/lib/contactsCore";
 import { Conflict, getBundle, putBundle } from "@/lib/server/contactsStore";
 import { hasDb } from "@/lib/server/db";
-import { fail, json, whoami } from "@/lib/server/who";
+import { fail, json, needPwChange, whoami } from "@/lib/server/who";
 
 export const dynamic = "force-dynamic";
 
@@ -10,7 +10,7 @@ export async function GET(req: Request) {
   const who = await whoami(req);
   const org = new URL(req.url).searchParams.get("org");
   if (!who) return fail(401, "로그인이 필요합니다.");
-  if (who.mustChangePw) return fail(403, "초기 비밀번호를 먼저 바꿔 주세요.");
+  if (who.mustChangePw) return needPwChange();
   if (!isOrg(org)) return fail(400, "기관을 고르세요.");
   if (!canView(who, org)) return fail(403, "다른 기관의 연락망은 볼 수 없습니다.");
   if (!hasDb()) return fail(503, "서버 DB가 연결되지 않았습니다.");
@@ -22,7 +22,7 @@ export async function PUT(req: Request) {
   const who = await whoami(req);
   const org = new URL(req.url).searchParams.get("org");
   if (!who) return fail(401, "로그인이 필요합니다.");
-  if (who.mustChangePw) return fail(403, "초기 비밀번호를 먼저 바꿔 주세요.");
+  if (who.mustChangePw) return needPwChange();
   if (!isOrg(org)) return fail(400, "기관을 고르세요.");
   if (!canManage(who, org)) return fail(403, "관리 권한이 없습니다. 연락망은 자기 기관 담당자만 고칠 수 있습니다.");
   if (!hasDb()) return fail(503, "서버 DB가 연결되지 않았습니다.");

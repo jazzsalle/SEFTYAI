@@ -1,6 +1,6 @@
 import { safeAimRegion } from "@/lib/aiModeLog";
 import { audit, ensureSchema, hasDb } from "@/lib/server/db";
-import { fail, whoami } from "@/lib/server/who";
+import { fail, needPwChange, whoami } from "@/lib/server/who";
 
 export const dynamic = "force-dynamic";
 
@@ -13,6 +13,7 @@ export const dynamic = "force-dynamic";
 export async function POST(req: Request) {
   const who = await whoami(req);
   if (!who) return fail(401, "로그인이 필요합니다.");
+  if (who.mustChangePw) return needPwChange();
   if (!hasDb()) return fail(503, "서버 DB가 연결되지 않았습니다.");
   const b = (await req.json().catch(() => null)) as { on?: unknown; region?: unknown } | null;
   const on = b?.on === true;

@@ -1,4 +1,4 @@
-import { fail, json, whoami } from "@/lib/server/who";
+import { fail, json, needPwChange, whoami } from "@/lib/server/who";
 import { t3qData } from "@/lib/server/demoMode";
 import { t3qSimilarAll } from "@/lib/server/similarAll";
 
@@ -36,7 +36,7 @@ const ROUTES: Record<string, (id?: string) => { method: "GET" | "POST"; path: st
 export async function POST(req: Request) {
   const who = await whoami(req);
   if (!who) return fail(401, "로그인이 필요합니다.");
-  if (who.mustChangePw) return fail(403, "초기 비밀번호를 먼저 바꿔 주세요.");
+  if (who.mustChangePw) return needPwChange();
   const b = (await req.json().catch(() => null)) as { api?: string; id?: string; body?: unknown; query?: Record<string, string> } | null;
   const route = b?.api ? ROUTES[b.api] : undefined;
   if (!route) return fail(400, "지원하지 않는 조회입니다.");

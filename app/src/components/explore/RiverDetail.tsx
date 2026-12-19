@@ -218,6 +218,7 @@ function sections(r: RiverKnowledge, related: RiverRelated[], open: Open): Item[
         <>
           <div className="rvp-table-wrap rvp-tall">
             <table className="rvp-table">
+              <caption className="sr-only">측점별 제원</caption>
               <thead>
                 <tr>
                   {st.cols.map((c) => (
@@ -310,6 +311,7 @@ function Rainfall({ table }: { table: NonNullable<ReturnType<typeof rainfallTabl
                 <h4 className="plp-group-h">{site.site}</h4>
                 <div className="rvp-table-wrap">
                   <table className="rvp-table">
+                    <caption className="sr-only">{`${site.site} 확률강우량`}</caption>
                     <thead>
                       <tr>
                         <th scope="col">지속시간 (mm)</th>

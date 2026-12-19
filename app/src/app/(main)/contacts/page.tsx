@@ -4,6 +4,7 @@
  *  비상연락망(조직도·조회 전용) / 조직·담당자 / 전파그룹 / 전파 이력
  *  · 지자체·정부기관 공무원 = 자기 기관만 조회·관리, 시스템 운영자 = 기관을 골라 조회만
  */
+import { usePageTitle } from "@/lib/pageTitle";
 import { useEffect, useState } from "react";
 import { useSession } from "@/lib/session";
 import { canManage, canSend, myOrg, orgName, useContacts, useDispatches, viewableOrgs, type Dispatch } from "@/lib/contacts";
@@ -19,6 +20,7 @@ type Tab = "tree" | "people" | "groups" | "history";
 const TABS: [Tab, string][] = [["tree", "비상연락망"], ["people", "조직·담당자"], ["groups", "전파그룹"], ["history", "전파 이력"]];
 
 export default function ContactsPage() {
+  usePageTitle("연락망");
   const { account } = useSession();
   const orgs = viewableOrgs(account);
   const [orgId, setOrgId] = useState<string | null>(null);

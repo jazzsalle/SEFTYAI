@@ -1,0 +1,7 @@
+/* 실행환경 안내(FUN-UFR-908007) — 개발서버 index.css .env-band · .env-blocked 값(1rem = 10px) */
+.env-band { display: flex; align-items: center; gap: 12px; margin: 10px 20px; padding: 14px 16px; background: #fff; border: 1px solid #e6e8ea; border-radius: 8px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06); }
+.env-band-badge { flex: none; padding: 4px 10px; font-size: calc(14px * var(--fs-scale, 1)); font-weight: 700; color: #fff; background: #0b78cb; border-radius: 4px; }
+.env-band p { margin: 0; font-size: calc(16px * var(--fs-scale, 1)); font-weight: 700; line-height: 1.5; color: #1e2124; word-break: keep-all; }
+.env-blocked { max-width: 640px; margin: 120px auto; padding: 0 24px; text-align: center; }
+.env-blocked h1 { margin: 0 0 16px; font-size: calc(28px * var(--fs-scale, 1)); }
+.env-blocked p { margin: 0; font-size: calc(18px * var(--fs-scale, 1)); line-height: 1.55; word-break: keep-all; }

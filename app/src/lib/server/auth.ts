@@ -74,6 +74,15 @@ export async function verifyPw(pw: string, stored: string) {
   return timingSafeEqual(want, got);
 }
 
+/**
+ * 저장된 해시가 없을 때도 있을 때와 같은 무게의 계산을 한다 — 응답 시간으로 계정이 있는지 드러나지 않게(개발서버 PasswordHasher.VerifyAbsent).
+ */
+const ABSENT = `scrypt$${N}$${R}$${P}$${randomBytes(16).toString("base64")}$${randomBytes(32).toString("base64")}`;
+export async function verifyAbsent(pw: string): Promise<false> {
+  await verifyPw(pw, ABSENT);
+  return false;
+}
+
 export const sign = (sid: string) => `${sid}.${createHmac("sha256", secret()).update(sid).digest("base64url")}`;
 function unsign(v: string | undefined) {
   if (!v) return null;
@@ -133,9 +142,14 @@ export async function login(id: string, pw: string, ua: string, opts: { force?: 
     `select id, pw_hash, status, grade, team_sn, ${LOCKED_SQL} as locked from sa_accounts where id = $1`, [id],
   )) as { id: string; pw_hash: string; status: string; grade: number | null; team_sn: number | null; locked: boolean }[];
   const account = row ? accountOf(row.id, row.grade, row.team_sn) : null;
-  if (!row || !account || row.status !== "ACTIVE") return generic;
-  if (row.locked) return LOCKED;
-  if (!(await verifyPw(pw, row.pw_hash))) {
+  if (!row || !account || row.status !== "ACTIVE") {
+    await verifyAbsent(pw);
+    return generic;
+  }
+  const right = await verifyPw(pw, row.pw_hash);
+  // 잠긴 계정 — 비밀번호가 맞을 때만 잠김을 알린다. 틀렸는데 알리면 그 계정이 있다는 것이 드러난다(개발서버 AuthService)
+  if (row.locked) return right ? LOCKED : generic;
+  if (!right) {
     // 잠그는 바로 그 실패(5회째)는 잠금 문구로 알린다(개발서버 AuthService lockedNow — SCR-UNE-101001 ③). 그 전까지는 일반 문구만
     if (await countFailure(id)) return LOCKED;
     return generic;

@@ -353,6 +353,7 @@ function DamageView({ q }: { q: Damage | null }) {
 
       {rec.length > 0 && (
         <table className="evp-table">
+          <caption className="sr-only">보고 단계별 피해액·복구비</caption>
           <thead>
             <tr>
               <th>보고 단계</th>
@@ -593,6 +594,7 @@ function SimilarityView({ s }: { s: Sim | null }) {
       )}
       {(s.factors ?? []).length > 0 && (
         <table className="evp-table">
+          <caption className="sr-only">영향요인 비교</caption>
           <thead>
             <tr>
               <th>요인</th>
