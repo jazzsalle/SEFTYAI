@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 // 「비가 이만큼 오면」 강우 막대(FUN-UFR-706001~706005 · 개발서버 RainBar 와 같은 동작 — components/map/RainSlider, /api/rain/points → T3Q-37).
 // 단추는 늘 있고, 누르면 기준지역으로 우리 서버에 묻는다 — 점 있음 = 막대, 전국·시·도·자료 없음·오류 = 안내 창. 요약 보기 중에는 단추를 막는다.
-// 3·12·24시간 탭(24시간은 「준비 중」), 점 카드 ①~⑤(③ T3Q-38 관측소 강우 극값 · ④ T3Q-05 위험·취약지역), [과거 피해 상세](119 = 신고 시각·구조 유형).
+// 1·3·12·24시간 탭, 머리 [하천범람지도]·[도시침수지도], 산사태위험지도 1·2급 판정(T3Q-37 zone_overlap), 점 카드 ①~⑤(③ T3Q-38 관측소 강우 극값 · ④ T3Q-05 위험·취약지역), [과거 피해 상세](119 = 신고 시각·구조 유형).
 // 열린 채 새 답·다른 답·[지도에서 보기]면 닫는다. npx vitest run harness/map/rainSlider
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BaseRegion } from "@/lib/baseRegion";
 import type { RainPointsResult, RainRec } from "@/lib/rainTypes";
+import OlMap from "ol/Map";
+import View from "ol/View";
 import RainSlider from "@/components/map/RainSlider";
 
 const YC: BaseRegion = { sido: { code: "47", name: "경상북도" }, sigungu: { code: "47230", name: "영천시" } };
@@ -194,26 +196,28 @@ describe("RainSlider — 막대", () => {
     expect(container.textContent).toContain("호우주의보 60mm");
     expect(container.textContent).toContain("호우경보 90mm");
     expect(sum()).toContain("켜진 곳 0곳");
-    expect(sum()).toContain("강우 자료 없는 곳 1곳");
+    expect(screen.getByRole("group", { name: "범례" }).textContent).toContain("강우 자료 없음 1곳");
+    expect(screen.getByRole("button", { name: "1시간" })).toBeTruthy();
     const slider = screen.getByRole("slider", { name: "3시간 누적 강우량(mm)" });
     fireEvent.change(slider, { target: { value: "50" } });
     // 도림동(30)만 — 망정동의 45.1mm 기록·청통면 대평리는 사유재산뿐이라 처음에는 빠진다(망정동은 99mm 기록으로 남음)
     expect(sum()).toContain("켜진 곳 1곳");
-    expect(sum()).toContain("그때 119 신고 1건");
+    expect(sum()).toContain("119 신고 1건");
     fireEvent.change(slider, { target: { value: "125" } });
     expect(slider.getAttribute("aria-valuetext")).toBe("3시간 누적 120mm 이상");
     expect(sum()).toContain("공공시설 피해 1건");
-    expect(sum()).toContain("그때 119 신고 2건");
-    expect(container.querySelector(".rain-foot")!.textContent).not.toContain("앞쪽 일부만");
+    expect(sum()).toContain("119 신고 2건");
+    expect(sum()).not.toContain("앞쪽 일부만");
+    expect(container.querySelector(".rain-foot, .rain-key")).toBeNull();
     // 범례 — 관측소는 지도 표식과 같은 우량계 그림
-    expect(container.querySelector(".rain-key .k-st svg .st-box")).not.toBeNull();
-    expect(container.querySelector(".rain-key")!.textContent).toContain("기상관측소");
+    expect(container.querySelector(".rain-lg .k-st svg .st-box")).not.toBeNull();
+    expect(container.querySelector(".rain-lg")!.textContent).toContain("기상관측소");
     expect(container.textContent).not.toMatch(/[A-Za-z]{3,}/);
   });
-  it("기록이 많아 서버가 앞쪽만 받았으면 「기록이 많아 앞쪽 일부만 표시했습니다.」", async () => {
+  it("기록이 많아 서버가 앞쪽만 받았으면 「기록이 많아 앞쪽 일부만 표시」", async () => {
     pointsReply = () => ({ body: { ...DATA, truncated: true } });
     const { container } = await openYc();
-    expect(container.querySelector(".rain-foot")!.textContent).toContain(" · 기록이 많아 앞쪽 일부만 표시했습니다.");
+    expect(container.querySelector(".rain-sum")!.textContent).toContain("기록이 많아 앞쪽 일부만 표시");
   });
   it("[사유재산 피해 함께 보기] — 켜면 사유재산 건수가 더해진다", async () => {
     const { container } = await openYc();
@@ -222,7 +226,7 @@ describe("RainSlider — 막대", () => {
     fireEvent.click(screen.getByRole("button", { name: "사유재산 피해 함께 보기" }));
     expect(sum()).toContain("켜진 곳 3곳");
     expect(sum()).toContain("사유재산 피해 5건");
-    expect(container.querySelector(".rain-key")!.textContent).toContain("사유재산 피해(리별 건수)");
+    expect(container.querySelector(".rain-lg")!.textContent).toContain("사유재산 피해(리별)");
   });
 });
 
@@ -243,8 +247,8 @@ describe("RainSlider — 점 카드(①~⑤) · 과거 피해 상세", () => {
     expect(pick()).toContain("보유 자료(2014.1.1.~2025.12.31.) 안의 최댓값 — 기상청 공식 기후 극값이 아닙니다.");
     const t38 = calls.find((c) => c.url === "/api/t3q/data" && (c.body as { api: string }).api === "T3Q-38")!.body;
     expect(t38).toEqual({ api: "T3Q-38", query: { station_ids: "281" } });
-    // ④ — 홍수위험지도 단추 · 이 읍·면·동 위험·취약지역 지정(T3Q-05)
-    expect(screen.getByRole("button", { name: "홍수위험지도 보기" })).toBeTruthy();
+    // ④ — 이 읍·면·동 위험·취약지역 지정(T3Q-05)
+    expect(screen.queryByRole("button", { name: "홍수위험지도 보기" })).toBeNull(); // 막대 머리로 옮김
     await waitFor(() => expect(pick()).toContain("급경사지 1"));
     expect(pick()).toContain("위험·취약지역 지정(이 읍·면·동)");
     const t05 = calls.find((c) => c.url === "/api/t3q/data" && (c.body as { api: string }).api === "T3Q-05")!.body as { body: { region: unknown } };
@@ -298,6 +302,99 @@ describe("RainSlider — 점 카드(①~⑤) · 과거 피해 상세", () => {
     fireEvent.keyDown(screen.getByRole("complementary", { name: "망정동" }), { key: "Escape" });
     expect(container.querySelector(".rain-panel")).not.toBeNull();
     measuring.remove();
+    await act(async () => {});
+  });
+});
+
+/** 판정된 공공시설 피해 — 개발서버 시험의 괴산군 실조회 모양 */
+const LS = "산사태위험지도 1·2급 위험구역(2025)";
+const judged: RainPointsResult = {
+  ...DATA,
+  points: [{
+    ...DATA.points[1],
+    recs: [rec({
+      ...ev2507, v1: 20, v3: 30, v12: 50, fire: [{ id: "FR-2" }],
+      pub: [
+        { id: "FD-1", name: "사담교", precision: "jibun", lon: 128.94, lat: 36.02, zone: { status: "JUDGED", layers: [{ layer: "LANDSLIDE_RISK_MAP", label: LS, inside: true, grade: 2 }, { layer: "RIVER_FLOOD_MAP", label: "하천범람지도(100년 빈도)", inside: true }] } },
+        { id: "FD-2", name: "도림로", precision: "dong_center", lon: 128.93, lat: 36.01, zone: { status: "UNDETERMINED", reason: "정확한 좌표를 찾지 못함", layers: [] } },
+      ],
+    })],
+  }],
+};
+
+describe("RainSlider — 위험지도 판정 · 홍수위험지도 켜기·끄기", () => {
+  it("1시간 탭에서 켜지고, 산사태 1·2급·판정 불가를 합계·목록·카드·상세에 T3Q 판정 그대로 보인다", async () => {
+    pointsReply = () => ({ body: judged });
+    const { container } = await openYc();
+    fireEvent.click(screen.getByRole("button", { name: "1시간" }));
+    expect(container.querySelector(".rain-lg")!.textContent).toContain("1시간은 특보 기준 없음");
+    fireEvent.change(screen.getByRole("slider", { name: "1시간 누적 강우량(mm)" }), { target: { value: "19" } });
+    expect(container.querySelector(".rain-sum")!.textContent).toContain("산사태 1·2급 0건");
+    fireEvent.change(screen.getByRole("slider"), { target: { value: "20" } });
+    expect(container.querySelector(".rain-sum")!.textContent).toContain("산사태 1·2급 1건위험지도 판정 불가 1건");
+    expect(container.querySelector(".rain-li-ts")!.textContent).toBe("119 11·2급 1");
+    fireEvent.click(screen.getByRole("button", { name: /^도림동/ }));
+    expect(container.querySelector(".rain-rec .rain-zb")!.textContent).toBe(`위험지도${LS} 안 1건하천범람지도(100년 빈도) 안 1건판정 불가 1건`);
+    fireEvent.click(screen.getByRole("button", { name: "과거 피해 상세" }));
+    const pubs = [...container.querySelectorAll(".rain-pub")];
+    expect(pubs[0].textContent).toContain("산사태위험지도 2등급 · 1·2급 위험구역 안");
+    expect(pubs[0].textContent).toContain("위치 기준지번 좌표");
+    expect(pubs[1].textContent).toContain("위험지도 판정 불가");
+    expect(pubs[1].textContent).toContain("위치 기준리·동 중심점");
+    // 제 좌표로 판정된 시설만 자리 보기 — 누르면 그 시설을 짚는다
+    const go = screen.getAllByRole("button", { name: "지도에서 이 시설 자리 보기" });
+    expect(go).toHaveLength(1);
+    fireEvent.click(go[0]);
+    expect(pubs[0].classList.contains("is-pick")).toBe(true);
+    await act(async () => {});
+  });
+
+  it("실제 지도 — 이름표 두 칸 · 시설 자리 표식 · [하천범람지도]는 그 구분만 받아 그리고, 기준지역을 바꾸면 끈다", async () => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    pointsReply = () => ({ body: judged });
+    const base = globalThis.fetch;
+    const geo: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const b = init?.body ? JSON.parse(String(init.body)) : null;
+      const reply = (x: unknown) => new Response(JSON.stringify(x), { status: 200, headers: { "content-type": "application/json" } });
+      if (b?.api === "T3Q-36") {
+        const items = ["RIVER_FLOOD_LOCAL", "RIVER_FLOOD_NATIONAL", "URBAN_FLOOD"].map((t) => ({ flood_map_id: t, map_type: t, depth_grade: { code: "D1", label: "0.5m 이하" } }));
+        return reply({ api: b.api, http: 200, ms: 1, envelope: { status: "SUCCESS", result: { items } } });
+      }
+      if (url === "/api/t3q/geometry") {
+        geo.push(b.items[0].value);
+        return reply({ envelope: { result: { features: [{ geometry: { type: "Polygon", coordinates: [[[128.9, 36], [128.91, 36], [128.91, 36.01], [128.9, 36]]] } }] } } });
+      }
+      return base(url, init);
+    }));
+    const map = new OlMap({ view: new View({ center: [0, 0], zoom: 10 }) });
+    map.setSize([1000, 700]);
+    const v = await openYc({ map });
+    const els = () => map.getOverlays().getArray().map((o) => o.getElement()!);
+    fireEvent.change(screen.getByRole("slider"), { target: { value: "40" } });
+    const tag = els().map((e) => e.querySelector(".rp-tag")).find(Boolean)!;
+    expect([...tag.children].map((c) => c.textContent)).toEqual(["119 신고 1건", "산사태 1·2급 1건"]);
+    // 시설 자리 — 상세를 연 동안만
+    expect(els().some((e) => e.classList.contains("rp-own"))).toBe(false);
+    fireEvent.click(v.container.querySelector(".rain-li")!);
+    fireEvent.click(screen.getByRole("button", { name: "과거 피해 상세" }));
+    const own = els().filter((e) => e.classList.contains("rp-own"));
+    expect(own.map((e) => e.textContent)).toEqual(["산사태 2등급 · 하천범람지도(100년 빈도)"]);
+    expect(own[0].classList.contains("is-ls")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "고른 곳 닫기" }));
+    expect(els().some((e) => e.classList.contains("rp-own"))).toBe(false);
+    // 홍수위험지도
+    const before = map.getLayers().getLength();
+    const river = () => screen.getByRole("button", { name: "하천범람지도" });
+    fireEvent.click(river());
+    await waitFor(() => expect(v.container.querySelector(".rain-lg-fm")!.textContent).toContain("2건 중 2건 표시"));
+    expect(geo.sort()).toEqual(["RIVER_FLOOD_LOCAL", "RIVER_FLOOD_NATIONAL"]);
+    expect(map.getLayers().getLength()).toBe(before + 1);
+    expect(river().getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "도시침수지도" }).getAttribute("aria-pressed")).toBe("false");
+    v.rerender(<RainSlider map={map} base={{ sido: { code: "47", name: "경상북도" }, sigungu: { code: "47111", name: "포항시 남구" } }} />);
+    await waitFor(() => expect(v.container.querySelector(".rain-lg-fm")).toBeNull());
+    expect(map.getLayers().getLength()).toBe(before);
     await act(async () => {});
   });
 });

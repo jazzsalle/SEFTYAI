@@ -122,6 +122,48 @@ describe("RainPoints — T3Q-37 기록을 지도 점으로", () => {
     expect(result.unplaced).toBe(1);
   });
 
+  /** 2026-12-20 괴산군 실조회 모양(개발서버 시험) — 판정된 공공시설 기록(jibun)의 zone_overlap */
+  const JudgedZone = (lsInside: boolean, grade: number | null) => ({
+    status: "JUDGED", reason: null,
+    layers: [
+      { layer: "RIVER_FLOOD_MAP", label: "하천범람지도(100년 빈도)", inside: true, object_ids: ["FM-1"] },
+      { layer: "URBAN_FLOOD_MAP", label: "도시침수지도(100년 빈도)", inside: false, object_ids: [] },
+      { layer: "LANDSLIDE_RISK_MAP", label: "산사태위험지도 1·2급 위험구역(2025)", inside: lsInside, object_ids: [], grade },
+      { layer: null, inside: true },
+    ],
+  });
+  const firstPub = (item: object) => buildRainPoints([item], Yeongcheon, false).points[0].recs[0].pub[0];
+
+  it("공공시설 판정이 있으면 층마다 그대로 옮긴다 — 기록 좌표·정밀도 포함", () => {
+    const item = Pub("FD-1", "4376031021", "충청북도 괴산군 청천면 사담리", Rain(45.1, 78.6));
+    item.location = { ...Loc("4376031021", "충청북도 괴산군 청천면 사담리", 127.86, 36.69), precision: "jibun" };
+    item.zone_overlap = JudgedZone(true, 2);
+    const pub = firstPub(item);
+    expect([pub.lon, pub.lat, pub.precision]).toEqual([127.86, 36.69, "jibun"]);
+    expect(pub.zone).toEqual({
+      status: "JUDGED", reason: null,
+      layers: [
+        { layer: "RIVER_FLOOD_MAP", label: "하천범람지도(100년 빈도)", inside: true, grade: null },
+        { layer: "URBAN_FLOOD_MAP", label: "도시침수지도(100년 빈도)", inside: false, grade: null },
+        { layer: "LANDSLIDE_RISK_MAP", label: "산사태위험지도 1·2급 위험구역(2025)", inside: true, grade: 2 },
+      ], // 층 이름이 빈 줄은 버린다
+    });
+  });
+
+  it("3등급 이하는 등급만 두고 구역 안이라고 바꾸지 않는다", () => {
+    const ls = firstPub({ ...Pub("FD-1", "4376031021", "충청북도 괴산군 청천면 사담리", Rain(45.1, 78.6)), zone_overlap: JudgedZone(false, 3) }).zone!.layers.find((l) => l.layer === "LANDSLIDE_RISK_MAP")!;
+    expect([ls.inside, ls.grade]).toEqual([false, 3]);
+  });
+
+  it("판정하지 않은 기록은 까닭과 빈 층으로 · 판정 칸이 없으면 비운다", () => {
+    const base = Pub("FD-1", "4723012200", "경상북도 영천시 도림동", Rain(45.1, 78.6));
+    const reason = "기록의 정확한 좌표를 찾지 못해(리·동 중심점 또는 위치 없음) 영역 안인지 판정하지 않음";
+    const pub = firstPub({ ...base, zone_overlap: { status: "UNDETERMINED", reason, layers: [] } });
+    expect(pub.precision).toBe("dong_center");
+    expect(pub.zone).toEqual({ status: "UNDETERMINED", reason, layers: [] });
+    expect(firstPub(base).zone).toBeNull();
+  });
+
   it("관측소는 점이 쓴 곳만 준다", () => {
     const result = buildRainPoints([Pub("FD-1", "4723012200", "경상북도 영천시 도림동", Rain(45.1, 78.6))], Yeongcheon, false);
     expect(result.stations).toHaveLength(1);

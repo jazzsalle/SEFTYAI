@@ -67,7 +67,7 @@ afterEach(() => {
 });
 
 describe("사건 상세 — 새 영역", () => {
-  it("펼치기 전에는 침수흔적·위성영상·연관 객체를 묻지 않는다. 침수흔적은 5건씩, 받은 것을 넘으면 다음 쪽", async () => {
+  it("펼치기 전에는 침수흔적·연관 객체를 묻지 않는다(위성영상은 상세에 없다 — 지도에서 본다). 침수흔적은 5건씩, 받은 것을 넘으면 다음 쪽", async () => {
     const id = "T10107-20200801-0001";
     h.answer = answerFor(id);
     const { container } = render(<EventDetail id={id} label="" ctx={null} />);

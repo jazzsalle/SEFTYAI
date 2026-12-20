@@ -21,7 +21,9 @@
  *   누른 핀은 배율 그대로 가운데로 · 말풍선 「상세 보기」는 상세가 있을 때만 · 행정경계 실패 알림 · 지도 대체정보 목록(누르면 선택).
  * - 개발서버 2026-12 이식: 거리·면적·반경 재기(FUN-UFR-705001 — useMapMeasure · MeasureTools, 위성 단추 위) ·
  *   위성 이름 겹 채도 낮춤(701002 — .map-sat-names) · 기준지역 행정구역 이름(701003 — 경계 도형마다 이름 하나, lib/regionLabels 로 거름) ·
- *   강우막대가 열린 동안 답변 표식·묶음·말풍선 숨김과 닫을 때 되돌리기(706001 — rain).
+ *   강우막대·위성영상이 열린 동안 답변 표식·묶음·말풍선 숨김과 닫을 때 되돌리기(706001 · 802001 — cover).
+ * - 재난사건(UFR-004-002-01 · 개발서버 698ce9d): 면 없이 표식 하나(T3Q 대표점) + 답변 차례 번호 + 태그. 누르면 말풍선 대신
+ *   그 사건을 펼친다(onOpenEvent → EventLayer). 펼친 동안 사건 표식은 모두 거둔다(openEvent).
  */
 import "./map.css";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -120,6 +122,12 @@ export interface MapFeature {
   category?: string | null;
   /** 침수심 칠 색(침수지도 등급 · 침수흔적 단계 — lib/floodDepth). 없으면 갈래 색 */
   depthColor?: string | null;
+  /** EXT-01 대표점·범위 그대로 — 재난사건 표식 자리와 펼칠 때의 범위 */
+  center?: [number, number] | null;
+  bbox?: [number, number, number, number] | null;
+  /** 재난사건(lib/eventBundles · RightPanel 이 붙인다) — geometry 는 대표점 하나, 받은 면은 shape 에 */
+  event?: { id: string; no: number; tag: string | null };
+  shape?: { type: string; coordinates: unknown } | null;
 }
 export interface MapLayers { boundary: boolean; features: boolean }
 export const DEFAULT_LAYERS: MapLayers = { boundary: true, features: true };
@@ -173,10 +181,15 @@ interface Props {
   /** 알림 아래·지도 칸 위에 세우는 것(개발서버 MapPane 범례 띠 자리) */
   top?: ReactNode;
   /**
-   * 강우막대 「비가 이만큼 오면」(RainSlider onShownChange) — 열려 있으면 답변 표식·묶음·말풍선을 숨기고 답변 범위 맞춤을 멈춘다.
-   * 닫을 때 byUser(사람이 직접 닫음)면 막대를 열기 전 범위로 되돌리고, 아니면(새 답·다른 답·[지도에서 보기]) 그 답에 맞춘다(개발서버 MapPane onRain)
+   * 답변 대상을 덮는 보기(강우막대 · 위성영상) — 열려 있으면 답변 표식·묶음·말풍선을 숨기고 답변 범위 맞춤을 멈춘다.
+   * 닫을 때 byUser(사람이 직접 닫음)면 열기 전 범위로 되돌리고, 아니면(새 답·다른 답·[지도에서 보기]) 그 답에 맞춘다(개발서버 MapPane onRain · closeSat).
+   * 위성영상에서 강우막대로 바로 넘어가면 on 이 이어져, 위성영상을 켜기 직전 범위가 그대로 남는다
    */
-  rain?: { on: boolean; byUser: boolean };
+  cover?: { on: boolean; byUser: boolean };
+  /** 펼친 재난사건(MapFeature.key) — 사건 표식을 모두 거두고 범위는 EventLayer 가 잡는다 */
+  openEvent?: string | null;
+  /** 재난사건 표식·이름을 누름 — 말풍선 대신 그 사건을 펼친다 */
+  onOpenEvent?: (f: MapFeature) => void;
   /** 바뀌면 잰 거리·면적·반경을 모두 지운다(새 대화·기준지역·고른 답 — lib/measure measureResetKey) */
   measureKey?: string;
   /** 「객체 참조」 켜고 끄기 — 재기를 켜면 끈다(둘 다 지도 누름의 뜻을 바꾼다) */
@@ -386,6 +399,29 @@ function labelStyle(text: string): Style {
   return st;
 }
 
+/** 재난사건 이름 밑 태그 「침수흔적 시·군·구 N곳」(개발서버 map-pin-tag) */
+function eventTagStyle(text: string): Style {
+  const sc = currentScale();
+  const key = `t|${sc}|${text}`;
+  const hit = labelCache.get(key);
+  if (hit) return hit;
+  const st = new Style({
+    geometry: anchorOf,
+    text: new Text({
+      text,
+      font: `700 ${scaledPx(11.5, sc)}px ${FONT}`,
+      fill: new Fill({ color: HELD }),
+      backgroundFill: new Fill({ color: "#fff" }),
+      backgroundStroke: new Stroke({ color: HELD, width: 1 }),
+      padding: [3, 7, 2, 7],
+      textBaseline: "top",
+      offsetY: 7 + scaledPx(12, sc) + 8,
+    }),
+  });
+  labelCache.set(key, st);
+  return st;
+}
+
 /** 묶음 원 — 개수만큼 크게(개발 서버 map-cluster 34·40·48px), 개수 글자 */
 function clusterStyle(n: number): Style {
   const sc = currentScale();
@@ -484,8 +520,8 @@ interface Api {
   fitAll(): void;
   /** 사람이 옮긴 자리를 놓고 다시 맞춤(답·요약 보기·고른 구가 바뀜) */
   refit(): void;
-  /** 강우막대가 열림·닫힘 — 열 때 지금 범위를 적어 두고, 사람이 닫으면 그리로 되돌린다 */
-  setRain(on: boolean, byUser: boolean): void;
+  /** 강우막대·위성영상이 열림·닫힘 — 열 때 지금 범위를 적어 두고, 사람이 닫으면 그리로 되돌린다 */
+  setCover(on: boolean, byUser: boolean): void;
   /** 기준지역 행정구역 이름을 그 경계 도형마다 하나씩 세운다(코드 없음 = 전국 → 이름 없음) */
   setRegionNames(code: string | undefined): void;
 }
@@ -624,6 +660,7 @@ export default function MapView(p: Props) {
      */
     const shownRec = (r: Rec): boolean => {
       const P = propsRef.current;
+      if (P.openEvent && r.mf.event) return false;
       if (P.summaryOn) return r.entry.id === "river";
       if (P.areaIds && !P.areaIds.has(eidOf(r))) return false;
       return matchFilter(P.filter, r.look) || (!!P.selectedKey && r.mf.key === P.selectedKey);
@@ -631,7 +668,10 @@ export default function MapView(p: Props) {
     /** 점 묶음에 든 대상(mf.key) — 핀·이름표를 숨기고 묶음 원 하나로 */
     const clustered = new Set<string>();
     /** 이름표 글 — 행정구역 중심점이면 그 지역 이름 */
-    const nameOf = (r: Rec) => centerLabel(r.mf.displayName, r.mf.precision, r.mf.mapValue, propsRef.current.adminNames ?? EMPTY_NAMES);
+    const nameOf = (r: Rec) => {
+      const name = centerLabel(r.mf.displayName, r.mf.precision, r.mf.mapValue, propsRef.current.adminNames ?? EMPTY_NAMES);
+      return r.mf.event && name ? `${r.mf.event.no}. ${name}` : name; // 사건은 답변 차례 번호를 앞에
+    };
     /** 선·면의 대표점에 핀을 세우는가 — 상세 보기가 있는 대상에만(개발서버 12-15 결정). 침수흔적 묶음·침수지도 구역·추정 구역은 면만 */
     const anchorPinned = (r: Rec) => r.primary && pinOnShape(r.mf.entityType, r.mf.t3qRef ? markerRefOf(r.mf.t3qRef) : null);
     const area = new VectorLayer({
@@ -653,6 +693,7 @@ export default function MapView(p: Props) {
     const pin = new VectorLayer({
       source: src,
       zIndex: 22,
+      properties: { saPins: true },
       style: (f) => {
         const r = recs.get(f);
         // 요약 보기 중에는 핀 없이 도형(하천 띠)만
@@ -669,14 +710,16 @@ export default function MapView(p: Props) {
       declutter: true,
       style: (f, res) => {
         const r = recs.get(f);
-        if (!r || !r.primary || !r.mf.displayName || res > LABEL_MAX_RES || !shownRec(r) || propsRef.current.summaryOn || clustered.has(r.mf.key)) return undefined;
+        if (!r || !r.primary || !r.mf.displayName || (res > LABEL_MAX_RES && !r.mf.event) || !shownRec(r) || propsRef.current.summaryOn || clustered.has(r.mf.key)) return undefined;
+        // 재난사건 — 번호·이름과 태그를 늘 보인다(말풍선이 없다)
+        if (r.mf.event) return r.mf.event.tag ? [labelStyle(nameOf(r) ?? ""), eventTagStyle(r.mf.event.tag)] : labelStyle(nameOf(r) ?? "");
         const st = stateOf(r);
         return st === "sel" || st === "dim" ? undefined : labelStyle(nameOf(r) ?? ""); // 선택은 말풍선 카드(오버레이)
       },
     });
     // 점 묶음 원 — 겹치는 핀을 개수 원 하나로(개발 서버 recluster). 누르면 그 점들이 다 보이게 확대
     const clSrc = new VectorSource();
-    const clLayer = new VectorLayer({ source: clSrc, zIndex: 24, style: (f) => clusterStyle(Number(f.get("n")) || 0) });
+    const clLayer = new VectorLayer({ source: clSrc, zIndex: 24, properties: { saPins: true }, style: (f) => clusterStyle(Number(f.get("n")) || 0) });
     const vecSet = new Set<unknown>([area, line, pin, label]);
 
     const m = new OlMap({
@@ -746,7 +789,7 @@ export default function MapView(p: Props) {
       const P = propsRef.current;
       const fs = P.selectedKey ? byKey.get(P.selectedKey) : undefined;
       const r = fs?.length ? recs.get(fs[0]) : undefined;
-      if (!r || !P.layers.features || P.rain?.on || closedRef.current === r.mf.key) {
+      if (!r || !P.layers.features || P.cover?.on || r.mf.event || closedRef.current === r.mf.key) {
         pop.setPosition(undefined);
         return;
       }
@@ -775,11 +818,11 @@ export default function MapView(p: Props) {
         relayoutNames();
       }
       bnd.setVisible(P.layers.boundary && !wmsFailed);
-      // 강우막대가 열린 동안 답변 표식·묶음은 겹째 숨긴다 — 지우지 않으므로 고른 표시·거르기가 그대로다(개발서버)
-      const rainOn = !!P.rain?.on;
-      for (const l of [area, line, pin, label]) l.setVisible(P.layers.features && !rainOn);
-      clLayer.setVisible(!rainOn);
-      if (!P.layers.features || rainOn) hideTip();
+      // 강우막대·위성영상이 열린 동안 답변 표식·묶음은 겹째 숨긴다 — 지우지 않으므로 고른 표시·거르기가 그대로다(개발서버)
+      const covered = !!P.cover?.on;
+      for (const l of [area, line, pin, label]) l.setVisible(P.layers.features && !covered);
+      clLayer.setVisible(!covered);
+      if (!P.layers.features || covered) hideTip();
       placePop();
     };
 
@@ -838,10 +881,10 @@ export default function MapView(p: Props) {
     let moved = !!kept; // 되살린 자리도 사람이 보던 자리 — 답이 바뀔 때까지 지킨다
     /** 마지막으로 맞춘 대상 묶음(열쇠를 이은 글자) — 같은 것이 다시 와도 다시 잡지 않는다 */
     let fitted: string | null = null;
-    /** 강우막대를 열기 직전의 범위·상태 — 사람이 막대를 닫으면 그리로 되돌린다. 같은 기준지역일 때만 */
-    let beforeRain: { center: number[] | undefined; zoom: number | undefined; moved: boolean; fitted: string | null; base: string | undefined } | null = null;
-    /** 막대가 열린 채 [지도에서 보기]·다른 답 고르기로 이미 옮겨 갔다 — 닫힐 때 다시 맞추지 않는다 */
-    let focusedInRain = false;
+    /** 강우막대·위성영상을 열기 직전의 범위·상태 — 사람이 닫으면 그리로 되돌린다. 같은 기준지역일 때만 */
+    let beforeCover: { center: number[] | undefined; zoom: number | undefined; moved: boolean; fitted: string | null; base: string | undefined } | null = null;
+    /** 열린 채 [지도에서 보기]·다른 답 고르기로 이미 옮겨 갔다 — 닫힐 때 다시 맞추지 않는다 */
+    let focusedInCover = false;
     const sizeOk = () => {
       const size = m.getSize();
       if (!size || size[0] < 8 || size[1] < 8) {
@@ -909,11 +952,11 @@ export default function MapView(p: Props) {
     const sigOf = (groups: Feature[][]) => groups.map((g) => recs.get(g[0])?.mf.key ?? "").join("|");
     /**
      * 답이 바뀌어 대상이 새로 온 때만, 그리고 사람이 지도를 움직이기 전에만 맞춘다. 요약 보기 중에는 색칠한 시군구 쪽이 범위를 잡는다.
-     * 강우막대 중에는 늦게 도착한 도형이 강우 지도 범위를 빼앗지 않는다(개발서버)
+     * 강우막대·위성영상 중이거나 재난사건을 펼친 동안에는 늦게 도착한 도형이 그 범위를 빼앗지 않는다(개발서버)
      */
     const autoFit = (duration: number) => {
       const P = propsRef.current;
-      if (moved || P.summaryOn || P.rain?.on || waitUntil > Date.now()) return;
+      if (moved || P.summaryOn || P.cover?.on || P.openEvent || waitUntil > Date.now()) return;
       const groups = jobGroups();
       const sig = sigOf(groups);
       if (!groups.length || sig === fitted) return;
@@ -921,10 +964,18 @@ export default function MapView(p: Props) {
     };
     const focus = (duration: number) => {
       const P = propsRef.current;
-      focusedInRain = !!P.rain?.on;
+      focusedInCover = !!P.cover?.on;
       let ok = false;
       let wait = false;
       const sel = P.selectedKey ? byKey.get(P.selectedKey) : undefined;
+      const ev = sel?.length ? recs.get(sel[0])?.mf : undefined;
+      if (ev?.event && P.onOpenEvent) {
+        // 재난사건 — 말풍선 대신 펼친다. 범위는 EventLayer 가 맞춘다
+        moved = true;
+        waitUntil = 0;
+        P.onOpenEvent(ev);
+        return;
+      }
       if (sel?.length) {
         ok = moveTo(sel, duration, panPop);
         // 사람이 고른 자리다 — 다음 답이 와도 빼앗지 않는다
@@ -1090,22 +1141,22 @@ export default function MapView(p: Props) {
     };
 
     /**
-     * 강우막대 열림·닫힘(개발서버 MapPane onRain). 열 때 — 지금 범위를 적어 두고 답변 표식을 숨긴다(지도는 막대가 기준지역으로 맞춘다).
+     * 강우막대·위성영상 열림·닫힘(개발서버 MapPane onRain · openSat · closeSat). 열 때 — 지금 범위를 적어 두고 답변 표식을 숨긴다(지도는 그쪽이 맞춘다).
      * 닫을 때 — 사람이 닫았고 기준지역이 그대로면 적어 둔 범위로 되돌린다. 새 답·다른 답·요약 보기로 닫혔으면 그 답에 맞출 수 있게 푼다.
      */
-    const setRain = (on: boolean, byUser: boolean) => {
+    const setCover = (on: boolean, byUser: boolean) => {
       // 범례 띠가 사라지고 돌아오면 지도 칸 크기가 바뀐다 — 강우 쪽이 범위를 맞추기 전에 크기를 다시 잰다
       m.updateSize();
       const v = m.getView();
       if (on) {
-        focusedInRain = false;
-        beforeRain = { center: v.getCenter(), zoom: v.getZoom(), moved, fitted, base: propsRef.current.baseCode };
+        focusedInCover = false;
+        beforeCover = { center: v.getCenter(), zoom: v.getZoom(), moved, fitted, base: propsRef.current.baseCode };
         closedRef.current = null;
         applyLayers();
         return;
       }
-      const before = beforeRain;
-      beforeRain = null;
+      const before = beforeCover;
+      beforeCover = null;
       applyLayers();
       if (byUser && before && before.base === propsRef.current.baseCode) {
         v.cancelAnimations();
@@ -1113,7 +1164,7 @@ export default function MapView(p: Props) {
         if (before.zoom !== undefined) v.setZoom(before.zoom);
         moved = before.moved;
         fitted = before.fitted;
-      } else if (!byUser && !focusedInRain) {
+      } else if (!byUser && !focusedInCover) {
         moved = false;
         fitted = null;
       }
@@ -1204,6 +1255,9 @@ export default function MapView(p: Props) {
     // ── 마우스: 호버 툴팁 · 클릭 선택(객체 참조 중에는 집기) · 묶음 확대
     const hitRec = (pixel: number[]): Rec | undefined =>
       m.forEachFeatureAtPixel(pixel, (f) => recs.get(f), { hitTolerance: 4, layerFilter: (l) => vecSet.has(l) });
+    /** 재난사건 펼치기의 침수흔적 낱개(EventLayer saShape)가 위에 있는가 — 그 누름은 그쪽이 받는다. 표식이 위면 표식이 먼저다 */
+    const onEventShape = (pixel: number[]) =>
+      m.hasFeatureAtPixel(pixel, { layerFilter: (l) => !!l.get("saShape") }) && !m.hasFeatureAtPixel(pixel, { hitTolerance: 4, layerFilter: (l) => !!l.get("saPins") });
     const hitCluster = (pixel: number[]): Feature | undefined =>
       m.forEachFeatureAtPixel(pixel, (f) => f as Feature, { hitTolerance: 2, layerFilter: (l) => l === clLayer });
     m.on("pointermove", (e) => {
@@ -1256,11 +1310,16 @@ export default function MapView(p: Props) {
         setNearKey(null);
         return;
       }
-      const r = hitRec(e.pixel);
+      const r = onEventShape(e.pixel) ? undefined : hitRec(e.pixel);
       if (r) {
         hideTip();
         // 객체 참조 중 — 누르기 = 집기(놓기). 상세·말풍선은 열지 않는다
         if (P.picking) return P.onTogglePick?.(r.mf);
+        // 재난사건 — 말풍선 대신 그 사건을 펼친다
+        if (r.mf.event && P.onOpenEvent) {
+          moved = true;
+          return P.onOpenEvent(r.mf);
+        }
         if (r.mf.key === P.selectedKey) {
           // 이미 고른 대상 — 닫아 둔 말풍선만 다시 연다
           closedRef.current = null;
@@ -1396,7 +1455,7 @@ export default function MapView(p: Props) {
       zoomTo,
       fitAll,
       refit,
-      setRain,
+      setCover,
       setRegionNames,
     };
     P0.onMap?.(m);
@@ -1429,8 +1488,8 @@ export default function MapView(p: Props) {
       setOlMap(null);
       namesFor = undefined;
       clearNames();
-      // 강우막대를 켠 채 접으면 막대를 켜기 전 자리를 적는다 — 다시 펼 때 막대는 닫혀 있다(개발서버)
-      keepView(viewKey(propsRef.current), beforeRain?.center ?? m.getView().getCenter(), beforeRain?.zoom ?? m.getView().getZoom());
+      // 강우막대·위성영상을 켠 채 접으면 켜기 전 자리를 적는다 — 다시 펼 때 그것들은 닫혀 있다(개발서버)
+      keepView(viewKey(propsRef.current), beforeCover?.center ?? m.getView().getCenter(), beforeCover?.zoom ?? m.getView().getZoom());
       m.setTarget(undefined);
       m.dispose();
       api.current = null;
@@ -1540,15 +1599,30 @@ export default function MapView(p: Props) {
     api.current?.setRegionNames(p.baseCode || undefined);
   }, [p.baseCode, ready]);
 
-  // 강우막대 열림·닫힘 — 그리기 전에(layout) 지도 칸 크기를 다시 재고 되돌린다. 처음 붙을 때(닫힘)는 아무것도 하지 않는다
-  const rainOn = !!p.rain?.on;
-  const rainSeen = useRef(false);
+  // 강우막대·위성영상 열림·닫힘 — 그리기 전에(layout) 지도 칸 크기를 다시 재고 되돌린다. 처음 붙을 때(닫힘)는 아무것도 하지 않는다
+  const covered = !!p.cover?.on;
+  const coverSeen = useRef(false);
   useLayoutEffect(() => {
-    if (!ready || rainSeen.current === rainOn) return;
-    rainSeen.current = rainOn;
-    api.current?.setRain(rainOn, !!p.rain?.byUser);
+    if (!ready || coverSeen.current === covered) return;
+    coverSeen.current = covered;
+    api.current?.setCover(covered, !!p.cover?.byUser);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rainOn, ready]);
+  }, [covered, ready]);
+
+  // 재난사건을 펼치면 사건 표식을 거두고 열린 말풍선을 닫는다. 접으면 처음 표식과 범위로(개발서버 openEvent · closeEvent)
+  const openSeen = useRef<string | null>(null);
+  useEffect(() => {
+    const now = p.openEvent ?? null;
+    if (!ready || openSeen.current === now) return;
+    openSeen.current = now;
+    if (!now) return api.current?.refit();
+    if (p.selectedKey) {
+      closedRef.current = p.selectedKey;
+      setClosedKey(p.selectedKey);
+    }
+    api.current?.restyle();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.openEvent, ready]);
 
   // 재기와 객체 참조는 둘 다 지도 누름의 뜻을 바꾼다 — 객체 참조를 켜면 재기를 끝낸다(잰 결과는 남김).
   // 요약 보기를 켜면 그리던 것과 잰 결과를 모두 지운다(개발서버 11-30 결정)
@@ -1568,8 +1642,8 @@ export default function MapView(p: Props) {
 
   const selFeature = p.selectedKey ? p.features.find((f) => f.key === p.selectedKey) : undefined;
   const satOn = p.basemap === "Satellite";
-  // 집는 중·요약 보기 중·강우막대 중에는 말풍선을 띄우지 않는다(개발 서버)
-  const popOpen = !!selFeature && closedKey !== selFeature.key && p.layers.features && !p.picking && !p.summaryOn && !rainOn;
+  // 집는 중·요약 보기 중·강우막대와 위성영상 중에는 말풍선을 띄우지 않는다(개발 서버). 재난사건은 말풍선 대신 펼친다
+  const popOpen = !!selFeature && !selFeature.event && closedKey !== selFeature.key && p.layers.features && !p.picking && !p.summaryOn && !covered;
 
   // 말풍선 대상의 상세 유무 — 없으면 「상세 보기」를 회색으로(개발 서버 사용자 지시 49)
   const [detail, setDetail] = useState<{ key: string; v: "checking" | "yes" | "no" } | null>(null);

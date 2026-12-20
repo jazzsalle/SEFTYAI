@@ -4,7 +4,7 @@
 // 실행: npm test
 import assert from 'node:assert/strict'
 import { describe, it } from 'vitest'
-import { FloodBatch, loadFloodShapes, type FloodApiLike, type FloodMapItemLike } from '@/lib/floodMaps'
+import { FloodBatch, FloodKinds, loadFloodShapes, type FloodApiLike, type FloodMapItemLike } from '@/lib/floodMaps'
 
 /** 영천 15건과 같은 모양 — 지방하천·국가하천·도시침수 × D1~D5. */
 const items: FloodMapItemLike[] = ['RIVER_FLOOD_LOCAL', 'RIVER_FLOOD_NATIONAL', 'URBAN_FLOOD'].flatMap((kind) =>
@@ -149,5 +149,33 @@ describe('loadFloodShapes — 동시 요청 · 중간에 끔', () => {
     })
     assert.equal(r, null)
     assert.equal(api.asked.length, FloodBatch * 2)
+  })
+})
+
+// 막대 머리 [하천범람지도]·[도시침수지도] 켜기·끄기(사용자 지시 2026-12-19) — T3Q-36 map_type 으로 나눈다.
+describe('loadFloodShapes — 지도 구분', () => {
+  const typed: FloodMapItemLike[] = ['RIVER_FLOOD_LOCAL', 'RIVER_FLOOD_NATIONAL', 'URBAN_FLOOD'].flatMap((kind) =>
+    ['D1', 'D2'].map((g) => ({ flood_map_id: `${kind}-26440-${g}`, map_type: kind, depth_grade: { code: g, label: g } })),
+  )
+
+  it('하천범람지도는 국가하천·지방하천만 센다·받는다', async () => {
+    const api = fakeApi({}, typed)
+    const r = await loadFloodShapes(api, '26440', { types: FloodKinds.river.types })
+    assert.ok(r)
+    assert.equal(r.total, 4)
+    assert.ok(api.asked.every((id) => id.startsWith('RIVER_')))
+  })
+
+  it('도시침수지도는 도시침수만', async () => {
+    const api = fakeApi({}, typed)
+    const r = await loadFloodShapes(api, '26440', { types: FloodKinds.urban.types })
+    assert.ok(r)
+    assert.equal(r.total, 2)
+    assert.deepEqual(api.asked.sort(), ['URBAN_FLOOD-26440-D1', 'URBAN_FLOOD-26440-D2'])
+  })
+
+  it('구분을 주지 않으면 모두(이전과 같음)', async () => {
+    const r = await loadFloodShapes(fakeApi({}, typed), '26440')
+    assert.equal(r?.total, 6)
   })
 })

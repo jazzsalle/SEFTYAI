@@ -4,6 +4,9 @@ import { api } from "./api";
 export interface ObjectShape {
   geometry: { type: string; coordinates: unknown };
   precision: string | null;
+  /** EXT-01 대표점·범위 그대로 */
+  center?: [number, number] | null;
+  bbox?: [number, number, number, number] | null;
 }
 
 /** 같은 열쇠는 한 번만 묻는다. 실패는 담지 않는다(다음에 다시) */
@@ -14,10 +17,10 @@ export function fetchShape(ref: string, key: string, value: string): Promise<Obj
   const id = `${key}|${value}`;
   const hit = seen.get(id);
   if (hit) return hit;
-  type Geo = { envelope?: { result?: { features?: { geometry?: ObjectShape["geometry"] | null; properties?: { precision?: string | null } }[] } | null } };
+  type Geo = { envelope?: { result?: { features?: { geometry?: ObjectShape["geometry"] | null; properties?: { precision?: string | null; center?: ObjectShape["center"]; bbox?: ObjectShape["bbox"] } }[] } | null } };
   const pending = api<Geo>("/api/t3q/geometry", { method: "POST", json: { items: [{ ref, key, value }] } }).then((r) => {
     const f = (r?.envelope?.result?.features ?? []).find((ft) => ft?.geometry);
-    return f?.geometry ? { geometry: f.geometry, precision: f.properties?.precision ?? null } : null;
+    return f?.geometry ? { geometry: f.geometry, precision: f.properties?.precision ?? null, center: f.properties?.center ?? null, bbox: f.properties?.bbox ?? null } : null;
   });
   seen.set(id, pending);
   pending.catch(() => seen.delete(id));

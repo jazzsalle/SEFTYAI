@@ -27,6 +27,9 @@ import EvidencePane from "./EvidencePane";
 import PosterSummary, { type SummarySource } from "../summary/PosterSummary";
 import MapSummary from "../summary/MapSummary";
 import RainSlider from "../map/RainSlider";
+import EventLayer from "../map/EventLayer";
+import SatelliteLayer from "../map/SatelliteLayer";
+import { useEventPins } from "../map/useEventPins";
 
 const MapView = dynamic(() => import("../map/MapView"), { ssr: false, loading: () => <div className="olmap" /> });
 
@@ -226,12 +229,35 @@ function MapPanel(p: Props) {
   // 「지도 표시」(SCR-UNE-207002) 갈래 켜고 끄기는 뺐다(개발서버 e9f6fd2 — 범례 거르기와 겹치고 옛 분류라 범례와 이름이 달랐다)
   const [olMap, setOlMap] = useState<OlMap | null>(null);
   const [summaryOn, setSummaryOn] = useState(false);
-  // 「비가 이만큼 오면」이 지도에 서 있는가 — 열린 동안 답변 표식·범례 띠·구 거르기 칩을 숨기고, 닫히면 되돌린다(개발서버 MapPane rainOn)
-  const [rain, setRain] = useState({ on: false, byUser: false });
-  const onRain = useCallback((on: boolean, byUser: boolean) => setRain({ on, byUser }), []);
+  /**
+   * 답변 대상을 덮는 보기 — 「비가 이만큼 오면」(rain)과 위성영상(sat = 사건 대상 열쇠). 둘은 함께 서지 않는다.
+   * 열린 동안 답변 표식·범례 띠·구 거르기 칩을 숨기고, 닫히면 되돌린다(개발서버 MapPane overlayOn)
+   */
+  const [cover, setCover] = useState<{ rain: boolean; sat: string | null; byUser: boolean }>({ rain: false, sat: null, byUser: false });
+  const onRain = useCallback((on: boolean, byUser: boolean) => {
+    setCover((c) => (on || c.rain ? { rain: on, sat: null, byUser } : c));
+    if (on) setOpened(null);
+  }, []);
+  /** 펼친 재난사건(정의서 UFR-004-002-01) — 새 답·다른 답이면 접힌다(scope·answerKey 가 달라지면 무효) */
+  const [opened, setOpened] = useState<{ at: string; key: string } | null>(null);
+  const openAt = `${scope}|${p.answerKey ?? ""}`;
   const adminNames = useAdminNames(p.features);
   // 분류(세부 종류·표식)와 침수심 색 — 답의 한눈 요약 값이 먼저, 없는 분류만 T3Q-05 로(개발서버 useMapCategories · depths)
   const decor = useMapDecor(p.features, p.summary?.t3q);
+  const mapFeatures = useEventPins(decor.features);
+  const openEv = (opened?.at === openAt && mapFeatures.find((f) => f.key === opened.key && f.event)) || null;
+  const satOn = !!openEv && cover.sat === openEv.key;
+  const rainOn = cover.rain;
+  // 사건 펼치기 — 위성영상·요약 보기를 끄고 그 사건으로(범위는 EventLayer 가 맞춘다)
+  const openEvent = (f: MapFeature) => {
+    setCover((c) => (c.sat ? { ...c, sat: null, byUser: false } : c));
+    setSummaryOn(false);
+    setOpened({ at: openAt, key: f.key });
+  };
+  // 위성영상을 켠 채 대상을 짚으면 위성영상을 닫고 그 대상을 보인다(개발서버 closeSat replace) — 숨긴 표식으로 옮겨 가지 않게
+  useEffect(() => {
+    setCover((c) => (c.sat ? { ...c, sat: null, byUser: false } : c));
+  }, [p.focusToken]);
   const selected = useMemo(() => decor.features.find((f) => f.key === x.selectedKey), [decor.features, x.selectedKey]);
   const facts = useFloodMapFacts(selected, p.summary?.t3q);
   // 지도 위 가로 범례가 읽는 것 — 도형이 있는 대상(개발서버 legendFeatures)
@@ -257,6 +283,8 @@ function MapPanel(p: Props) {
     el?.focus({ preventScroll: true });
   };
   const nPicked = p.pickedIds?.size ?? 0;
+  // 위성영상 처음 보는 곳 — 기준지역이 속한 시·도. 전국이면 null
+  const startSido = cond.base ? { code: cond.base.sido.code.slice(0, 2), name: cond.base.sido.name } : null;
   return (
     // 개발서버 MapPane .map-pane — 알림 → 범례 띠 → 지도 칸 → 지도 대체정보를 세로로 쌓는다(MapView 가 그린다)
     <div className="map-pane">
@@ -264,13 +292,19 @@ function MapPanel(p: Props) {
         region={cond.region}
         baseCode={baseKey(cond.base)}
         areaToken={p.areaToken}
-        features={decor.features}
+        features={mapFeatures}
         activeJobId={p.activeJobId}
         selectedKey={x.selectedKey}
         focusToken={p.focusToken}
         basemap={basemap}
         layers={DEFAULT_LAYERS}
-        onSelect={(k) => x.selectOnMap(k)}
+        onSelect={(k) => {
+          const ev = mapFeatures.find((f) => f.key === k && f.event);
+          if (ev) openEvent(ev);
+          else x.selectOnMap(k);
+        }}
+        openEvent={openEv?.key ?? null}
+        onOpenEvent={openEvent}
         filter={filter}
         onLocate={locate}
         onBasemap={setBasemap}
@@ -288,22 +322,50 @@ function MapPanel(p: Props) {
         missingItems={p.missingItems}
         resultStatus={p.resultStatus}
         onMap={setOlMap}
-        rain={rain}
+        cover={{ on: rainOn || satOn, byUser: cover.byUser }}
         measureKey={p.measureKey}
         onPicking={p.onPicking}
         top={
-          // 지도 범례 — 지도 위 가로 띠(개발서버 POC MapLegendPanel). 요약 보기·강우막대 중에는 숨김
-          !summaryOn && !rain.on && legendFeatures.length > 0 && (
+          // 지도 범례 — 지도 위 가로 띠(개발서버 POC MapLegendPanel). 요약 보기·강우막대·위성영상 중에는 숨김
+          !summaryOn && !rainOn && !satOn && legendFeatures.length > 0 && (
             <MapLegendPanel features={legendFeatures} filter={filter} onFilter={setFilter} boundary={DEFAULT_LAYERS.boundary} dimOthers={false} depths={decor.depths} />
           )
         }
       >
-        <MapSummary
-          map={olMap}
-          source={p.summary ?? null}
-          onActive={setSummaryOn}
-          onRegion={(r) => setAreaPick({ scope, label: r.label, ids: new Set(r.ids) })}
-        />
+        {/* 사건을 펼친 동안은 사건 띠의 [요약 보기]가 대신한다(같은 자리 왼쪽 위) */}
+        {!openEv && (
+          <MapSummary
+            map={olMap}
+            source={p.summary ?? null}
+            onActive={setSummaryOn}
+            onRegion={(r) => setAreaPick({ scope, label: r.label, ids: new Set(r.ids) })}
+          />
+        )}
+        {openEv?.event && olMap && !summaryOn && (
+          <EventLayer
+            key={openEv.key}
+            map={olMap}
+            eventId={openEv.event.id}
+            event={openEv}
+            satOn={satOn}
+            onSat={(on) => setCover({ rain: false, sat: on ? openEv.key : null, byUser: !on })}
+            onAll={() => {
+              setCover((c) => ({ ...c, sat: null, byUser: false }));
+              setOpened(null);
+            }}
+            onDetail={() => onDetail(openEv)}
+            onTrace={(t) => x.openDetail("T3Q-30", t.flood_trace_id, t.district_name ?? t.flood_trace_id)}
+          />
+        )}
+        {satOn && openEv?.event && olMap && (
+          <SatelliteLayer
+            key={openEv.event.id}
+            map={olMap}
+            eventId={openEv.event.id}
+            eventName={openEv.displayName ?? openEv.event.id}
+            startSido={startSido}
+          />
+        )}
         {/* 「비가 이만큼 오면」 — 지도 오른쪽 위 단추는 늘 있고, 누르면 기준지역으로 요청한다(정의서 UFR-004-002-03). 요약 보기 중에는 막는다 */}
         <RainSlider
           map={olMap}
@@ -313,7 +375,7 @@ function MapPanel(p: Props) {
           focusAt={p.focusToken}
           onShownChange={onRain}
         />
-        {area && !summaryOn && !rain.on && (
+        {area && !summaryOn && !rainOn && !openEv && (
           <p className="map-area-chip" role="status">
             {area.label}
             <button type="button" onClick={() => setAreaPick(null)} aria-label="구 거르기 풀기">×</button>

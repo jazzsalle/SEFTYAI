@@ -7,7 +7,9 @@
  * 전국·시·도 전체·자료 없음·오류는 안내 창으로 알린다. 요약 보기 중에는 단추를 막는다(둘 다 지도를 칠한다).
  * 열리면 지도는 답변 표식을 숨기고(MapView rainOn) 기준지역 행정경계(지도가 받아 둔 것 — adminShapes)로 맞춘다.
  * 열어 둔 채 새 답이 오거나 다른 답을 고르거나 [지도에서 보기]를 누르면 닫는다.
- * 점 카드 ① 지역 ② 관측소 ③ 그 관측소의 비 기록(T3Q-38) ④ 취약지역(홍수위험지도 T3Q-36·EXT-01 · 위험·취약지역 지정 T3Q-05)
+ * 막대 머리 [하천범람지도]·[도시침수지도]로 기준지역 시·군·구의 홍수위험지도(T3Q-36·EXT-01)를 켜고 끈다. 범례는 막대 위 한 줄.
+ * 공공시설 피해의 위험지도 판정(T3Q-37 zone_overlap)은 T3Q 가 하고, 산사태위험지도 1·2급 건수는 119 이름표와 나란히 켜진다.
+ * 점 카드 ① 지역 ② 관측소 ③ 그 관측소의 비 기록(T3Q-38) ④ 취약지역(위험·취약지역 지정 T3Q-05)
  * ⑤ 과거 피해·소방 신고, [과거 피해 상세]는 같은 패널 다음 장. 값은 T3Q 응답 그대로(lib/rainModel 은 견주기만).
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -24,15 +26,15 @@ import { Fill, Stroke, Style } from "ol/style";
 import { api } from "@/lib/api";
 import { baseKey, baseName, baseWire, type BaseRegion } from "@/lib/baseRegion";
 import { fetchT3qData, useT3qData } from "@/lib/t3qData";
-import { loadFloodShapes, type FloodApiLike } from "@/lib/floodMaps";
+import { FloodKindOrder, FloodKinds, loadFloodShapes, type FloodApiLike, type FloodKind } from "@/lib/floodMaps";
 import { DepthLineColor, DepthLineWeight, FloodMapDepthColor } from "@/lib/floodDepth";
-import { groupTags, tagText, type TagGroup, type TagPoint } from "@/lib/tagGroups";
+import { groupTags, tagParts, tagWidth, type TagGroup, type TagPoint } from "@/lib/tagGroups";
 import {
-  KindColor, KindLabel, RainWindows, WinOrder, bandWidth, barMax, fitBox, litRecs, mmText, n119, nullReasonText, periodText,
-  prvKindsText, reportedText, shownValue, summarize, viewPoints, weakest, wonText,
-  type ViewMode, type ViewPoint, type WinId,
+  KindColor, KindLabel, RainWindows, WinOrder, bandWidth, barMax, fitBox, hasOwnPoint, isLsInside, litRecs, mmText, n119, nLs, nullReasonText,
+  ownMarkText, periodText, precisionText, prvKindsText, reportedText, shownValue, summarize, viewPoints, weakest, wonText, zoneBadges, zoneLine,
+  type ViewMode, type ViewPoint, type WinId, type ZoneBadge,
 } from "@/lib/rainModel";
-import type { RainPointsResult, RainRec, RainStation } from "@/lib/rainTypes";
+import type { RainPointsResult, RainPub, RainRec, RainStation } from "@/lib/rainTypes";
 import { baseShapes, shapesFc } from "./adminShapes";
 
 /**
@@ -81,14 +83,25 @@ const hexA = (hex: string, a: number) => {
 const padFor = (barH: number) => [60, 70, barH + 70, 70];
 
 interface FloodState {
-  sgg: string;
   state: "loading" | "ok" | "error";
   total: number;
   shown: number;
   grades: { code: string; label: string }[];
 }
 
-/** ④ 홍수위험지도 받기 — T3Q-36 구역 목록(맨 위 page·size) · 도형은 EXT-01 flood_map_id(설명서 v0.4.7 T3Q-36 「도형은 6.2절 키 flood_map_id」) */
+type FloodStates = Record<FloodKind, FloodState | null>;
+const NoFlood: FloodStates = { river: null, urban: null };
+
+/** 이름표 두 칸(119 · 산사태 1·2급)에 글자를 넣는다 — 0 인 칸은 비우고 숨긴다(map.css :empty) */
+function fillTag(tag: HTMLElement, g: { ids: string[]; n: number; ls?: number }) {
+  const { t119, tLs } = tagParts(g);
+  const [a, b] = tag.children;
+  if (a) a.textContent = t119 ?? "";
+  if (b) b.textContent = tLs ?? "";
+  tag.title = [t119, tLs?.replace("산사태 1·2급", "산사태위험지도 1·2급 위험구역 안 공공시설 피해")].filter(Boolean).join(" · ");
+}
+
+/** 홍수위험지도 받기 — T3Q-36 구역 목록(맨 위 page·size) · 도형은 EXT-01 flood_map_id(설명서 v0.4.7 T3Q-36 「도형은 6.2절 키 flood_map_id」) */
 const floodApi: FloodApiLike = {
   floodMaps: (sgg) =>
     fetchT3qData({ api: "T3Q-36", body: { region: { admin_code: sgg.slice(0, 5).padEnd(10, "0"), level: "SIGUNGU" }, page: 1, size: 50 } }) as ReturnType<FloodApiLike["floodMaps"]>,
@@ -127,7 +140,7 @@ export default function RainSlider({ map, base, disabled = false, answerKey = ""
   const [selId, setSelId] = useState<string | null>(null);
   const [detail, setDetail] = useState<number | null>(null);
   const [showPrv, setShowPrv] = useState(false);
-  const [flood, setFlood] = useState<FloodState | null>(null);
+  const [flood, setFlood] = useState<FloodStates>(NoFlood);
 
   const open = phase === "open" && !!data;
   const win = RainWindows[winId];
@@ -147,18 +160,21 @@ export default function RainSlider({ map, base, disabled = false, answerKey = ""
   /** 패널을 닫으면 초점을 돌려줄 곳(누른 점·목록 줄) */
   const backFocus = useRef<HTMLElement | null>(null);
   const seq = useRef(0);
-  const floodSeq = useRef(0);
-  const floodLayer = useRef<{ map: OlMap; layer: VectorLayer } | null>(null);
+  const floodSeq = useRef<Record<FloodKind, number>>({ river: 0, urban: 0 });
+  const floodLayer = useRef<Record<FloodKind, { map: OlMap; layer: VectorLayer } | null>>({ river: null, urban: null });
 
   const baseRef = useRef(base);
   baseRef.current = base;
 
-  const clearFlood = useCallback(() => {
-    floodSeq.current += 1;
-    const f = floodLayer.current;
-    if (f) f.map.removeLayer(f.layer);
-    floodLayer.current = null;
-    setFlood(null);
+  /** 홍수위험지도 한 구분(없으면 둘 다)을 끈다 */
+  const clearFlood = useCallback((kind?: FloodKind) => {
+    for (const k of kind ? [kind] : FloodKindOrder) {
+      floodSeq.current[k] += 1;
+      const f = floodLayer.current[k];
+      if (f) f.map.removeLayer(f.layer);
+      floodLayer.current[k] = null;
+    }
+    setFlood((f) => (kind ? { ...f, [kind]: null } : NoFlood));
   }, []);
 
   /** 결과가 지도에 서 있는가 — 기준지역을 바꿔 다시 받는 동안에도 참이라 답변 표식이 잠깐 나타나지 않는다 */
@@ -310,9 +326,15 @@ export default function RainSlider({ map, base, disabled = false, answerKey = ""
       lab.textContent = p.name;
       el.append(core, lab);
       let tag: HTMLElement | null = null;
-      if (!p.nodata && p.recs.some((r) => n119(r) > 0)) {
+      // 이름표 — 119 신고 칸과 산사태위험지도 1·2급 칸(T3Q 판정)이 나란히 붙는다. 재생할 때 함께 켜진다
+      if (!p.nodata && p.recs.some((r) => n119(r) > 0 || nLs(r) > 0)) {
         tag = document.createElement("span");
         tag.className = "rp-tag";
+        const t119 = document.createElement("span");
+        t119.className = "rp-t119";
+        const tLs = document.createElement("span");
+        tLs.className = "rp-tls";
+        tag.append(t119, tLs);
         // 묶인 이름표를 누르면 묶인 점들이 다 보이게 확대한다 — 마우스 지름길이다(점마다의 건수는 오른쪽 목록으로도 고른다)
         tag.addEventListener("click", () => {
           const ext = groupExtents.current.get(p.id);
@@ -355,8 +377,9 @@ export default function RainSlider({ map, base, disabled = false, answerKey = ""
     for (const [id, m] of marks.current) {
       const on = onIds.has(id);
       const tags = sum.tags.get(id) ?? 0;
-      if (m.tag && tags) m.tag.textContent = `119 신고 ${tags}건`;
-      m.el.classList.toggle("has-tag", tags > 0);
+      const ls = sum.lsTags.get(id) ?? 0;
+      if (m.tag && (tags || ls)) fillTag(m.tag, { ids: [id], n: tags, ls });
+      m.el.classList.toggle("has-tag", tags > 0 || ls > 0);
       m.el.classList.toggle("is-on", on);
       m.el.classList.toggle("is-front", sum.front.has(id));
       m.el.classList.toggle("is-sel", selId === id);
@@ -380,11 +403,14 @@ export default function RainSlider({ map, base, disabled = false, answerKey = ""
     const byId = new Map(view.map((p) => [p.id, p]));
     const place = () => {
       const pts: TagPoint[] = [];
-      for (const [id, n] of sum.tags) {
+      for (const id of new Set([...sum.tags.keys(), ...sum.lsTags.keys()])) {
         const p = byId.get(id);
         if (!p || id === selId || !marks.current.get(id)?.tag) continue;
         const at = map.getPixelFromCoordinate(fromLonLat([p.lon, p.lat]));
-        if (at) pts.push({ id, x: at[0], y: at[1], n });
+        if (!at) continue;
+        const n = sum.tags.get(id) ?? 0;
+        const ls = sum.lsTags.get(id) ?? 0;
+        pts.push({ id, x: at[0], y: at[1], n, ls, w: tagWidth(n, ls) });
       }
       const heads = new Map<string, TagGroup>();
       const merged = new Set<string>();
@@ -401,11 +427,12 @@ export default function RainSlider({ map, base, disabled = false, answerKey = ""
       for (const [id, m] of marks.current) {
         if (!m.tag) continue;
         const g = heads.get(id);
-        const n = sum.tags.get(id);
+        const n = sum.tags.get(id) ?? 0;
+        const ls = sum.lsTags.get(id) ?? 0;
         m.el.classList.toggle("tag-merged", merged.has(id));
         m.el.classList.toggle("tag-group", !!g && g.ids.length > 1);
-        if (g) m.tag.textContent = tagText(g);
-        else if (n) m.tag.textContent = tagText({ ids: [id], n });
+        if (g) fillTag(m.tag, g);
+        else if (n || ls) fillTag(m.tag, { ids: [id], n, ls });
       }
     };
     place();
@@ -459,6 +486,58 @@ export default function RainSlider({ map, base, disabled = false, answerKey = ""
     };
   }, [map, open, data, sel, selRec, onIds]);
 
+  /*
+    [과거 피해 상세]를 연 동안 — T3Q 가 판정한 공공시설 피해(지번 좌표)를 제 자리에 표식으로 그린다. 점은 리·동 첫 기록 좌표라
+    시설 자리와 다를 수 있어 점에서 점선을 잇는다. 판정하지 않은 기록(리·동 중심점)은 그리지 않는다.
+  */
+  const [pickPub, setPickPub] = useState<RainPub | null>(null);
+  const openRec = sel && detail != null ? (sel.recs[detail] ?? null) : null;
+  useEffect(() => setPickPub(null), [openRec]);
+  useEffect(() => {
+    if (!map || !open || !sel || !openRec) return;
+    const own = openRec.pub.filter(hasOwnPoint);
+    if (!own.length) return;
+    const from = fromLonLat([sel.lon, sel.lat]);
+    const layer = new VectorLayer({
+      source: new VectorSource({ features: own.map((x) => new Feature({ geometry: new LineString([from, fromLonLat([x.lon as number, x.lat as number])]) })) }),
+      style: new Style({ stroke: new Stroke({ color: "#464c53", width: 1.2, lineDash: [3, 4] }) }),
+      zIndex: 40,
+    });
+    map.addLayer(layer);
+    const made = own.map((x) => {
+      const el = document.createElement("button");
+      el.type = "button";
+      el.className = `rp-own${isLsInside(x) ? " is-ls" : ""}${pickPub === x ? " is-pick" : ""}`;
+      el.textContent = ownMarkText(x);
+      el.title = `${x.name ?? x.id} — ${zoneBadges(x).map((b) => b.text).join(", ")}`;
+      el.setAttribute("aria-label", el.title);
+      el.addEventListener("click", () => setPickPub(x));
+      const ov = new Overlay({ element: el, position: fromLonLat([x.lon as number, x.lat as number]), positioning: "center-center", stopEvent: true });
+      map.addOverlay(ov);
+      return ov;
+    });
+    return () => {
+      map.removeLayer(layer);
+      for (const ov of made) map.removeOverlay(ov);
+    };
+  }, [map, open, sel, openRec, pickPub]);
+  /** 시설 자리로 옮긴다 — 아래 막대·오른쪽 패널에 가리지 않는 칸의 가운데에 오게 */
+  const showPub = (x: RainPub) => {
+    setPickPub(x);
+    const size = map?.getSize();
+    if (!map || !size || x.lat == null || x.lon == null) return;
+    const v = map.getView();
+    const zoom = Math.max(v.getZoom() ?? 15, 15);
+    const res = v.getResolutionForZoom(zoom);
+    const barH = barRef.current?.offsetHeight ?? 260;
+    const panelW = panelRef.current?.offsetWidth ?? 0;
+    const want = [(size[0] - panelW - 56) / 2, Math.max(40, (size[1] - barH - 52) / 2)];
+    const at = fromLonLat([x.lon, x.lat]);
+    v.cancelAnimations();
+    // 화면 y 는 아래로, 지도 y 는 위로 커진다
+    v.animate({ center: [at[0] + (size[0] / 2 - want[0]) * res, at[1] - (size[1] / 2 - want[1]) * res], zoom, duration: 500 });
+  };
+
   // Esc — 상세면 카드로, 카드면 패널을 닫는다. 지도를 재는 중이면 Esc 는 재기의 것이다(재기 그만두기 — useMapMeasure)
   useEffect(() => {
     if (!selId) return;
@@ -496,21 +575,30 @@ export default function RainSlider({ map, base, disabled = false, answerKey = ""
   // 지도가 바뀌거나 사라지면 홍수위험지도 겹을 거둔다
   useEffect(
     () => () => {
-      const f = floodLayer.current;
-      if (f) f.map.removeLayer(f.layer);
-      floodLayer.current = null;
+      const layers = floodLayer.current;
+      for (const k of FloodKindOrder) {
+        const f = layers[k];
+        if (f) f.map.removeLayer(f.layer);
+        layers[k] = null;
+      }
     },
     [map],
   );
 
-  // ④ 홍수위험지도 — 시·군·구의 구역(T3Q-36)을 받아 도형(EXT-01)을 4개씩 그린다. 실패한 구역은 빼고 센다
-  const showFlood = async (sgg: string) => {
-    clearFlood();
-    if (!map) return;
-    const my = ++floodSeq.current;
-    setFlood({ sgg, state: "loading", total: 0, shown: 0, grades: [] });
+  /*
+    홍수위험지도 — 막대 머리 [하천범람지도]·[도시침수지도] 켜기·끄기(개발서버 사용자 지시 2026-12-19, 점 카드 ④에서 옮김).
+    기준지역 시·군·구의 구역(T3Q-36)을 지도 구분(map_type)으로 나눠 도형(EXT-01)을 4개씩 그린다. 실패한 구역은 빼고 센다.
+  */
+  const regionSgg = regionKey.slice(0, 5);
+  const showFlood = async (kind: FloodKind) => {
+    clearFlood(kind);
+    const sgg = regionSgg;
+    if (!map || sgg.length < 5) return;
+    const my = ++floodSeq.current[kind];
+    const stale = () => my !== floodSeq.current[kind];
+    setFlood((f) => ({ ...f, [kind]: { state: "loading", total: 0, shown: 0, grades: [] } }));
     try {
-      const res = await loadFloodShapes(floodApi, sgg, { stale: () => my !== floodSeq.current });
+      const res = await loadFloodShapes(floodApi, sgg, { stale, types: FloodKinds[kind].types });
       if (!res) return;
       const fmt = new GeoJSON();
       const feats = res.shapes.flatMap((s) => {
@@ -530,12 +618,14 @@ export default function RainSlider({ map, base, disabled = false, answerKey = ""
         style: (f) => new Style({ fill: new Fill({ color: hexA(FloodMapDepthColor[f.get("grade") as string] ?? "#a9c7f7", 0.55) }), stroke: new Stroke({ color: DepthLineColor, width: DepthLineWeight }) }),
       });
       map.addLayer(layer);
-      floodLayer.current = { map, layer };
-      setFlood({ sgg, state: "ok", total: res.total, shown: res.shapes.length, grades: res.grades });
+      floodLayer.current[kind] = { map, layer };
+      setFlood((f) => ({ ...f, [kind]: { state: "ok", total: res.total, shown: res.shapes.length, grades: res.grades } }));
     } catch {
-      if (my === floodSeq.current) setFlood({ sgg, state: "error", total: 0, shown: 0, grades: [] });
+      if (!stale()) setFlood((f) => ({ ...f, [kind]: { state: "error", total: 0, shown: 0, grades: [] } }));
     }
   };
+  // 기준지역 시·군·구가 바뀌면 켜 둔 홍수위험지도를 끈다(다른 시·군·구의 구역이 남지 않게)
+  useEffect(() => clearFlood(), [regionSgg, clearFlood]);
 
   const loading = phase === "loading";
   const button = (
@@ -600,23 +690,12 @@ export default function RainSlider({ map, base, disabled = false, answerKey = ""
         const v = weakest(p.recs, win.key);
         return p.nodata || v == null ? [] : [{ k: p.id, p, v, on: onIds.has(p.id) }];
       });
-  const detailRec = sel && detail != null ? (sel.recs[detail] ?? null) : null;
-  const sggOf = (id: string) => id.slice(0, 5);
+  const floodOn = FloodKindOrder.filter((k) => flood[k]);
 
   return (
     <>
       {button}
       {popup}
-      {flood && !sel && (
-        <div className="rain-fm" role="status">
-          <b>홍수위험지도</b>
-          <FloodKey fm={flood} />
-          <button type="button" aria-label="홍수위험지도 닫기" onClick={clearFlood}>
-            ×
-          </button>
-        </div>
-      )}
-
       <section ref={barRef} className={`rain-bar${sel ? " has-panel" : ""}`} aria-label="비가 이만큼 오면 — 강우량에 맞춘 과거 피해·119 신고">
         <header className="rain-head">
           <strong>비가 이만큼 오면</strong>
@@ -642,10 +721,69 @@ export default function RainSlider({ map, base, disabled = false, answerKey = ""
               );
             })}
           </div>
+          <div className="rain-fmt" role="group" aria-label="홍수위험지도 켜기·끄기">
+            {FloodKindOrder.map((k) => (
+              <button
+                key={k}
+                type="button"
+                aria-pressed={!!flood[k]}
+                disabled={regionSgg.length < 5}
+                title={`기준지역 시·군·구의 ${FloodKinds[k].name} ${flood[k] ? "끄기" : "켜기"}`}
+                onClick={() => (flood[k] ? clearFlood(k) : void showFlood(k))}
+              >
+                <i className="rain-fmt-k" aria-hidden="true" />
+                {FloodKinds[k].name}
+              </button>
+            ))}
+          </div>
           <button type="button" className="rain-x" onClick={() => close(true)} aria-label="닫기">
             ×
           </button>
         </header>
+        {/* 범례 — 막대 위에 한 줄로(개발서버 사용자 지시 2026-12-20). 수는 지금 막대 값 기준 */}
+        <div className="rain-lg" role="group" aria-label="범례">
+          <span>
+            <i className="k-dot" style={{ background: KindColor.dmg }} />
+            공공시설 피해
+          </span>
+          {showPrv && (
+            <span>
+              <i className="k-dot is-prv" style={{ background: KindColor.prv }} />
+              사유재산 피해(리별)
+            </span>
+          )}
+          <span>
+            <i className="k-dot" style={{ background: KindColor["119"] }} />
+            119 신고
+          </span>
+          <span>
+            <i className="k-tag">119 1건</i>그때 그 자리 신고
+          </span>
+          <span title="산사태위험지도 1·2급 위험구역 안에 있다고 판정된 공공시설 피해">
+            <i className="k-tag is-ls">산사태 1·2급 1건</i>1·2급 위험구역 안 피해
+          </span>
+          <span>
+            <i className="k-nd" />
+            강우 자료 없음 {sum.noData.length}곳
+          </span>
+          <span>
+            <i className="k-over" />
+            {win.cap}mm 넘는 비 · 피해 {sum.overCount}곳
+          </span>
+          <span>
+            <i className="k-st">
+              <StationMark />
+            </i>
+            기상관측소
+          </span>
+          {!win.marks.length && <span className="rain-m">{win.short}은 특보 기준 없음</span>}
+          {floodOn.map((k) => (
+            <span key={k} className="rain-fmk rain-lg-fm" title="피해 기록이 구역 안인지는 점 카드·과거 피해 상세의 판정을 따릅니다">
+              <b>{FloodKinds[k].name}</b>
+              <FloodKey fm={flood[k] as FloodState} />
+            </span>
+          ))}
+        </div>
 
         <div className="rain-body">
           <div className="rain-main">
@@ -782,50 +920,15 @@ export default function RainSlider({ map, base, disabled = false, answerKey = ""
                 </span>
               )}
               <span>
-                그때 119 신고 <b>{sum.reports}</b>건
+                119 신고 <b>{sum.reports}</b>건
               </span>
-              <span className="rain-m">
-                강우 자료 없는 곳 <b>{sum.noData.length}</b>곳(무채색, 늘 표시)
+              <span className="rain-sum-ls" title="산사태위험지도 1·2급 위험구역 안 공공시설 피해">
+                산사태 1·2급 <b>{sum.ls}</b>건
               </span>
-              <span className="rain-m">
-                빗금 = {win.short} {win.cap}mm 넘는 비 · 그 비에서 피해 {sum.overCount}곳
+              <span className="rain-m" title="정확한 좌표가 없어 위험지도 구역 안인지 판정하지 않은 공공시설 피해">
+                위험지도 판정 불가 <b>{sum.undetermined}</b>건
               </span>
-            </p>
-            <p className="rain-foot">
-              {isBand && `강우량별 보기 — 막대 바로 아래 ${band}mm 구간의 비에서 피해·신고가 난 곳만 켜집니다(사건마다 따로). `}
-              {win.marks.length
-                ? `노랑 = 호우주의보 기준부터 · 빨강 = 호우경보 기준부터(기상청 ${win.short} 기준, 특보는 3시간·12시간 중 하나만 넘어도 발표)`
-                : `${win.short}에는 특보 기준 눈금이 없습니다(기상청 호우특보는 3시간·12시간 기준)`}
-              {data.truncated && " · 기록이 많아 앞쪽 일부만 표시했습니다."}
-            </p>
-            <p className="rain-key" aria-label="범례">
-              <span>
-                <i className="k-dot" style={{ background: KindColor.dmg }} />
-                공공시설 피해
-              </span>
-              {showPrv && (
-                <span>
-                  <i className="k-dot is-prv" style={{ background: KindColor.prv }} />
-                  사유재산 피해(리별 건수)
-                </span>
-              )}
-              <span>
-                <i className="k-dot" style={{ background: KindColor["119"] }} />
-                119 신고
-              </span>
-              <span>
-                <i className="k-nd" />
-                강우 자료 없음
-              </span>
-              <span>
-                <i className="k-tag">119 1건</i>그때 그 자리 신고
-              </span>
-              <span>
-                <i className="k-st">
-                  <StationMark />
-                </i>
-                기상관측소
-              </span>
+              {data.truncated && <span className="rain-m">기록이 많아 앞쪽 일부만 표시</span>}
             </p>
           </div>
 
@@ -839,7 +942,7 @@ export default function RainSlider({ map, base, disabled = false, answerKey = ""
             <ol className="rain-list">
               {sum.on.length === 0 && <li className="rain-empty">아직 켜진 곳이 없습니다. 막대를 올려 보세요.</li>}
               {sum.on.map((p) => (
-                <ListItem key={p.id} p={p} v={shownValue(p, win, mm, mode)} isNew={sum.front.has(p.id)} isSel={selId === p.id} onPick={() => pick(p.id)} />
+                <ListItem key={p.id} p={p} v={shownValue(p, win, mm, mode)} ls={sum.lsTags.get(p.id) ?? 0} isNew={sum.front.has(p.id)} isSel={selId === p.id} onPick={() => pick(p.id)} />
               ))}
               {sum.noData.length > 0 && <li className="rain-sub">강우 자료 없는 곳(늘 표시)</li>}
               {sum.noData.map((p) => (
@@ -853,38 +956,29 @@ export default function RainSlider({ map, base, disabled = false, answerKey = ""
       {sel && (
         <aside ref={panelRef} className="rain-panel" aria-labelledby="rain-pn-t">
           <header className="rain-pn-h">
-            {detailRec && (
+            {openRec && (
               <button type="button" className="rain-back" onClick={() => setDetail(null)} aria-label={`${sel.name} 카드로`}>
                 ‹
               </button>
             )}
             <h3 id="rain-pn-t" ref={headRef} tabIndex={-1}>
-              {detailRec ? "과거 피해 상세" : sel.name}
+              {openRec ? "과거 피해 상세" : sel.name}
             </h3>
-            {!detailRec && <span className={`rain-kind ${sel.nodata ? "is-nd" : `is-${sel.kind}`}`}>{sel.nodata ? "강우 자료 없음" : KindLabel[sel.kind]}</span>}
+            {!openRec && <span className={`rain-kind ${sel.nodata ? "is-nd" : `is-${sel.kind}`}`}>{sel.nodata ? "강우 자료 없음" : KindLabel[sel.kind]}</span>}
             <button type="button" className="rain-x" onClick={closePanel} aria-label="고른 곳 닫기">
               ×
             </button>
           </header>
-          {detailRec && (
+          {openRec && (
             <p className="rain-pn-sub">
-              {sel.name} · {detailRec.event}
+              {sel.name} · {openRec.event}
             </p>
           )}
           <div ref={panelBody} className="rain-pn-b">
-            {detailRec ? (
-              <Detail r={detailRec} />
+            {openRec ? (
+              <Detail r={openRec} pick={pickPub} onPick={showPub} />
             ) : (
-              <Card
-                p={sel}
-                stations={data.stations}
-                winId={winId}
-                mm={mm}
-                mode={mode}
-                flood={flood && flood.sgg === sggOf(sel.id) ? flood : null}
-                onFlood={() => (flood && flood.sgg === sggOf(sel.id) ? clearFlood() : void showFlood(sggOf(sel.id)))}
-                onDetail={setDetail}
-              />
+              <Card p={sel} stations={data.stations} winId={winId} mm={mm} mode={mode} onDetail={setDetail} />
             )}
           </div>
         </aside>
@@ -900,7 +994,7 @@ function pickRec(p: ViewPoint, winId: WinId, mm: number, mode: ViewMode): RainRe
   return litRecs(p, win, mm, mode)[0] ?? p.recs.find((r) => r[win.key] === w) ?? p.recs[0] ?? null;
 }
 
-function ListItem({ p, v, isNew, isSel, onPick }: { p: ViewPoint; v: number | null; isNew: boolean; isSel: boolean; onPick: () => void }) {
+function ListItem({ p, v, ls = 0, isNew, isSel, onPick }: { p: ViewPoint; v: number | null; ls?: number; isNew: boolean; isSel: boolean; onPick: () => void }) {
   const fires = p.recs.reduce((s, r) => s + n119(r), 0);
   return (
     <li>
@@ -908,7 +1002,14 @@ function ListItem({ p, v, isNew, isSel, onPick }: { p: ViewPoint; v: number | nu
         <i className={p.nodata ? "k-nd" : "k-dot"} style={p.nodata ? undefined : { background: KindColor[p.kind] }} />
         <span className="rain-li-n">{p.name}</span>
         <span className="rain-li-v">{p.nodata ? "자료 없음" : mmText(v)}</span>
-        {fires > 0 ? <span className="rain-li-t">119 {fires}</span> : <span />}
+        <span className="rain-li-ts">
+          {fires > 0 && <span className="rain-li-t">119 {fires}</span>}
+          {ls > 0 && (
+            <span className="rain-li-t is-ls" title={`산사태위험지도 1·2급 위험구역 안 공공시설 피해 ${ls}건`}>
+              1·2급 {ls}
+            </span>
+          )}
+        </span>
       </button>
     </li>
   );
@@ -948,14 +1049,12 @@ function Step({ n, k, children }: { n: string; k: string; children: ReactNode })
 const kindKo = (k?: string | null) => (k === "ASOS" ? "종관" : k === "AWS" ? "방재" : (k ?? ""));
 
 /** 점 카드(FUN-UFR-706004) — ① 지역 ② 관측소 ③ 관측소 강우 기록 ④ 취약지역 ⑤ 과거 피해·소방 신고 */
-function Card({ p, stations, winId, mm, mode, flood, onFlood, onDetail }: {
+function Card({ p, stations, winId, mm, mode, onDetail }: {
   p: ViewPoint;
   stations: RainStation[];
   winId: WinId;
   mm: number;
   mode: ViewMode;
-  flood: FloodState | null;
-  onFlood: () => void;
   onDetail: (i: number) => void;
 }) {
   const win = RainWindows[winId];
@@ -976,16 +1075,6 @@ function Card({ p, stations, winId, mm, mode, flood, onFlood, onDetail }: {
         <Extremes stationId={rec?.stationId ?? null} />
       </Step>
       <Step n="④" k="취약지역">
-        <div className="rain-tags">
-          <button type="button" aria-pressed={!!flood} onClick={onFlood}>
-            {flood ? "홍수위험지도 끄기" : "홍수위험지도 보기"}
-          </button>
-        </div>
-        {flood && (
-          <p className="rain-fmk" role="status">
-            <FloodKey fm={flood} />
-          </p>
-        )}
         <RiskAreas emd={p.id} />
       </Step>
       <Step n="⑤" k="과거 피해·소방 신고">
@@ -1063,7 +1152,8 @@ function RiskAreas({ emd }: { emd: string }) {
 
 function Rec({ r, winId, isLit, onDetail }: { r: RainRec; winId: WinId; isLit: boolean; onDetail: () => void }) {
   const fires = n119(r);
-  const noRain = r.v3 == null && r.v12 == null && r.v24 == null;
+  const noRain = r.v1 == null && r.v3 == null && r.v12 == null && r.v24 == null;
+  const zl = zoneLine(r);
   return (
     <div className="rain-rec">
       <p className="rain-rec-h">
@@ -1075,6 +1165,10 @@ function Rec({ r, winId, isLit, onDetail }: { r: RainRec; winId: WinId; isLit: b
         <p className="rain-why">{nullReasonText(r)}</p>
       ) : (
         <dl className="rain-nums">
+          <div className={winId === "1h" ? "is-cur" : ""}>
+            <dt>최대 1시간</dt>
+            <dd>{mmText(r.v1)}</dd>
+          </div>
           <div className={winId === "3h" ? "is-cur" : ""}>
             <dt>최대 3시간</dt>
             <dd>{mmText(r.v3)}</dd>
@@ -1110,6 +1204,7 @@ function Rec({ r, winId, isLit, onDetail }: { r: RainRec; winId: WinId; isLit: b
           {r.pub.length > 3 && ` 외 ${r.pub.length - 3}건`}
         </p>
       )}
+      {zl.length > 0 && <ZoneBadgeLine label="위험지도" items={zl} />}
       {r.prv && (
         <p className="rain-rec-d">
           사유재산 피해 <b>{r.prv.n}건</b> — {prvKindsText(r)}
@@ -1137,8 +1232,22 @@ function Kv({ rows }: { rows: [string, string][] }) {
   );
 }
 
+/** 위험지도 판정 배지 줄(T3Q zone_overlap 그대로). 까닭(reason)은 배지 title 로 */
+function ZoneBadgeLine({ label, items }: { label?: string; items: ZoneBadge[] }) {
+  return (
+    <p className="rain-zb" aria-label={label ? `${label} 판정` : "위험지도 판정"}>
+      {label && <span className="rain-zb-l">{label}</span>}
+      {items.map((b) => (
+        <span key={b.text} className={`rain-zb-i is-${b.tone}`} title={b.why}>
+          {b.text}
+        </span>
+      ))}
+    </p>
+  );
+}
+
 /** [과거 피해 상세](FUN-UFR-706005) — 값은 T3Q 응답 그대로, 없는 값은 「—」. 119 신고는 신고 시각·구조 유형만 */
-function Detail({ r }: { r: RainRec }) {
+function Detail({ r, pick, onPick }: { r: RainRec; pick: RainPub | null; onPick: (x: RainPub) => void }) {
   const period = periodText(r);
   return (
     <>
@@ -1146,14 +1255,16 @@ function Detail({ r }: { r: RainRec }) {
       {period && <p className="rain-sub2">재난 기간 {period}</p>}
       {r.pub.length ? (
         r.pub.map((x, i) => (
-          <div key={`${x.id}-${i}`} className="rain-pub">
+          <div key={`${x.id}-${i}`} className={`rain-pub${pick === x ? " is-pick" : ""}${isLsInside(x) ? " is-ls" : ""}`}>
             <p className="rain-pub-h">
               <b>{x.name ?? "—"}</b>
               <span>{[x.type, x.damageClass].filter(Boolean).join(" · ")}</span>
             </p>
+            {x.zone && <ZoneBadgeLine items={zoneBadges(x)} />}
             <Kv
               rows={[
                 ["피해 위치", x.addr || "—"],
+                ["위치 기준", precisionText(x.precision)],
                 ["피해 내용", x.what || "—"],
                 ["피해일", x.damagedOn ? dayText(x.damagedOn) : "—"],
                 ["피해액", wonText(x.dmg)],
@@ -1161,6 +1272,11 @@ function Detail({ r }: { r: RainRec }) {
                 ["근거 ID", x.id],
               ]}
             />
+            {hasOwnPoint(x) && (
+              <button type="button" className="rain-lnk" aria-pressed={pick === x} onClick={() => onPick(x)}>
+                지도에서 이 시설 자리 보기
+              </button>
+            )}
           </div>
         ))
       ) : (
@@ -1195,7 +1311,7 @@ function Detail({ r }: { r: RainRec }) {
           ["재난 기간 합계", mmText(r.total)],
         ]}
       />
-      {r.v3 == null && r.v12 == null && r.v24 == null && <p className="rain-why">{nullReasonText(r)}</p>}
+      {r.v1 == null && r.v3 == null && r.v12 == null && r.v24 == null && <p className="rain-why">{nullReasonText(r)}</p>}
     </>
   );
 }

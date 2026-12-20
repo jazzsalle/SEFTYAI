@@ -120,7 +120,7 @@ export interface GeoEnvelope {
   heavy_failed?: boolean;
   result?: {
     type?: string;
-    features?: { type: string; geometry: { type: string; coordinates: unknown }; properties: { ref?: string; key?: string; value?: string; precision?: string } }[];
+    features?: { type: string; geometry: { type: string; coordinates: unknown }; properties: { ref?: string; key?: string; value?: string; precision?: string; center?: [number, number] | null; bbox?: [number, number, number, number] | null } }[];
     missing?: { ref?: string; value?: string; reason?: string }[];
   };
 }

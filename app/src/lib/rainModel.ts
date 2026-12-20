@@ -1,4 +1,4 @@
-import type { RainPoint, RainRec } from "./rainTypes";
+import type { RainPoint, RainPub, RainRec } from "./rainTypes";
 
 /**
  * 강우막대의 규칙(FUN-UFR-706002 · 706003 — 개발서버 features/rain/lib/rainModel.ts 그대로, PM 시연 강우막대_시연.html 과 같은 셈).
@@ -7,10 +7,10 @@ import type { RainPoint, RainRec } from "./rainTypes";
  * 켜진다(정의서 UFR-004-002-03 G열). 강우 값이 없는 곳은 0 으로 바꾸지 않고 무채색으로 늘 보인다.
  */
 
-export type WinId = "3h" | "12h" | "24h";
+export type WinId = "1h" | "3h" | "12h" | "24h";
 export type ViewMode = "cum" | "band";
 export type RainKind = "dmg" | "prv" | "119";
-export type RecKey = "v3" | "v12" | "v24";
+export type RecKey = "v1" | "v3" | "v12" | "v24";
 
 export interface RainWindow {
   id: WinId;
@@ -27,6 +27,18 @@ export interface RainWindow {
 }
 
 export const RainWindows: Record<WinId, RainWindow> = {
+  "1h": {
+    id: "1h",
+    label: "1시간 누적",
+    short: "1시간",
+    key: "v1",
+    cap: 80,
+    scale: [0, 20, 40, 60, 80],
+    basis: "가장 가까운 관측소의 1시간 누적 강우 기준",
+    // 기상청 호우특보 기준은 3시간·12시간뿐이라 1시간에는 특보 눈금이 없다(개발서버 2026-12-20).
+    marks: [],
+    ready: true,
+  },
   "3h": {
     id: "3h",
     label: "3시간 누적",
@@ -69,7 +81,7 @@ export const RainWindows: Record<WinId, RainWindow> = {
   },
 };
 
-export const WinOrder: WinId[] = ["3h", "12h", "24h"];
+export const WinOrder: WinId[] = ["1h", "3h", "12h", "24h"];
 
 /** 막대 끝 — 「그 이상」 칸까지. cap 이 막대의 88% 자리에 오게 한다. */
 export const barMax = (w: RainWindow) => Math.round((w.cap / 0.88) * 2) / 2;
@@ -84,7 +96,7 @@ export interface ViewPoint extends RainPoint {
   nodata?: string;
 }
 
-const hasRain = (r: RainRec) => r.v3 != null || r.v12 != null || r.v24 != null;
+const hasRain = (r: RainRec) => r.v1 != null || r.v3 != null || r.v12 != null || r.v24 != null;
 
 export const n119 = (r: RainRec) => r.fire.length;
 
@@ -160,6 +172,12 @@ export interface RainSummary {
   prv: number;
   /** 점별 그때 119 신고 수. */
   tags: Map<string, number>;
+  /** 켜진 기록 중 산사태위험지도 1·2급 위험구역 안 공공시설 피해 수(T3Q 판정). */
+  ls: number;
+  /** 점별 산사태위험지도 1·2급 위험구역 안 공공시설 피해 수 — 119 이름표와 같은 자리에 함께 보인다. */
+  lsTags: Map<string, number>;
+  /** 켜진 기록 중 위험지도 판정을 하지 않은(UNDETERMINED) 공공시설 피해 수. */
+  undetermined: number;
   noData: ViewPoint[];
   /** cap 을 넘는 비에서 피해가 난 곳. */
   overCount: number;
@@ -171,6 +189,9 @@ export function summarize(points: ViewPoint[], win: RainWindow, mm: number, mode
   const on: ViewPoint[] = [];
   const front = new Set<string>();
   const tags = new Map<string, number>();
+  const lsTags = new Map<string, number>();
+  let ls = 0;
+  let undetermined = 0;
   let reports = 0;
   let pub = 0;
   let prv = 0;
@@ -184,17 +205,120 @@ export function summarize(points: ViewPoint[], win: RainWindow, mm: number, mode
     if (!lit.length) continue;
     on.push(p);
     let fires = 0;
+    let lsN = 0;
     for (const r of lit) {
       fires += n119(r);
+      lsN += nLs(r);
+      undetermined += r.pub.filter((x) => x.zone?.status === ZoneUndetermined).length;
       pub += r.pub.length;
       prv += r.prv?.n ?? 0;
     }
     reports += fires;
+    ls += lsN;
     if (fires) tags.set(p.id, fires);
+    if (lsN) lsTags.set(p.id, lsN);
     if (mode === "band" || (!over && w > mm - band)) front.add(p.id);
   }
   on.sort((a, b) => (shownValue(a, win, mm, mode) ?? 0) - (shownValue(b, win, mm, mode) ?? 0) || a.name.localeCompare(b.name, "ko"));
-  return { over, on, front, reports, pub, prv, tags, noData: points.filter((p) => p.nodata), overCount };
+  return { over, on, front, reports, pub, prv, tags, ls, lsTags, undetermined, noData: points.filter((p) => p.nodata), overCount };
+}
+
+/*
+  위험지도 영역 판정(T3Q-37 zone_overlap, FUN-UFR-706003 · 706005 · 사용자 지시 2026-12-20).
+  판정은 T3Q 가 공공시설 피해 기록마다 하고(지번 좌표를 찾은 기록만), 화면은 층마다 같은 방식으로 그대로 보인다 —
+  겹침을 계산하거나 등급을 추정하지 않는다. 사유재산·119 신고에는 판정이 없다.
+*/
+export const LandslideLayer = "LANDSLIDE_RISK_MAP";
+export const ZoneUndetermined = "UNDETERMINED";
+export const ZoneApprox = "JUDGED_APPROX";
+
+/** 산사태위험지도 1·2급 위험구역 안인가(T3Q inside 그대로). */
+export const isLsInside = (x: RainPub) => !!x.zone?.layers.some((l) => l.layer === LandslideLayer && l.inside);
+
+/** 한 기록의 산사태위험지도 1·2급 위험구역 안 공공시설 피해 수. */
+export const nLs = (r: RainRec) => r.pub.filter(isLsInside).length;
+
+/** 판정된 기록이고 제 좌표가 있는가 — 시설 자리 표식을 그릴 수 있다. */
+export const hasOwnPoint = (x: RainPub) =>
+  !!x.zone && x.zone.status !== ZoneUndetermined && x.lat != null && x.lon != null;
+
+export type ZoneTone = "ls" | "in" | "mute";
+export interface ZoneBadge {
+  text: string;
+  tone: ZoneTone;
+  /** 판정 불가·참고용의 까닭(T3Q reason). */
+  why?: string;
+}
+
+const layerName = (l: { layer: string; label?: string | null }) => l.label || l.layer;
+
+/**
+ * [과거 피해 상세] 공공시설 피해 한 건의 판정 배지. 판정 칸이 없으면 빈 목록(옛 응답).
+ * 「산사태위험지도 2등급 · 1·2급 위험구역 안」 · 「산사태위험지도 등급 —」(등급 값이 없음) · 「하천범람지도(100년 빈도) 안」 ·
+ * 「위험지도 판정 불가」 · 「참고용 판정」.
+ */
+export function zoneBadges(x: RainPub): ZoneBadge[] {
+  const z = x.zone;
+  if (!z) return [];
+  if (z.status === ZoneUndetermined) return [{ text: "위험지도 판정 불가", tone: "mute", why: z.reason ?? undefined }];
+  const out: ZoneBadge[] = [];
+  const ls = z.layers.find((l) => l.layer === LandslideLayer);
+  if (ls) {
+    if (ls.grade != null) out.push({ text: `산사태위험지도 ${ls.grade}등급${ls.inside ? " · 1·2급 위험구역 안" : ""}`, tone: ls.inside ? "ls" : "mute" });
+    else if (ls.inside) out.push({ text: `${layerName(ls)} 안`, tone: "ls" });
+    else out.push({ text: "산사태위험지도 등급 —", tone: "mute" });
+  }
+  for (const l of z.layers) if (l.layer !== LandslideLayer && l.inside) out.push({ text: `${layerName(l)} 안`, tone: "in" });
+  if (!z.layers.some((l) => l.inside) && !(ls && ls.grade != null)) out.push({ text: "위험지도 구역 안 없음", tone: "mute" });
+  if (z.status === ZoneApprox) out.push({ text: "참고용 판정", tone: "mute", why: z.reason ?? undefined });
+  return out;
+}
+
+/**
+ * 점 카드 ⑤ 한 기록의 판정 요약 — 층마다 구역 안 건수, 판정 불가 건수. 판정 칸이 하나도 없으면 빈 목록.
+ */
+export function zoneLine(r: RainRec): ZoneBadge[] {
+  const zs = r.pub.flatMap((x) => (x.zone ? [x.zone] : []));
+  if (!zs.length) return [];
+  const out: ZoneBadge[] = [];
+  const counts = new Map<string, { name: string; n: number }>();
+  for (const z of zs) {
+    if (z.status === ZoneUndetermined) continue;
+    for (const l of z.layers) {
+      if (!l.inside) continue;
+      const c = counts.get(l.layer) ?? { name: layerName(l), n: 0 };
+      c.n += 1;
+      counts.set(l.layer, c);
+    }
+  }
+  const ls = counts.get(LandslideLayer);
+  if (ls) out.push({ text: `${ls.name} 안 ${ls.n}건`, tone: "ls" });
+  for (const [k, c] of counts) if (k !== LandslideLayer) out.push({ text: `${c.name} 안 ${c.n}건`, tone: "in" });
+  const un = zs.filter((z) => z.status === ZoneUndetermined).length;
+  const judged = zs.length - un;
+  if (judged && !counts.size) out.push({ text: `판정 ${judged}건 — 위험지도 구역 안 없음`, tone: "mute" });
+  if (un) out.push({ text: `판정 불가 ${un}건`, tone: "mute", why: zs.find((z) => z.status === ZoneUndetermined)?.reason ?? undefined });
+  return out;
+}
+
+/** 시설 자리 표식 글자 — 산사태 등급과 구역 안인 다른 층(T3Q 이름 그대로). */
+export function ownMarkText(x: RainPub): string {
+  const z = x.zone;
+  if (!z) return "";
+  const ls = z.layers.find((l) => l.layer === LandslideLayer);
+  const parts: string[] = [];
+  if (ls?.grade != null) parts.push(`산사태 ${ls.grade}등급`);
+  for (const l of z.layers) if (l.layer !== LandslideLayer && l.inside) parts.push(layerName(l));
+  return parts.length ? parts.join(" · ") : "위험지도 구역 안 없음";
+}
+
+/** 위치 정밀도(T3Q precision) — 사람 말로. 모르는 값은 그대로. */
+export function precisionText(v: string | null | undefined): string {
+  if (!v) return "—";
+  if (v === "jibun") return "지번 좌표";
+  if (v === "jibun_main") return "같은 본번 필지 평균 점(참고용)";
+  if (v === "dong_center") return "리·동 중심점";
+  return v;
 }
 
 /** 지도를 맞출 범위 — [[남, 서], [북, 동]](위도·경도). OpenLayers 에서는 경위도를 지도 좌표로 바꿔 범위로 쓴다. */

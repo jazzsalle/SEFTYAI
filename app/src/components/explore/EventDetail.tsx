@@ -15,7 +15,6 @@ import { basisOf } from "@/lib/caseContext";
 import { eventMapRef, type DamageRegister, type EventResponse, type RecoveryStage } from "@/lib/eventSections";
 import { ExploreContext } from "./ExploreCtx";
 import EventReports from "./EventReports";
-import EventSatellite from "./EventSatellite";
 import { Fold, RelatedView, ResponseView, TraceView } from "./EventExtras";
 import "../summary/summary.css";
 import "../summary/similar.css";
@@ -26,7 +25,7 @@ import "./detailPanel.css";
  * T3Q-10 사건을 받고 available_sections 가 true 인 것만 이어서 조회(T3Q-19 근거 · T3Q-13 피해·대응 · T3Q-12 사건 이력 ·
  * T3Q-11 유사도 근거 · T3Q-13 reports 중대본보고서). 화면설계서 v1.5 슬라이드 59 구조: 머리 아래 유사도 점수·도움말(⑦),
  * 기본정보(요약 글 + 기본정보 줄 ①) 아래에 상세 영역 아코디언(⑧, 모두 접힘이 기본) —
- * 유사도 근거 → 피해·복구 → 대응 → 침수흔적 → 위성영상 → 연관 객체 → 사건 이력 → 보고서·근거(개발서버 d67245b · 3b72720 · 66e0349).
+ * 유사도 근거 → 피해·복구 → 대응 → 침수흔적 → 연관 객체 → 사건 이력 → 보고서·근거(개발서버 d67245b · 3b72720 · 66e0349).
  * 가운데 넷(대응~연관 객체)은 펼친 뒤에야 조회·그리기를 한다(./EventExtras · ./EventSatellite).
  * ctx 는 「유사도 근거」가 견줄 대상 — 질의 조건, 또는 기준 사건 { reference_event_id }(lib/caseContext). 없으면 견줄 수 없다고 적는다.
  * 모양은 새 Figma 시연 인포그래픽(압축형 모듈 · 값 칸 · 가로 막대 · .evp-*, summary/similar.css). 받기는 공용 조회(@/lib/t3qData).
@@ -257,9 +256,7 @@ export default function EventDetail({ id, label, ctx }: { id: string; label: str
             {() => <TraceView id={id} />}
           </Fold>
 
-          <Fold key={`sat-${id}`} name="sat" title="위성영상">
-            {() => <EventSatellite id={id} name={name} />}
-          </Fold>
+          {/* 위성영상은 상세에 두지 않는다 — 지도 사건 띠 [위성영상 보기]로 본다(개발서버 d1995e6, FUN-UFR-802001) */}
 
           <Fold key={`rel-${id}`} name="rel" title="연관 객체">
             {() => <RelatedView id={id} onObject={x ? (o) => x.openDetail("T3Q-15", o.id, o.name) : undefined} onMap={showOnMap} />}

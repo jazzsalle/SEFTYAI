@@ -848,7 +848,7 @@ function Explore() {
           missingItems.push({ key: `${jobId}:${r.ref}`, jobId, name: r.display_name ?? r.ref, entityType: r.entity_type ?? "" });
           continue;
         }
-        out.push({ key: `${jobId}:${r.ref}`, ref: r.ref, jobId, entityType: r.entity_type, displayName: r.display_name, draw: r.map.draw, precision: ft.properties.precision ?? null, geometry: ft.geometry, eid, mapValue: r.map.value, t3qRef: r });
+        out.push({ key: `${jobId}:${r.ref}`, ref: r.ref, jobId, entityType: r.entity_type, displayName: r.display_name, draw: r.map.draw, precision: ft.properties.precision ?? null, geometry: ft.geometry, center: ft.properties.center ?? null, bbox: ft.properties.bbox ?? null, eid, mapValue: r.map.value, t3qRef: r });
       }
     }
     return { features: out, missing, missingItems, status: failed ? ("failed" as const) : loading ? ("loading" as const) : null };
@@ -910,11 +910,11 @@ function Explore() {
     setPanelOpen(true);
   };
   /** 답에 없는 객체를 지도에 얹고 짚는다 — 지도가 보는 답은 그대로 */
-  const placeExtra = (scope: string, ref: RefLike, geometry: MapFeature["geometry"], precision: string | null) => {
+  const placeExtra = (scope: string, ref: RefLike, geometry: MapFeature["geometry"], precision: string | null, at: Pick<MapFeature, "center" | "bbox"> = {}) => {
     const jobId = mapScope.key;
     const feature: MapFeature = {
       key: `${jobId}:${ref.ref}`, ref: ref.ref, jobId, entityType: ref.entity_type, displayName: ref.display_name, draw: ref.map?.draw ?? null,
-      precision, geometry, eid: entityKey(ref), mapValue: ref.map?.value, t3qRef: ref,
+      precision, geometry, center: at.center, bbox: at.bbox, eid: entityKey(ref), mapValue: ref.map?.value, t3qRef: ref,
     };
     setExtra({ scope, ref: feature });
     setSelectedKey(feature.key);
@@ -1010,7 +1010,7 @@ function Explore() {
       fetchShape(ref.ref, key, value).then(
         (shape) => {
           if (ticket !== extraAsked.current || scope !== extraScopeRef.current) return;
-          if (shape) placeExtra(scope, ref, shape.geometry, shape.precision);
+          if (shape) placeExtra(scope, ref, shape.geometry, shape.precision, shape);
           else s.toast("위치정보가 제공되지 않아 지도에 표시할 수 없습니다.");
         },
         () => {

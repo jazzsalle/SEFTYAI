@@ -216,6 +216,8 @@ const MapCluster = "@map:cluster"
 const MapArea = "@map:area"
 /** 지도 말풍선 [상세 보기] — 상세가 없으면(회색) 누르지 않고 다른 길로 */
 const PopDetail = ".sa-map-pop .mp-btn.pri:not(:disabled)"
+/** 펼친 재난사건의 사건 띠 [상세 보기] — 사건은 말풍선 대신 지도에서 펼친다(개발서버 698ce9d) */
+const EventDetailBtn = ".ev-bar-detail"
 /** 답 글 속 이름 — 누르면 지도로 옮겨 가 말풍선이 뜬다(상세 탭은 말풍선 「상세 보기」 — 개발서버 .answer-md-entity) */
 const Entity = `${LastTurn} .ref-link`
 /** 답변 대상 목록의 [상세 보기](개발서버 .ans-refbox .ans-lnk--xs) */
@@ -239,8 +241,8 @@ const EventTimeline = ".evp-tl" // 개발서버 사건 상세 타임라인(Event
  * 이력 줄·피해 칸은 접혀 있으면 보이지 않는다 — 비추기 전에 말 없이 펼친다(접혀 있을 때만 눌러 닫히지 않게)
  */
 const SimFold = ".evp-fold--sim"
-/** 개발서버에 대응 장면이 없는 우리 장면 전용 — 위치가 있는 사건은 이름을 누르면 지도가 먼저다. 말풍선 「상세 보기」를 말없이 눌러 사건 상세로(위치가 없어 이미 열렸으면 지나간다) */
-const OpenEventFromMap: DemoStep = { silentClick: { sel: PopDetail, visible: true }, waitFor: EventTimeline }
+/** 개발서버에 대응 장면이 없는 우리 장면 전용 — 위치가 있는 사건은 이름을 누르면 지도가 먼저다. 사건 띠 [상세 보기]를 말없이 눌러 사건 상세로(위치가 없어 이미 열렸으면 지나간다) */
+const OpenEventFromMap: DemoStep = { silentClick: { sel: EventDetailBtn, visible: true }, waitFor: EventTimeline }
 const OpenTimeline: DemoStep = { silentClick: { sel: ".evp-fold--tl:not([open]) > summary" }, wait: 300 }
 const OpenDamage: DemoStep = { silentClick: { sel: ".evp-fold--dmg:not([open]) > summary" }, wait: 300 }
 /** 사건 이력은 처음 5건만 보인다(개발서버 745c72c) — 예전처럼 12건 넘게 보이도록 [사건 이력 더보기]를 말 없이 두 번(5 → 15) */
@@ -1356,11 +1358,11 @@ export const AutoScript: AutoScene[] = [
         wait: 800,
       },
       {
-        // 위치가 있는 사건은 지도가 먼저다 — 상세는 말풍선 「상세 보기」로 연다(개발서버 2026-12-14)
-        click: { sel: PopDetail },
+        // 위치가 있는 사건은 지도가 먼저다 — 상세는 사건 띠 [상세 보기]로 연다(개발서버 2026-12-20)
+        click: { sel: EventDetailBtn },
         waitFor: EventTimeline,
         focus: ["panel"],
-        say: "말풍선의 상세 보기를 누르면,",
+        say: "지도 위 상세 보기를 누르면,",
       },
       { silentClick: { sel: `${SimFold}:not([open]) > summary` }, wait: 300 },
       {

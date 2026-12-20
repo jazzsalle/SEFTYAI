@@ -1,5 +1,5 @@
 /**
- * ④ 홍수위험지도(FUN-UFR-706004 — 개발서버 features/rain/lib/floodMaps.ts 그대로) — 시·군·구의 구역(T3Q-36)을 받아
+ * 홍수위험지도(FUN-UFR-706004 — 개발서버 features/rain/lib/floodMaps.ts 그대로) — 시·군·구의 구역(T3Q-36)을 받아
  * 도형(EXT-01)을 구역마다 받는다.
  *
  * 넓은 구역은 도형이 커서 늦거나 실패한다(PM 명세 3장 12번). 그래서 한 구역씩 따로 받아
@@ -13,8 +13,20 @@ export const GradeOrder = ["D1", "D2", "D3", "D4", "D5"];
 /** 동시에 받는 구역 수. */
 export const FloodBatch = 4;
 
+/**
+ * 막대 머리 켜기·끄기 단추(개발서버 사용자 지시 2026-12-19) — T3Q-36 map_type 묶음.
+ * 하천범람지도 = 국가하천 + 지방하천, 도시침수지도 = 도시침수. 이름은 T3Q map_type_label 의 공통 이름.
+ */
+export type FloodKind = "river" | "urban";
+export const FloodKinds: Record<FloodKind, { name: string; types: readonly string[] }> = {
+  river: { name: "하천범람지도", types: ["RIVER_FLOOD_NATIONAL", "RIVER_FLOOD_LOCAL"] },
+  urban: { name: "도시침수지도", types: ["URBAN_FLOOD"] },
+};
+export const FloodKindOrder: FloodKind[] = ["river", "urban"];
+
 export interface FloodMapItemLike {
   flood_map_id: string;
+  map_type?: string | null;
   depth_grade?: { code?: string | null; label?: string | null } | null;
 }
 
@@ -45,12 +57,15 @@ export interface FloodResult {
  * - 구역 목록(T3Q-36)이 오류면 던진다 — 화면이 「불러오지 못했습니다」로 보인다.
  * - 도형 하나가 오류이거나 비어 오면 그 구역만 뺀다(throw 하지 않음).
  * - stale() 이 참이면(다른 시·군·구를 눌렀거나 껐다) 더 받지 않고 null 을 준다.
+ * - types 를 주면 그 지도 구분(T3Q map_type)의 구역만 센다·받는다.
  */
-export async function loadFloodShapes(api: FloodApiLike, sgg: string, opts: { stale?: () => boolean } = {}): Promise<FloodResult | null> {
+export async function loadFloodShapes(api: FloodApiLike, sgg: string, opts: { stale?: () => boolean; types?: readonly string[] } = {}): Promise<FloodResult | null> {
   const stale = opts.stale ?? (() => false);
   const env = await api.floodMaps(sgg);
   if (stale()) return null;
-  const items = env.status === "SUCCESS" ? (env.result?.items ?? []) : [];
+  const all = env.status === "SUCCESS" ? (env.result?.items ?? []) : [];
+  const types = opts.types;
+  const items = types ? all.filter((it) => !!it.map_type && types.includes(it.map_type)) : all;
 
   const shapes: FloodShape[] = [];
   for (let i = 0; i < items.length; i += FloodBatch) {

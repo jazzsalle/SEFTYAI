@@ -13,7 +13,7 @@
  *
  * 화면은 늘 HTTP 200 으로 받고 status 로 가른다: SUCCESS · NO_RESULT · NO_REGION(전국) · REGION_TOO_WIDE(시·도) · FAILED.
  */
-import type { RainFire, RainPoint, RainPointsResult, RainPub, RainRec, RainRegion, RainStation } from "@/lib/rainTypes";
+import type { RainFire, RainPoint, RainPointsResult, RainPub, RainRec, RainRegion, RainStation, RainZone } from "@/lib/rainTypes";
 
 /** T3Q-37 경로(우리 T3Q 주소는 /v1 까지 들어 있다 — lib/t3q/client) */
 export const RainPath = "/rain-damage/search";
@@ -153,6 +153,24 @@ function address(loc: Json | null): string | null {
   return name == null ? jibun : jibun == null ? name : `${name} ${jibun}`;
 }
 
+/**
+ * T3Q zone_overlap 을 그대로 옮긴다(FUN-UFR-706003) — 겹침을 계산하거나 등급을 추정하지 않는다.
+ * 층 이름(layer)이 빈 줄만 버리고, inside 는 true 일 때만 참이다.
+ */
+export function zoneOf(v: unknown): RainZone | null {
+  const zo = obj(v);
+  const status = str(zo?.status);
+  if (!zo || status == null) return null;
+  const layers = (arr(zo.layers) ?? []).flatMap((l0) => {
+    const l = obj(l0);
+    const layer = str(l?.layer);
+    if (!l || layer == null) return [];
+    const grade = num(l.grade);
+    return [{ layer, label: str(l.label), inside: l.inside === true, grade: grade == null ? null : Math.trunc(grade) }];
+  });
+  return { status, reason: str(zo.reason), layers };
+}
+
 /** 서수 비교(개발서버 StringComparer.Ordinal) — null 이 앞 */
 const ordinal = (a: string | null | undefined, b: string | null | undefined) => (a == null ? (b == null ? 0 : -1) : b == null ? 1 : a < b ? -1 : a > b ? 1 : 0);
 
@@ -231,6 +249,10 @@ export function buildRainPoints(items: readonly unknown[], region: RainRegion, t
           dmg: long(item.damage_amount_krw),
           fix: long(item.recovery_amount_krw),
           amountStage: str(item.amount_stage),
+          lon: num(coords[0]),
+          lat: num(coords[1]),
+          precision: str(loc?.precision),
+          zone: zoneOf(item.zone_overlap),
         });
         break;
       case "PRIVATE_PROPERTY":

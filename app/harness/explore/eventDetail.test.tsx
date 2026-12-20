@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // 사건 상세 패널(EventDetail = 개발서버 EventPane) — 녹화한 T3Q 응답으로 그려 본다.
 // 개발서버 15fb1f5 · 745c72c · ab3ec91 · c60a28d 뒤 짜임: 머리(「사건 ID」·제목·칩·「주관 … · 데이터 기준 …」) → 유사도 점수·도움말 →
-// 기본정보(요약 글 + 기본정보 줄) → 아코디언(모두 접힘) 유사도 근거 → 피해·복구 → 대응 → 침수흔적 → 위성영상 → 연관 객체 → 사건 이력 →
+// 기본정보(요약 글 + 기본정보 줄) → 아코디언(모두 접힘) 유사도 근거 → 피해·복구 → 대응 → 침수흔적 → 연관 객체 → 사건 이력 →
 // 보고서·근거(개발서버 d67245b · 3b72720 · 66e0349). 가운데 셋은 펼친 뒤에야 묻는다 — harness/detail/eventExtras.
 // 「사건 개요」 칸은 없어졌고 「사건 타임라인」은 「사건 이력」(처음 5건 · 더보기 5건씩 · 다 보이면 다음 쪽)이다.
 // npx vitest run harness/explore
@@ -115,12 +115,12 @@ async function full(id = EV) {
 const secOf = (c: Element, name: string) => [...c.querySelectorAll(".evp-sec")].find((s) => s.querySelector("h3")?.textContent === name)!;
 
 describe("사건 상세 패널 — 개발서버 EventPane 짜임(15fb1f5)", () => {
-  it("묶음 순서 기본정보 → 유사도 근거 → 피해·복구 → 대응 → 침수흔적 → 위성영상 → 연관 객체 → 사건 이력 → 보고서·근거, 아코디언은 처음에 모두 접힘 · 소제목은 평글(.evp-h)", async () => {
+  it("묶음 순서 기본정보 → 유사도 근거 → 피해·복구 → 대응 → 침수흔적 → 연관 객체 → 사건 이력 → 보고서·근거, 아코디언은 처음에 모두 접힘 · 소제목은 평글(.evp-h)", async () => {
     const c = await full();
-    expect([...c.querySelectorAll("h3")].map((x) => x.textContent)).toEqual(["기본정보", "유사도 근거", "피해·복구", "대응", "침수흔적", "위성영상", "연관 객체", "사건 이력", "보고서·근거"]);
+    expect([...c.querySelectorAll("h3")].map((x) => x.textContent)).toEqual(["기본정보", "유사도 근거", "피해·복구", "대응", "침수흔적", "연관 객체", "사건 이력", "보고서·근거"]);
     expect([...c.querySelectorAll("h3")].every((x) => x.className === "evp-h")).toBe(true);
     const folds = [...c.querySelectorAll("details.evp-fold")];
-    expect(folds.map((f) => f.querySelector("summary h3")?.textContent)).toEqual(["유사도 근거", "피해·복구", "대응", "침수흔적", "위성영상", "연관 객체", "사건 이력", "보고서·근거"]);
+    expect(folds.map((f) => f.querySelector("summary h3")?.textContent)).toEqual(["유사도 근거", "피해·복구", "대응", "침수흔적", "연관 객체", "사건 이력", "보고서·근거"]);
     expect(folds.every((f) => !f.hasAttribute("open"))).toBe(true);
     expect(c.textContent).not.toContain("사건 개요");
     expect(c.textContent).not.toContain("사건 타임라인");

@@ -24,6 +24,31 @@ export interface RainPub {
   dmg?: number | null;
   fix?: number | null;
   amountStage?: string | null;
+  /** 이 기록 자체의 좌표(T3Q location.point) — 점은 리·동 첫 기록 좌표라 판정된 시설 자리는 이것으로 그린다. */
+  lon?: number | null;
+  lat?: number | null;
+  /** 위치 정밀도(T3Q location.precision: jibun · jibun_main · dong_center …). */
+  precision?: string | null;
+  /** 위험지도 영역 판정(T3Q zone_overlap) — 판정은 T3Q 가 하고 화면은 그대로 보인다. */
+  zone?: RainZone | null;
+}
+
+/** T3Q-37 zone_overlap(FUN-UFR-706003 · 706005). */
+export interface RainZone {
+  /** JUDGED(판정) · JUDGED_APPROX(같은 본번 필지 평균 점, 참고용) · UNDETERMINED(판정하지 않음). */
+  status: string;
+  reason?: string | null;
+  layers: RainZoneLayer[];
+}
+
+export interface RainZoneLayer {
+  /** LANDSLIDE_RISK_MAP · RIVER_FLOOD_MAP · URBAN_FLOOD_MAP · COLLAPSE_RISK_ZONE · FLOOD_TRACE … */
+  layer: string;
+  /** T3Q 화면 이름 그대로(예: 산사태위험지도 1·2급 위험구역(2025)). */
+  label?: string | null;
+  inside: boolean;
+  /** 산사태위험지도만 — 그 자리 등급 1~5(T3Q 가 null 이면 「—」). 3~5등급은 inside false. */
+  grade?: number | null;
 }
 
 export interface RainFire {

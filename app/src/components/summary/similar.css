@@ -209,25 +209,6 @@
 .evp .lnk { font-size: var(--fs-2xs); font-weight: 700; text-decoration: underline; }
 .evp .lnk:disabled { color: var(--c-mute); cursor: default; text-decoration: none; }
 
-/* 위성영상(개발서버 3b72720) — 영상 자리 · 전후 비교 손잡이 */
-.sat { display: grid; gap: 10px; }
-.sat-tabs { display: flex; gap: 4px; }
-.sat-tab { padding: 5px 12px; border: 1px solid var(--c-line); border-radius: 99px; background: #fff; font: inherit; font-size: var(--fs-2xs); color: var(--c-sub); cursor: pointer; }
-.sat-tab.is-on { background: var(--c-primary-dk); border-color: var(--c-primary-dk); color: #fff; font-weight: 700; }
-.sat-switch { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-2xs); color: var(--c-text); }
-.sat-fig { margin: 0; display: grid; gap: 6px; }
-.sat-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; align-items: start; }
-.sat-stage { position: relative; aspect-ratio: 4 / 3; overflow: hidden; touch-action: none; cursor: ew-resize; border-radius: 4px; }
-.sat-stage .sat-ph, .sat-over { position: absolute; inset: 0; }
-.sat-ph { box-sizing: border-box; display: grid; place-items: center; min-height: 120px; aspect-ratio: 4 / 3; padding: 10px; background: #e6eaee; color: var(--c-sub); font-size: var(--fs-2xs); text-align: center; border-radius: 4px; }
-.sat-over .sat-ph { background: #d5dbe1; }
-.sat-handle { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px solid #fff; display: grid; place-items: center; transform: translateX(-1px); }
-.sat-handle:focus-visible { outline: 3px solid var(--c-primary); outline-offset: 2px; }
-.sat-handle::after { content: '↔'; position: absolute; top: 50%; width: 32px; height: 32px; margin-top: -16px; display: grid; place-items: center; border-radius: 50%; background: #fff; color: #131416; box-shadow: 0 0 0 1px var(--c-line); }
-.sat-caps { display: flex; justify-content: space-between; gap: 10px; }
-.sat-cap { margin: 0; display: grid; gap: 2px; font-size: var(--fs-2xs); color: var(--c-sub); }
-.sat-cap strong { color: #131416; }
-.sat-cap.is-right { text-align: right; }
 
 .evp-reasons { margin: 0; padding-left: 16px; font-size: var(--fs-2xs); line-height: 1.6; color: var(--c-sub); list-style: disc; }
 
